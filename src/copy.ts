@@ -87,19 +87,14 @@ export function toolActions(
   return actions;
 }
 
-function button({label}: CopyAction, paired: boolean) {
-  if (label === "code") return " Code ";
-  if (label === "Markdown") return " Copy MD ";
-  if (label === "command") return " Cmd ";
-  if (paired) return label === "excerpt" ? " Part " : " Out ";
-  return " Copy ";
+function button({label}: CopyAction) {
+  if (label === "code") return " <> ";
+  if (label === "command") return " >_ ";
+  return " ⧉ ";
 }
 
 export function buttonWidth(actions: CopyAction[]) {
-  return actions.reduce(
-    (size, action) => size + button(action, actions.length > 1).length + 1,
-    0,
-  );
+  return actions.reduce((size, action) => size + button(action).length + 1, 0);
 }
 
 type Hit = {
@@ -238,7 +233,7 @@ export function copyControls(
       )
         continue;
       for (const action of slot) {
-        const label = button(action, slot.length > 1);
+        const label = button(action);
         const hit = {stop, action, x, y, width: label.length};
         const hot = pointer
           ? contains(hit, pointer)
