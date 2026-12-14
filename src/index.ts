@@ -3,16 +3,22 @@ import {
   type ExtensionContext,
   VERSION,
 } from "@earendil-works/pi-coding-agent";
+import {identifyCodemode} from "./codemode.js";
 import {mount, SUPPORTED_PI} from "./transcript.js";
 
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
+  pi.registerFlag("presentable-inspect", {
+    type: "string",
+    description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
+  });
 
   function enable(ctx: ExtensionContext) {
     if (ctx.mode !== "tui" || VERSION !== SUPPORTED_PI) {
       return;
     }
+    identifyCodemode(pi);
     ctx.ui.setWidget(
       key,
       (tui, theme) => {
@@ -44,7 +50,14 @@ export default function presentable(pi: ExtensionAPI) {
             },
           });
           enabled = view !== undefined;
-          if (view) unsubscribe = ctx.ui.onTerminalInput(view.input);
+          if (view) {
+            const {input} = view;
+            const flag = pi.getFlag("presentable-inspect");
+            const alternate = typeof flag === "string" ? flag : undefined;
+            unsubscribe = ctx.ui.onTerminalInput((data) =>
+              input(data, alternate),
+            );
+          }
         }
 
         attach();

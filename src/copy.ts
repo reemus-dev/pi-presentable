@@ -16,6 +16,8 @@ import {surfaces} from "./surfaces.js";
 export type CopyAction = {
   label:
     | "command"
+    | "script"
+    | "displayed text"
     | "output"
     | "excerpt"
     | "patch"
@@ -54,6 +56,26 @@ function truncated(details?: ReturnType<typeof Details.Parse>) {
   );
 }
 
+export function outputText(output: string) {
+  return stripVTControlCharacters(stripTerminalSequences(output)).replaceAll(
+    /(?![\t\n])\p{Cc}|[\uFFF9-\uFFFB]/gu,
+    "",
+  );
+}
+
+// Pi reprojects history on every frame. Avoid scanning earlier results again
+// while another call streams, but never reuse text after an in-place update.
+type OutputBlock = {text?: string};
+const outputs = new WeakMap<OutputBlock, {raw: string; text: string}>();
+export function blockText(block: OutputBlock) {
+  const raw = block.text ?? "";
+  const cached = outputs.get(block);
+  if (cached?.raw === raw) return cached.text;
+  const text = outputText(raw);
+  outputs.set(block, {raw, text});
+  return text;
+}
+
 export function toolActions(
   {name, arguments: args}: {name: string; arguments: Record<string, unknown>},
   result: {details?: unknown; content: {text?: string}[]},
@@ -72,10 +94,7 @@ export function toolActions(
     actions.push({label: "command", text: args.command});
   // Match Pi's text renderer: do not copy invisible OSC targets or binary
   // controls from recorded output. Keep source patches and writes intact.
-  const output = result.content.map((block) => block.text).join("\n");
-  const text = stripVTControlCharacters(
-    stripTerminalSequences(output),
-  ).replaceAll(/(?![\t\n])\p{Cc}|[\uFFF9-\uFFFB]/gu, "");
+  const text = result.content.map(blockText).join("\n");
   if (text) {
     const excerpt =
       truncated(details) ||
@@ -88,7 +107,7 @@ export function toolActions(
 }
 
 function button({label}: CopyAction) {
-  if (label === "code") return " <> ";
+  if (label === "code" || label === "script") return " <> ";
   if (label === "command") return " >_ ";
   return " ⧉ ";
 }

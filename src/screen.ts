@@ -194,6 +194,7 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
     tui.valueOf() === renderer && renderer[key] === composite;
   const fallback = host[key].bind(host);
   const selection = host.getSelectionBounds.bind(host);
+  let editorRows: {y: number; height: number} | undefined;
   function composite(
     screen: string[],
     layout: {
@@ -206,6 +207,10 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
       return fallback(screen, layout, width);
     const labels = paint(screen, width, selection());
     const editor = layout.root?.children?.[1]?.children?.[3];
+    editorRows =
+      EditorBox.Check(editor) && editor.component === tui.children[4]
+        ? editor.rect
+        : undefined;
     const rect =
       labels && paintBorder(screen, width, editor, tui.children[4], labels);
     Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
@@ -218,6 +223,13 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
     renderer,
     update: (frame: SelectionFrame) => projection?.update(frame),
     active,
+    inEditor(row: number) {
+      return (
+        editorRows &&
+        row >= editorRows.y &&
+        row < editorRows.y + editorRows.height
+      );
+    },
     copy(text: string) {
       if (active())
         void Promise.resolve(host.copyTextToClipboard(text)).catch(() =>
@@ -245,6 +257,7 @@ export function decorate(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
         tui.mode === "fullscreen" ? attach(tui, view, paint) : undefined;
     },
     active: () => current?.active() ?? false,
+    inEditor: (row: number) => current?.active() && current.inEditor(row),
     copy: (text: string) => current?.copy(text),
     update: (frame: SelectionFrame) => current?.update(frame),
     restore: () => current?.restore(),

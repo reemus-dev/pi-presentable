@@ -14,6 +14,12 @@ export type Span = {
   kind?: string;
   source?: string;
   markdown?: string;
+  nested?: {
+    at: number;
+    columns: number[];
+    source: string;
+    markdown: string;
+  }[];
 };
 export type SelectionFrame = {
   top: number;
@@ -99,20 +105,16 @@ function restoreTabs(text: string, tabs: number[], from: number) {
 
 // Consume only consecutive matches, never search ahead for a repeated line.
 // A wrap may drop spaces, split a word, or add a list's hanging indent.
-function matchRows(rows: Row[], {source, kind}: Span) {
+function matchRows(rows: Row[], {source, kind}: Pick<Span, "source" | "kind">) {
   if (source === undefined) return;
   const lines = source.split(/\r\n?|\n/u);
   let index = 0;
   let offset = 0;
   let line = expandTabs(lines[0] ?? "");
   const mapped: Row[] = [];
+  let verified = 0;
   for (const row of rows) {
-    // Pi can append warnings and timing rows after the recorded output.
-    // Keep these visible rows separate once the entire source is matched.
-    if (index >= lines.length) {
-      if (kind !== undefined) return;
-      return mapped.concat(rows.slice(mapped.length));
-    }
+    if (index >= lines.length) break;
     let {text, left} = row;
     let before = "\n";
     if (offset > 0) {
@@ -122,16 +124,22 @@ function matchRows(rows: Row[], {source, kind}: Span) {
       left += text.length - text.trimStart().length;
       text = text.trimStart();
     }
-    if (!line.text.startsWith(text, offset)) return;
+    if ((!text && line.text.trim()) || !line.text.startsWith(text, offset))
+      break;
     mapped.push({text, left, before, tabs: line.tabs, offset});
     offset += text.length;
     if (!line.text.slice(offset).trim()) {
+      verified = mapped.length;
       index++;
       offset = 0;
       line = expandTabs(lines[index] ?? "");
     }
   }
-  if (index === lines.length) return mapped;
+  if (index === lines.length && verified === rows.length) return mapped;
+  // Tool results can end early or append a warning. Commit only complete
+  // logical lines before the first mismatch; never resync by content.
+  if (kind === undefined)
+    return mapped.slice(0, verified).concat(rows.slice(verified));
 }
 
 function fragment(row: Row, columns: Columns) {
@@ -196,8 +204,31 @@ function blockPieces(
     if (matched && span.source)
       return [{text: span.markdown, code: span.source.replace(/\n+$/u, "")}];
   }
+  return fragments(span, rows, visible, table, columns);
+}
+
+function fragments(
+  span: Span,
+  rows: Row[],
+  visible: Row[],
+  table: boolean,
+  columns: (i: number) => Columns | undefined,
+) {
   const parts: Piece[] = [];
+  let next = 0;
+  let skip = 0;
   for (const [i, row] of rows.entries()) {
+    if (i < skip) continue;
+    const nested = span.nested?.[next];
+    if (nested && i === nested.at - 1) {
+      next++;
+      const body = nestedPieces(nested, visible, columns);
+      if (body) {
+        skip = nested.at + nested.columns.length + 1;
+        parts.push(...body);
+        continue;
+      }
+    }
     const range = columns(i);
     if (!range || (table && !content(row, true))) continue;
     let text = fragment(row, range);
@@ -211,6 +242,27 @@ function blockPieces(
     parts.push({text, before: row.before});
   }
   return parts;
+}
+
+function nestedPieces(
+  code: NonNullable<Span["nested"]>[number],
+  rows: Row[],
+  columns: (i: number) => Columns | undefined,
+) {
+  const {at, markdown, source} = code;
+  if (!code.columns.some((_, i) => columns(at + i))) return;
+  const visible = code.columns.map((left, i) => {
+    const row = rows[at + i];
+    return {left, text: row ? row.text.slice(left - row.left) : ""};
+  });
+  const body = matchRows(visible, {source, kind: "code"});
+  if (!body) return;
+  if (covered(body, false, true, (i) => columns(at + i)))
+    return [{text: markdown, code: source.replace(/\n+$/u, "")}];
+  return body.flatMap((row, i) => {
+    const range = columns(at + i);
+    return range ? [{text: fragment(row, range), before: row.before}] : [];
+  });
 }
 
 export function selectedText(

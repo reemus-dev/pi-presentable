@@ -36,10 +36,15 @@ export function proseRole(
   return streaming ? "pending" : "reply";
 }
 
-export type Activity = {
+export type BuiltinLabel = {
   verb: "Read" | "Write" | "Edit" | "List" | "Search" | "Bash";
   target: string;
-  state: "queued" | "running" | "failed" | "done";
+};
+
+export type Activity = {
+  verb: BuiltinLabel["verb"] | "Tool" | "Notice" | "Codemode" | "Section";
+  label?: string;
+  state: "queued" | "running" | "failed" | "done" | "cancelled";
 };
 
 function readRange(offset: unknown, limit: number | undefined) {
@@ -51,7 +56,7 @@ function readRange(offset: unknown, limit: number | undefined) {
 export function describeCall(
   name: string,
   args: Record<string, unknown>,
-): Pick<Activity, "verb" | "target"> | undefined {
+): BuiltinLabel | undefined {
   const file = args.file_path ?? args.path;
   const path = typeof file === "string" ? file : "…";
   const limit = typeof args.limit === "number" ? args.limit : undefined;
@@ -84,7 +89,7 @@ export function describeCall(
   }
 }
 
-export function groupTitle(calls: readonly Activity[]): string {
+export function groupTitle(calls: readonly Activity[], open: boolean): string {
   if (calls.every((call) => call.verb === "Read")) {
     return "Reading";
   }
@@ -97,7 +102,16 @@ export function groupTitle(calls: readonly Activity[]): string {
   if (calls.every((call) => call.verb === "Bash")) {
     return "Commands";
   }
-  return "Activity";
+  if (calls.every((call) => call.verb === "Codemode")) return "Automation";
+  // Describe mixed work without inventing an intention or depending on a list
+  // of extensions. Keep the first occurrence order, including on replay.
+  const kinds = new Set(calls.map((call) => call.label ?? call.verb));
+  if (open && kinds.size === 1) return "Activity";
+  const names = [...kinds];
+  return (
+    names.slice(0, 2).join(" + ") +
+    (names.length > 2 ? ` + ${names.length - 2} more` : "")
+  );
 }
 
 // Only calls are transparent to their neighbours. A native card, even one we

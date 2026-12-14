@@ -1,11 +1,11 @@
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
-import type {Theme} from "@earendil-works/pi-coding-agent";
+import {getMarkdownTheme, type Theme} from "@earendil-works/pi-coding-agent";
 import {
   backgroundAnsi,
   type Color,
   type Component,
-  type Markdown,
+  Markdown,
   stripTerminalSequences,
   visibleWidth,
   wrapTextWithAnsi,
@@ -42,8 +42,11 @@ const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 const Token = Type.Object({
   type: Type.String(),
   text: Type.Optional(Type.String()),
+  lang: Type.Optional(Type.String()),
   raw: Type.String(),
 });
+type Block = Type.Static<typeof Token>;
+const Children = Compile(Type.Array(Token));
 const Parsed = Compile(
   Type.Object({tokens: Type.Array(Token), source: Type.String()}),
 );
@@ -164,18 +167,83 @@ function completeTable(token: Type.Static<typeof Token>) {
   );
 }
 
-function canCopyMarkdown(source: string, tokens: Type.Static<typeof Token>[]) {
+// Container raw includes children Pi doesn't paint, including definitions,
+// removed comments and discarded cells. Check the entire subtree before
+// offering the container, but keep independent code children available.
+function inspectBlock(token: Block, nested: Block[]): boolean {
+  if (!["list", "list_item", "blockquote"].includes(token.type))
+    return safeBlock(token);
+  const children: unknown = Reflect.get(
+    token,
+    token.type === "list" ? "items" : "tokens",
+  );
+  if (!Children.Check(children)) return false;
+  let safe = safeBlock(token);
+  for (const child of children) {
+    if (child.type === "code") nested.push(child);
+    if (!inspectBlock(child, nested)) safe = false;
+  }
+  return safe;
+}
+
+function safeBlock(token: Block) {
+  return (
+    token.type !== "def" &&
+    !token.raw.includes("<!--") &&
+    stripTerminalSequences(token.raw) === token.raw &&
+    completeTable(token)
+  );
+}
+
+function canCopyMarkdown(source: string, tokens: Block[]) {
   // Definitions can be invisible even without HTML (e.g. [//]: # (note)).
   const links: unknown = Reflect.get(tokens, "links");
   return (
     !source.includes("<!--") &&
     stripTerminalSequences(source) === source &&
-    !tokens.some(({type}) => type === "def") &&
     (links === undefined ||
       (typeof links === "object" &&
         links !== null &&
         Object.keys(links).length === 0))
   );
+}
+
+// A custom theme can redact part of an otherwise ordinary Markdown block.
+// Only offer its transformed source if stock Pi produces the same cells.
+const verified = new WeakMap<readonly string[], CopyAction>();
+export function markdownAction(
+  component: Component | undefined,
+  rows: readonly string[],
+  width: number,
+): CopyAction | undefined {
+  if (
+    !(component instanceof Markdown) ||
+    component.constructor !== Markdown ||
+    component.render !== Markdown.prototype.render ||
+    rows.length === 0
+  )
+    return;
+  const rendered = component.render(width);
+  const cached = verified.get(rendered);
+  if (cached) return cached;
+  const ref: unknown = component["cachedTokens"];
+  const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
+  if (!Parsed.Check(parsed)) return;
+  const {source, tokens} = parsed;
+  if (
+    !canCopyMarkdown(source, tokens) ||
+    !tokens.every((token) => inspectBlock(token, []))
+  )
+    return;
+  const stock = new Markdown(source, 0, 0, getMarkdownTheme()).render(width);
+  if (
+    stock.length !== rows.length ||
+    !stock.every((line, i) => line === rows[i])
+  )
+    return;
+  const action: CopyAction = {label: "Markdown", text: source};
+  verified.set(rendered, action);
+  return action;
 }
 
 // Match the parser's rows in order, not by searching for code that might
@@ -199,30 +267,28 @@ function sources(
   parsed: ReturnType<typeof Parsed.Parse>,
   meta: MessageLayout,
 ) {
-  const blocks = new Map<
-    Type.Static<typeof Token>,
-    {markdown?: string; code?: string}
-  >();
+  type Source = {markdown?: string; code?: string; nested?: Block[]};
+  const blocks = new Map<Block, Source>();
   if (block.streaming) return blocks;
   const source = messageSource(block.markdown, parsed.source);
   const {tokens} = parsed;
-  const safe = canCopyMarkdown(source, tokens);
-  if (safe && tokens.every(completeTable))
-    meta.actions.push({label: "Markdown", text: source});
-  const lines = source.includes("\t") ? source.split(/\r\n?|\n/gu) : undefined;
-  if (
-    lines &&
-    tokens.map(({raw}) => raw).join("") !==
+  let whole = canCopyMarkdown(source, tokens);
+  const lines =
+    source.includes("\t") &&
+    tokens.map(({raw}) => raw).join("") ===
       parsed.source.replaceAll(/\r\n?/gu, "\n")
-  )
-    return blocks;
+      ? source.split(/\r\n?|\n/gu)
+      : undefined;
   let row = 0;
   for (const token of tokens) {
     const count = token.raw.split("\n").length;
-    const part: {markdown?: string; code?: string} = {};
+    const part: Source = {};
+    const nested: Block[] = [];
+    const safe = inspectBlock(token, nested);
+    if (nested.length > 0) part.nested = nested;
+    if (!safe) whole = false;
     if (
       safe &&
-      completeTable(token) &&
       ["paragraph", "heading", "list", "table", "code"].includes(token.type)
     ) {
       const raw = token.raw.replace(/\n+$/u, "");
@@ -242,7 +308,85 @@ function sources(
     blocks.set(token, part);
     row += count - 1;
   }
+  if (whole) meta.actions.push({label: "Markdown", text: source});
   return blocks;
+}
+
+// A container repeats its gutter on every wrap, but the code indent only
+// starts logical lines. Verify both against the actual rows before mapping.
+function codeColumns(
+  source: string,
+  rows: string[],
+  prefix: string,
+  indent: string,
+  left: number,
+  width: number,
+) {
+  const columns: number[] = [];
+  for (const line of source.split("\n")) {
+    const wrapped = wrapTextWithAnsi(
+      indent + line,
+      Math.max(1, width - prefix.length),
+    );
+    for (const [i, row] of wrapped.entries()) {
+      if ((prefix + row).trimEnd() !== rows[columns.length]) return;
+      columns.push(left + prefix.length + (i === 0 ? indent.length : 0));
+    }
+  }
+  if (columns.length === rows.length) return columns;
+}
+
+function closedFence(markdown: string) {
+  const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(markdown)?.[1];
+  const closing = /\n {0,3}(`{3,}|~{3,})$/u.exec(markdown)?.[1];
+  return marker !== undefined && closing?.startsWith(marker) === true;
+}
+
+// Pi leaves the delimiters in lists and quotes. Pair every rendered fence
+// in parser order; extra fence-like rows make the correspondence uncertain.
+function nestedCode(
+  tokens: Block[] | undefined,
+  rows: string[],
+  left: number,
+  width: number,
+  indent = "  ",
+) {
+  if (!tokens || tokens.length === 0) return [];
+  const result: NonNullable<Span["nested"]> = [];
+  const plain = rows.map((row) => stripTerminalSequences(row).trimEnd());
+  const fences = plain.flatMap((row, i) =>
+    /^[ │]*(?:(?:[-+*]|\d+[.)]) (?:\[[ xX]\] )?[ │]*)?```/u.test(row)
+      ? [i]
+      : [],
+  );
+  if (fences.length !== tokens.length * 2) return [];
+  for (const [i, token] of tokens.entries()) {
+    const open = fences[2 * i];
+    const close = fences[2 * i + 1];
+    if (open === undefined || close === undefined) return [];
+    const border = plain[close];
+    const start = plain[open];
+    if (
+      !border ||
+      !start ||
+      !/^[ │]*```$/u.test(border) ||
+      start.slice(border.length - 3) !== "```" + (token.lang ?? "")
+    )
+      return [];
+    const source = token.text;
+    const markdown = token.raw.trimEnd();
+    if (!source || !safeBlock(token) || !closedFence(markdown)) continue;
+    const columns = codeColumns(
+      source,
+      plain.slice(open + 1, close),
+      border.slice(0, -3),
+      indent,
+      left,
+      width,
+    );
+    if (columns) result.push({at: open + 1, columns, source, markdown});
+  }
+  return result;
 }
 
 function layout(
@@ -294,7 +438,7 @@ function layout(
     if (lines.length > 0) {
       lines.push(panel(""));
     }
-    const {code, markdown} = blocks.get(token) ?? {};
+    const {code, markdown, nested} = blocks.get(token) ?? {};
     if (code)
       meta.actions.push({label: "code", text: code, offset: lines.length});
     // The marker hangs outside the reading column. Only a block that needs
@@ -306,7 +450,22 @@ function layout(
     const left = progress
       ? PROGRESS_INDENT
       : Math.max(2, Math.floor((width - size) / 2));
+    const commands = nestedCode(
+      nested,
+      rows,
+      left,
+      prose,
+      renderer.theme.codeBlockIndent,
+    );
+    for (const command of commands) {
+      meta.actions.push({
+        label: "code",
+        text: command.source,
+        offset: lines.length + command.at,
+      });
+    }
     meta.spans.push({
+      nested: commands,
       at: lines.length,
       left: left + Number(token.type === "code"),
       height: rows.length,

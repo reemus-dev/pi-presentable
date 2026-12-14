@@ -10,8 +10,13 @@ import {
   fauxThinking,
   fauxToolCall,
 } from "@earendil-works/pi-ai";
-import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
-import {Text} from "@earendil-works/pi-tui";
+import {
+  DynamicBorder,
+  type ExtensionAPI,
+  getMarkdownTheme,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
+import {Box, Container, Markdown, Spacer, Text} from "@earendil-works/pi-tui";
 
 const read = (path: string) => fauxToolCall("read", {path});
 const work = (...content: FauxContentBlock[]) =>
@@ -26,6 +31,7 @@ export default function scenario(pi: ExtensionAPI) {
   }
   const provider = fauxProvider({tokensPerSecond: 48});
   pi.registerProvider(provider.provider);
+  registerPolicyReview(pi);
   if (process.env.PRESENTABLE_COMPAT === "1") {
     compatibility(pi, provider);
   } else {
@@ -41,7 +47,282 @@ export default function scenario(pi: ExtensionAPI) {
   });
 }
 
+// ─── Synthetic extension renderers ───
+
+function border(theme: Theme) {
+  return new DynamicBorder((text) => theme.fg("muted", text));
+}
+
+function registerFetch(pi: ExtensionAPI) {
+  const parameters = Type.Object({url: Type.String()});
+  type FetchDetails =
+    | {url: string; status: "fetching"}
+    | {url: string; status: "success"; title: string};
+  pi.registerTool<typeof parameters, FetchDetails>({
+    name: "web_fetch",
+    label: "Web Fetch",
+    description: "Show a saved gateway handbook excerpt",
+    parameters,
+    async execute(_id, {url}, signal, update) {
+      update?.({content: [], details: {status: "fetching", url}});
+      await sleep(1800, undefined, {signal});
+      return {
+        content: [
+          fauxText(
+            "## Rolling deployments\n\nThe gateway returns **504** if a draining replica misses its deadline. It never retries upstream. Clients may retry a `GET` once.",
+          ),
+        ],
+        details: {
+          status: "success",
+          url,
+          title: "Gateway handbook · Rolling deployments",
+        },
+      };
+    },
+    renderCall(args, theme, ctx) {
+      const title = theme.fg("toolTitle", theme.bold("web_fetch"));
+      return new Text(
+        ctx.isPartial && !ctx.executionStarted
+          ? `${title} • ${args.url ?? ""}`
+          : "",
+        0,
+        0,
+      );
+    },
+    renderResult(result, opts, theme) {
+      const title = theme.fg("toolTitle", theme.bold("web_fetch"));
+      if (opts.isPartial || result.details?.status === "fetching") {
+        return new Text(
+          `${title} • ${result.details?.url} ${theme.fg("warning", "fetching")}`,
+          0,
+          0,
+        );
+      }
+      const heading = new Text(
+        `${title} ${theme.fg("success", "[ok]")} • ${theme.fg("dim", result.details?.title ?? "")}`,
+        0,
+        0,
+      );
+      const output = result.content[0];
+      if (!opts.expanded || output?.type !== "text") return heading;
+      const body = new Container();
+      body.addChild(heading);
+      body.addChild(border(theme));
+      body.addChild(new Markdown(output.text, 0, 0, getMarkdownTheme()));
+      return body;
+    },
+  });
+}
+
+const REVIEWS = {
+  transport: {
+    prompt: "Check whether a second failed GET can trigger another retry.",
+    tools: ["read", "grep", "read", "read", "grep", "read"],
+    answer:
+      "Both sends call `send` directly. **Two sends maximum**, even on consecutive 503s.",
+  },
+  auth: {
+    prompt: "Check how the panel handles a 401 or 429 on the second send.",
+    tools: ["grep", "read", "read"],
+    answer:
+      "The panel reads `WWW-Authenticate` on 401 and `Retry-After` on 429. Return the second response intact.",
+  },
+};
+
+function review(agentId: keyof typeof REVIEWS) {
+  return fauxToolCall("subagent", {agentId, prompt: REVIEWS[agentId].prompt});
+}
+
+function registerSubagent(pi: ExtensionAPI) {
+  const parameters = Type.Object({
+    agentId: Type.Union([Type.Literal("transport"), Type.Literal("auth")]),
+    prompt: Type.String(),
+  });
+  type Activity = {
+    agentId: keyof typeof REVIEWS;
+    status: "running" | "completed";
+    toolCalls: number;
+    tools: {name: string; state: "pending" | "success"}[];
+  };
+  pi.registerTool<typeof parameters, Activity>({
+    name: "subagent",
+    label: "Subagent",
+    description: "Replay a local review",
+    parameters,
+    executionMode: "parallel",
+    async execute(_id, {agentId}, signal, update) {
+      const {tools, answer} = REVIEWS[agentId];
+      const activity = (count: number, running: boolean): Activity => ({
+        agentId,
+        status: running ? "running" : "completed",
+        toolCalls: count,
+        tools: tools.slice(0, count).map((name, index) => ({
+          name,
+          state: running && index === count - 1 ? "pending" : "success",
+        })),
+      });
+      for (let count = 1; count <= tools.length; count++) {
+        update?.({content: [], details: activity(count, true)});
+        await sleep(1100, undefined, {signal});
+      }
+      return {
+        content: [fauxText(answer)],
+        details: activity(tools.length, false),
+      };
+    },
+    renderCall(args, theme, ctx) {
+      const title = theme.fg("toolTitle", theme.bold("subagent"));
+      return new Text(
+        ctx.isPartial && !ctx.executionStarted
+          ? `${title} ◌ • ${args.agentId ?? ""} • 0 tools`
+          : "",
+        0,
+        0,
+      );
+    },
+    renderResult(result, opts, theme, ctx) {
+      const tools = result.details?.tools ?? [];
+      const icon = opts.isPartial
+        ? theme.fg("warning", "↻")
+        : theme.fg("success", "✓");
+      const prompt = ctx.args.prompt;
+      const heading = new Text(
+        [
+          `${theme.fg("toolTitle", theme.bold("subagent"))} ${icon}`,
+          theme.fg("accent", ctx.args.agentId),
+          theme.fg("dim", prompt),
+          theme.fg("dim", `${tools.length} tools`),
+        ].join(theme.fg("muted", " • ")),
+        0,
+        0,
+      );
+      if (!opts.expanded && !opts.isPartial) return heading;
+      const body = new Container();
+      body.addChild(heading);
+      if (opts.expanded) {
+        body.addChild(border(theme));
+        body.addChild(new Markdown(prompt, 0, 0, getMarkdownTheme()));
+        body.addChild(border(theme));
+      }
+      const visible = opts.expanded ? tools : tools.slice(-5);
+      if (visible.length < tools.length) {
+        body.addChild(
+          new Text(
+            theme.fg(
+              "muted",
+              `… ${tools.length - visible.length} earlier tool calls`,
+            ),
+            0,
+            0,
+          ),
+        );
+      }
+      for (const {name, state} of visible) {
+        const mark =
+          state === "pending"
+            ? theme.fg("warning", "↻")
+            : theme.fg("success", "✓");
+        body.addChild(
+          new Text(`• ${theme.fg("toolTitle", name)} ${mark}`, 0, 0),
+        );
+      }
+      const output = result.content[0];
+      if (!opts.isPartial && output?.type === "text") {
+        body.addChild(border(theme));
+        body.addChild(new Markdown(output.text, 0, 0, getMarkdownTheme()));
+      }
+      return body;
+    },
+  });
+}
+
+function registerFilehooks(pi: ExtensionAPI) {
+  const details = {
+    event: "turn_end",
+    touchedFiles: ["client.ts", "notes.md"],
+    changedFiles: [],
+    executedHooks: [
+      {name: "format", code: 0},
+      {name: "retry-policy", code: 0},
+    ],
+    continue: true,
+  };
+  pi.on("turn_end", (event) => {
+    if (
+      event.outcome !== "completed" ||
+      !event.toolResults.some((result) => result.toolName === "write") ||
+      event.toolResults.some((result) => result.isError)
+    ) {
+      return;
+    }
+    return {
+      entries: [
+        ...event.entries,
+        {
+          type: "custom_message",
+          customType: "filehooks",
+          display: true,
+          details,
+          content:
+            "**Retry policy check passed**\n\n- `client.ts` retries 502, 503 and 504.\n- `notes.md` documents the single retry limit.",
+        },
+      ],
+    };
+  });
+  pi.registerMessageRenderer<typeof details>(
+    "filehooks",
+    (message, {expanded}, theme) => {
+      const report = message.details;
+      if (!report || typeof message.content !== "string") return;
+      const failed = report.executedHooks.filter(({code}) => code > 0).length;
+      const box = new Box(1, 1, (text) =>
+        theme.bg(failed ? "toolErrorBg" : "toolSuccessBg", text),
+      );
+      const icon = failed ? theme.fg("error", "✗") : theme.fg("success", "✓");
+      const title = theme.fg("customMessageLabel", theme.bold("[filehooks]"));
+      box.addChild(
+        new Text(
+          [
+            `${title} ${icon} ${report.event}`,
+            `${report.executedHooks.length} hooks`,
+            `${failed} failed`,
+            `${report.touchedFiles.length} files`,
+            `${report.changedFiles.length} changed`,
+            `continue=${report.continue ? "yes" : "no"}`,
+          ].join(theme.fg("muted", " · ")),
+          0,
+          0,
+        ),
+      );
+      box.addChild(
+        new Text(
+          theme.fg(
+            "muted",
+            `Hooks: ${report.executedHooks.map(({name}) => name).join(", ")}`,
+          ),
+          0,
+          0,
+        ),
+      );
+      if (expanded) {
+        box.addChild(new Spacer(1));
+        box.addChild(
+          new Markdown(message.content, 1, 0, getMarkdownTheme(), {
+            color: (text) => theme.fg("customMessageText", text),
+          }),
+        );
+      }
+      return box;
+    },
+  );
+}
+
+// ─── Live turns ───
+
 function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
+  registerFetch(pi);
+  registerSubagent(pi);
+  registerFilehooks(pi);
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "read" || event.input.path !== "gateway.log") {
       return;
@@ -75,7 +356,18 @@ A 504 followed by a 401 is the useful edge case. The caller needs the sign-in ch
         ),
         work(
           fauxText(
-            "There’s no local override. I’ll widen the status check and document what happens when the second request fails.",
+            "There’s no local override. I’ll check the deployment guidance while two reviewers trace the retry limit and the panel’s response handling.",
+          ),
+          review("transport"),
+          fauxToolCall("web_fetch", {
+            url: "https://gateway.example.invalid/handbook/rolling-deployments",
+          }),
+          review("auth"),
+          read("routes.conf"),
+        ),
+        work(
+          fauxText(
+            "The gateway doesn’t retry. I’ll widen the client’s status check and document what happens when the second request fails.",
           ),
           fauxToolCall("edit", {
             path: "client.ts",
@@ -168,7 +460,9 @@ function compatibility(pi: ExtensionAPI, provider: FauxProviderHandle) {
       ]),
     ]);
   });
+}
 
+function registerPolicyReview(pi: ExtensionAPI) {
   pi.registerTool({
     name: "review_policy",
     label: "Policy review",

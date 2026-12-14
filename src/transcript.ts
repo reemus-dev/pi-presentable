@@ -9,6 +9,7 @@ import {
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
+  CustomEditor,
   type Theme,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -27,6 +28,7 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
+import {codemode} from "./codemode.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
 import {toolActions} from "./copy.js";
 import {
@@ -35,11 +37,13 @@ import {
   PROGRESS_INDENT,
   type Prose,
 } from "./messages.js";
+import {expand, nativeCall, notice, restoreExpansion} from "./native.js";
 import {navigation, type Stop} from "./navigation.js";
 import {
   activity,
   type ActivityLayout,
   ActivityState,
+  type Body,
   type Call,
 } from "./presentation.js";
 import {decorate, selectedMarkers} from "./screen.js";
@@ -88,6 +92,7 @@ const Card = Compile(
     toolDefinition: Type.Optional(
       Type.Object({
         name: Type.Optional(Type.String()),
+        label: Type.Optional(Type.String()),
         renderShell: Type.Optional(Type.String()),
         renderCall: Type.Optional(Type.Unknown()),
         renderResult: Type.Optional(Type.Unknown()),
@@ -99,6 +104,7 @@ const Card = Compile(
     result: Type.Optional(
       Type.Object({
         isError: Type.Boolean(),
+        durationMs: Type.Optional(Type.Number()),
         content: Type.Array(
           Type.Object({
             type: Type.String(),
@@ -111,7 +117,7 @@ const Card = Compile(
   }),
 );
 
-type Item = {call: Call} | {other: Component | Prose};
+type Item = {call: Call} | {other: Component | Prose | {notice: Call}};
 
 // A renderer extension may override a built-in without replacing the tool.
 // Pi shares these render functions across definitions. No tool is run here.
@@ -165,10 +171,7 @@ function detail(
   width: number,
   expandedHere: WeakSet<Component>,
 ) {
-  if (card["expanded"] !== true) {
-    expandedHere.add(card);
-    card.setExpanded(true);
-  }
+  expand(card, expandedHere);
   const result: unknown = card["resultRendererComponent"];
   if (result instanceof Text || result instanceof Container) {
     const lines = result.render(width);
@@ -182,13 +185,19 @@ const Preview = Compile(
   Type.Object({preview: Type.Object({diff: Type.String()})}),
 );
 
-type Change = Pick<Call, "changes" | "detail">;
+type Change = Pick<Call, "changes" | "note"> & Pick<Body, "detail">;
 // Keep only the current rendering per card. Pi rebuilds the projection on
 // every streaming frame, including edits far above the viewport.
 const changes = new WeakMap<
   Component,
   {source: string; path: string; colors: Theme["colors"]; change: Change}
 >();
+
+function writtenLines(content: string) {
+  if (content === "") return "empty file";
+  const count = content.replace(/\n$/u, "").split("\n").length;
+  return `${count} ${count === 1 ? "line" : "lines"}`;
+}
 
 function changeDetail(
   card: ToolExecutionComponent,
@@ -206,9 +215,10 @@ function changeDetail(
   const edit = card["toolName"] === "edit" ? parseEdit(source) : undefined;
   if (!edit && card["toolName"] === "edit") return;
   let columns = 0;
-  let rendered: ReturnType<Call["detail"]> = {rows: [], gutter: 0};
+  let rendered: ReturnType<NonNullable<Body["detail"]>> = {rows: [], gutter: 0};
   const change: Change = {
     changes: edit,
+    note: edit ? undefined : writtenLines(source),
     detail(width) {
       if (columns !== width) {
         rendered = edit
@@ -259,21 +269,44 @@ function callItem(
   if (fields.toolCallId !== part.id || fields.toolName !== part.name) {
     return;
   }
-  const label = describeCall(part.name, part.arguments);
-  if (
-    !label ||
-    !builtins.has(part.name) ||
-    !stockRenderer(sibling, fields) ||
-    fields.result?.content.some((block) => block.type !== "text")
-  ) {
+  if (fields.result?.content.some((block) => block.type !== "text")) {
     return {other: sibling};
   }
+  return presentCall(part, sibling, fields, builtins.has(part.name), theme);
+}
+
+function presentCall(
+  part: Type.Static<typeof Tool>,
+  sibling: ToolExecutionComponent,
+  fields: ReturnType<typeof Card.Parse>,
+  builtin: boolean,
+  theme: Theme,
+): Item {
   const state = callState(fields);
+  const durationMs = fields.result?.durationMs;
+  const generic = (): Item => {
+    const call = nativeCall(
+      sibling,
+      part.name,
+      state,
+      fields.toolDefinition?.label,
+    );
+    return call ? {call: {...call, durationMs}} : {other: sibling};
+  };
+  if (part.name === "codemode" && builtin) {
+    const script = codemode(sibling, part.arguments.code, state, fields);
+    if (script) return {call: script};
+  }
+  const label = describeCall(part.name, part.arguments);
+  if (!label || !builtin || !stockRenderer(sibling, fields)) {
+    return generic();
+  }
   const actions =
     !fields.isPartial && fields.result ? toolActions(part, fields.result) : [];
   const call: Call = {
     ...label,
     card: sibling,
+    durationMs,
     actions,
     state,
     detail(width, expandedHere) {
@@ -289,13 +322,13 @@ function callItem(
     },
   };
   if (part.name === "edit" || part.name === "write") {
-    if (fields.result?.isError) return {other: sibling};
+    if (fields.result?.isError) return generic();
     const source = changeSource(sibling, part, fields);
     if (source === undefined) {
-      if (!fields.isPartial) return {other: sibling};
+      if (!fields.isPartial) return generic();
     } else {
       const change = changeDetail(sibling, label.target, source, theme);
-      if (!change) return {other: sibling};
+      if (!change) return generic();
       return {call: {...call, ...change}};
     }
   }
@@ -393,7 +426,7 @@ function isPanel(item: Item | undefined) {
   return (
     item &&
     "other" in item &&
-    !("render" in item.other) &&
+    "role" in item.other &&
     item.other.role !== "progress"
   );
 }
@@ -449,10 +482,16 @@ function project(
         },
       });
     } else {
-      items.push({other: child});
+      const entry = notice(child);
+      items.push({other: entry ? {notice: entry} : child});
     }
   }
-  return groupAdjacent(items);
+  return groupAdjacent(items).map((group) => {
+    if ("calls" in group) return group;
+    const {other} = group;
+    if ("render" in other || "markdown" in other) return {other};
+    return {calls: [other.notice]};
+  });
 }
 
 function addMessage(
@@ -566,9 +605,10 @@ function renderChat(
       const meta = activities.get(index);
       if (parent && meta) {
         for (const span of meta.spans) spans.push({...span, at: top + span.at});
-        stops.push({kind: "group", card: parent, row: top + 1});
+        if (group.calls[0]?.verb !== "Notice")
+          stops.push({kind: "group", card: parent, row: top + 1});
         for (const [offset, header] of meta.headers) {
-          stops.push({kind: "call", ...header, parent, row: top + offset});
+          stops.push({kind: "call", ...header, row: top + offset});
         }
       }
     }
@@ -637,6 +677,12 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   // event. Observe unhandled moves over the editor and footer at the root.
   const leave = (event: TuiMouseEvent): undefined => {
     if (event.type === "move") clearHover();
+    if (
+      event.type === "press" &&
+      event.button === "left" &&
+      dock.inEditor(event.screenY)
+    )
+      nav.edit();
   };
   if (
     root instanceof Container &&
@@ -649,16 +695,28 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   let current = chat;
   const releaseCards = () => {
     for (const child of chat.children) {
-      if (
-        state.expandedHere.delete(child) &&
-        child instanceof ToolExecutionComponent &&
-        !expandAll()
-      ) {
-        child.setExpanded(false);
-      }
+      if (state.expandedHere.delete(child) && !expandAll())
+        restoreExpansion(child);
     }
   };
+  // Pi routes keys straight to a focused child, even after a fold removes
+  // it. Only return focus if that child still owns it, never from a prompt.
+  const releaseFocus = (spans: SelectionFrame["spans"]) => {
+    const focus = state.bodyFocus;
+    if (
+      !focus ||
+      spans.some((span) => span.owner === focus.card && span.kind !== "header")
+    )
+      return;
+    state.bodyFocus = undefined;
+    if (tui.getFocusedComponent() !== focus.target) return;
+    const editors = tui.children[4];
+    const editor =
+      editors instanceof Container ? editors.children[0] : undefined;
+    if (editor instanceof CustomEditor) tui.setFocus(editor);
+  };
   const restore = () => {
+    releaseFocus([]);
     current = chat;
     dock.restore();
     if (viewport.updateLayout === update)
@@ -701,6 +759,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       if (tui.mode !== "fullscreen" || width < 18) {
         if (current === view) {
           state.hover = undefined;
+          releaseFocus([]);
           releaseCards();
         }
         current = chat;
@@ -713,6 +772,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         if (all) state.hover = undefined;
         const groups = project(chat.children, builtins(), theme);
         frame = renderChat(view, groups, state, all, theme, width, nav.focus);
+        releaseFocus(frame.spans);
         current = view;
         return frame.rows;
       } catch {

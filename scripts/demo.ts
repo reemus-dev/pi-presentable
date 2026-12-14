@@ -18,7 +18,11 @@ import {
   type ToolCall,
   type ToolResultMessage,
 } from "@earendil-works/pi-ai";
-import {createEditTool, SessionManager} from "@earendil-works/pi-coding-agent";
+import {
+  type CodemodeToolDetails,
+  createEditTool,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   throw new Error("Run the demo in an interactive terminal.");
@@ -88,20 +92,18 @@ function work(progress: string, ...calls: ToolCall[]) {
 
 function recordResult(
   call: ToolCall,
-  {
-    content,
-    details,
-    isError = false,
-  }: Pick<ToolResultMessage, "content" | "details"> & {isError?: boolean},
+  result: Pick<
+    ToolResultMessage,
+    "content" | "details" | "nestedCalls" | "durationMs"
+  > & {isError?: boolean},
 ) {
   history.appendMessage({
     role: "toolResult",
     toolName: call.name,
     toolCallId: call.id,
     timestamp: Date.now(),
-    content,
-    details,
-    isError,
+    isError: false,
+    ...result,
   });
 }
 
@@ -153,13 +155,52 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
   );
 
   ask("Can the second send loop? What if a timeout is followed by a 401?");
+  // Pi stores the nested arguments for replay and a compact preview for its renderer.
+  const paths = ["request.ts", "transport.ts", "session.ts"];
+  const script = fauxToolCall("codemode", {
+    code: `const paths = ${JSON.stringify(paths)}
+for (const path of paths) {
+  text(await tools.read({path}))
+}`,
+  });
+  work("I’ll trace the second send and look for a session handler.", script);
+  const error = "ENOENT: no such file or directory, open 'session.ts'";
+  const calls = [];
+  const previews = [];
+  for (const [index, path] of paths.entries()) {
+    const call = {
+      id: `${script.id}/${index + 1}`,
+      name: "read",
+      durationMs: 12,
+      ...(path === "session.ts"
+        ? {status: "error" as const, error}
+        : {status: "ok" as const}),
+    };
+    calls.push({...call, arguments: {path}});
+    previews.push({...call, args: JSON.stringify({path})});
+  }
+  recordResult(script, {
+    isError: true,
+    durationMs: 51,
+    nestedCalls: {calls, complete: true},
+    details: {calls: previews} satisfies CodemodeToolDetails,
+    content: [
+      fauxText("Script failed\nWall time 0.051 seconds\nOutput:\n"),
+      fauxText(
+        `${files["request.ts"]}\n${files["transport.ts"]}\n\nScript error: ${error}`,
+      ),
+    ],
+  });
+
   const search = fauxToolCall("grep", {pattern: "send\\(", glob: "*.ts"});
   const transport = fauxToolCall("read", {path: "transport.ts"});
   const auth = fauxToolCall("read", {path: "auth.ts"});
+  const review = fauxToolCall("review_policy", {trace: "edge.log"});
   work(
-    "I’ll check where each send goes and who handles a sign-in challenge.",
+    "There’s no session.ts. I’ll check the send sites, the auth handler and the request IDs in the edge log.",
     search,
     transport,
+    review,
     auth,
   );
   recordResult(search, {
@@ -170,6 +211,13 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
     ],
   });
   recordResult(transport, {content: [fauxText(files["transport.ts"])]});
+  recordResult(review, {
+    content: [
+      fauxText(
+        "r012 and r013 have different request IDs. Neither request was retried upstream.",
+      ),
+    ],
+  });
   recordResult(auth, {content: [fauxText(files["auth.ts"])]});
   history.appendMessage(
     fauxAssistantMessage(`No. Both calls go straight to \`send\`. The second response goes back to the caller without another policy check.
@@ -223,6 +271,22 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
     edit,
   );
   recordResult(edit, await createEditTool(home).execute(edit.id, input));
+
+  history.appendCustomMessageEntry(
+    "filehooks",
+    "**Retry policy check failed**\n\nThe matrix expects a second send on `502` and `504`, but `client.ts` only retries `503`.",
+    true,
+    {
+      event: "turn_end",
+      touchedFiles: [path],
+      changedFiles: [],
+      executedHooks: [
+        {name: "format", code: 0},
+        {name: "retry-policy", code: 1},
+      ],
+      continue: true,
+    },
+  );
 
   // Historical command and output only. Bash is not enabled for the provider.
   const baseline = fauxToolCall("bash", {
@@ -281,8 +345,9 @@ function run(...prompt: string[]) {
       ...(theme ? ["--theme", resolve(theme)] : ["--no-themes"]),
       "--no-approve",
       "--tools",
-      // Keep the stock Bash renderer registered for history but inactive.
-      compat ? "read,review_policy" : "-bash",
+      // Modifiers keep historical renderers registered; an allowlist removes them.
+      compat ? "read,review_policy" : "-bash,-codemode",
+      ...(compat ? [] : ["-e", "builtin:codemode"]),
       "-e",
       project,
       "-e",

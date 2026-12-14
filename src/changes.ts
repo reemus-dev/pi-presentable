@@ -57,35 +57,126 @@ export function parseEdit(diff: string) {
 
 const SEGMENTER = new Intl.Segmenter(undefined, {granularity: "word"});
 
-function replacement(lines: readonly Line[], index: number, added: boolean) {
-  const pair = added ? index - 1 : index;
-  if (
-    lines[pair]?.sign === "-" &&
-    lines[pair + 1]?.sign === "+" &&
-    lines[pair - 1]?.sign !== "-" &&
-    lines[pair + 2]?.sign !== "+"
-  ) {
-    return lines[added ? pair : pair + 1]?.text;
-  }
+// Tokenize only replacement candidates, not whole files or minified lines.
+function words({text}: Line) {
+  if (text.length > 2048) return [];
+  return Array.from(SEGMENTER.segment(text), (part) => part.segment);
 }
 
-// Compare whole words and slice the highlighted result by terminal columns.
-function emphasize(styled: string, text: string, other: string, theme: Theme) {
-  const a = Array.from(SEGMENTER.segment(text), (part) => part.segment);
-  const b = Array.from(SEGMENTER.segment(other), (part) => part.segment);
+function commonEdges(a: string[], b: string[]) {
   let start = 0;
   let end = 0;
   const length = Math.min(a.length, b.length);
   while (start < length && a[start] === b[start]) start++;
   while (end < length - start && a.at(-1 - end) === b.at(-1 - end)) end++;
-  if (start + end === 0 || start + end === a.length) return styled;
-  const left = visibleWidth(a.slice(0, start).join(""));
-  const right = visibleWidth(a.slice(0, a.length - end).join(""));
+  return {start, end, score: start + end};
+}
+
+// Compare whole words and slice the highlighted result by terminal columns.
+function emphasize(
+  styled: string,
+  tokens: string[],
+  start: number,
+  end: number,
+  theme: Theme,
+) {
+  if (start + end === tokens.length) return styled;
+  const left = visibleWidth(tokens.slice(0, start).join(""));
+  const right = visibleWidth(tokens.slice(0, tokens.length - end).join(""));
   return (
     sliceByColumn(styled, 0, left, true) +
-    theme.underline(sliceByColumn(styled, left, right - left, true)) +
-    sliceByColumn(styled, right, visibleWidth(text) - right, true)
+    theme.style(sliceByColumn(styled, left, right - left, true), {
+      underline: true,
+    }) +
+    sliceByColumn(styled, right, Infinity, true)
   );
+}
+
+function emphasizeRun(
+  removed: Line[],
+  added: Line[],
+  styled: Map<Line, string>,
+  theme: Theme,
+) {
+  if (removed.length === 0 || added.length === 0) return;
+  const [short, long] =
+    removed.length <= added.length ? [removed, added] : [added, removed];
+  const candidates = long.map((line) => ({line, tokens: words(line)}));
+  let cursor = 0;
+  for (const [i, line] of short.entries()) {
+    const tokens = words(line);
+    // Allow extra lines on either side without an all-pairs comparison.
+    const last = Math.min(cursor + 4, long.length - (short.length - i));
+    let best = candidates[cursor];
+    if (!best) break;
+    let edges = commonEdges(tokens, best.tokens);
+    for (let j = cursor + 1; j <= last; j++) {
+      const candidate = candidates[j];
+      if (!candidate) break;
+      const match = commonEdges(tokens, candidate.tokens);
+      if (match.score > edges.score) {
+        edges = match;
+        best = candidate;
+        cursor = j;
+      }
+    }
+    cursor++;
+    if (edges.score === 0) continue;
+    for (const row of [{line, tokens}, best]) {
+      const code = styled.get(row.line) ?? row.line.text;
+      styled.set(
+        row.line,
+        emphasize(code, row.tokens, edges.start, edges.end, theme),
+      );
+    }
+  }
+}
+
+function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
+  const language = getLanguageFromPath(path);
+  const styled = new Map<Line, string>();
+  // Lex each side independently, restarting at omitted context. Shared rows
+  // take their syntax from the new side.
+  function highlight(side: Line[]) {
+    if (side.length === 0) return;
+    const code = highlightCode(
+      side.map((line) => line.text).join("\n"),
+      language,
+    );
+    for (const [i, line] of side.entries())
+      styled.set(line, code[i] ?? line.text);
+    side.length = 0;
+  }
+  const before: Line[] = [];
+  const after: Line[] = [];
+  for (const line of lines) {
+    if (!line.old && !line.next) {
+      highlight(before);
+      highlight(after);
+    }
+    if (line.old) before.push(line);
+    if (line.next) after.push(line);
+  }
+  highlight(before);
+  highlight(after);
+
+  for (let i = 0; i < lines.length;) {
+    if (lines[i]?.sign !== "-") {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (lines[i]?.sign === "-") i++;
+    const middle = i;
+    while (lines[i]?.sign === "+") i++;
+    emphasizeRun(
+      lines.slice(start, middle),
+      lines.slice(middle, i),
+      styled,
+      theme,
+    );
+  }
+  return styled;
 }
 
 export function renderEdit(
@@ -103,9 +194,9 @@ export function renderEdit(
   const {toolPendingBg, toolSuccessBg, toolErrorBg} = theme.colors;
   const add = mixColors(toolPendingBg, toolSuccessBg, 0.8, "srgb");
   const remove = mixColors(toolPendingBg, toolErrorBg, 0.8, "srgb");
-  const language = getLanguageFromPath(path);
+  const styled = styleEdit(lines, path, theme);
   const rows: string[] = [];
-  for (const [index, line] of lines.entries()) {
+  for (const line of lines) {
     const {old, next, sign, text} = line;
     const numbers = both
       ? `${old.padStart(digits)} ${next.padStart(digits)}`
@@ -116,11 +207,7 @@ export function renderEdit(
     const bg = added ? add : remove;
     const marker = changed ? theme.fg(color, sign) : " ";
     const prefix = `${theme.fg("dim", numbers)} ${marker} `;
-    let content = highlightCode(text, language)[0] ?? text;
-    const other = replacement(lines, index, added);
-    if (other !== undefined) {
-      content = emphasize(content, text, other, theme);
-    }
+    const content = styled.get(line) ?? text;
     for (const [i, part] of wrapTextWithAnsi(
       content,
       Math.max(1, width - gutter),

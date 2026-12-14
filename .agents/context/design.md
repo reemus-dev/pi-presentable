@@ -63,6 +63,8 @@ order.
   result beneath a subtle guide that stops before the next header. Avoid
   repeating the title. Preserve diff syntax, old and new line numbers, wrapped
   continuations and intraline highlighting.
+- Give notices their own header at the point where they arrived. Keep the
+  outcome visible. A notice interrupts a group and never counts as a call.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
   larger than the glyphs. Name the action on the editor border. Keep controls
   out of selection and search. Never shift text to show them or require special
@@ -84,7 +86,7 @@ terminals that do not forward a key.
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning.          |
 | `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                               |
 | `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                                  |
-| `Ctrl+Alt+↑/↓` or `Ctrl+Shift+↑/↓`              | Jump between user messages and final replies, skipping progress.                                                             |
+| `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                              |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                               |
 
 Show the beginning of an expanded result, not its tail. Keep the header in view
@@ -92,6 +94,10 @@ where possible. A small expansion that fits should not interrupt following. Pi
 retains a numeric offset, so resizing or expanding content above the reader can
 move the inspected item. Preserve the item and its screen position across
 reflow. New output must not pull a reader away from older work.
+
+`Alt+I` also enters or leaves inspection. Use `--presentable-inspect` to change
+that alternate key. Typing a draft or clicking the editor returns to editing.
+While inspecting, `C` and `Tab` belong to the selected row.
 
 Use free space on the editor border for Latest and contextual hints. Reserve no
 extra row. Indicate the direction back to offscreen focus. Never let `Enter`
@@ -119,7 +125,9 @@ when mapping is uncertain. Repeated text alone cannot identify a source row.
 
 Offer explicit actions for message Markdown, code, the original Bash command,
 output, the recorded unified edit patch and written content. Only offer sources
-that exist. Label truncated output as an excerpt.
+that exist. Label truncated output as an excerpt. For an open extension body,
+copy displayed text without terminal controls. Offer Markdown only when the
+transformed source is safe and stock Pi renders it identically.
 
 ## Pi integration constraints
 
@@ -127,10 +135,20 @@ that exist. Label truncated output as an excerpt.
   Use a single group component for adjacent rows. Use Pi's ordered assistant
   content and matching cards for live and reopened sessions, never paint order,
   a parallel event history or fixture metadata.
-- A custom call renderer can contain the entire script. Preserve both call and
-  result, including their interactions. If composition would lose information,
-  leave the complete card native. A native success background is preferable to
-  hiding the tool. Keep this fallback visible in compatibility reviews.
+- Group verified calls by default. Renderer recognition enables richer labels
+  and copy actions, not grouping. A custom call can contain the entire script or
+  redact sensitive arguments. Preserve both call and result, including their
+  interactions. Use the tool label alone when a safe heading is absent. Never
+  infer a custom tool's preview or copy actions from its raw payload.
+- Give each fold one owner. Pi wraps both call and result in click-to-toggle
+  regions. Bypass those regions, not controls installed by the extension. Lift
+  matching plain titles into the header with their useful context. Drop only the
+  title's own separator. Keep the body and its real controls together. Leave
+  images, uncertain matches and unsafe layouts in Pi's native view.
+- For stock Codemode, keep Script, Calls and Output under the parent. Each child
+  call can expose its recorded argument preview, status, cost, timing and error.
+  Pi does not record a separate result for each child. Never run a script to
+  reconstruct output or promote nested calls into transcript calls.
 - Pi records `details.diff` for display and `details.patch` for copying an Edit.
   A Write does not record the previous file. Preserve available live previews.
   On replay show written content when that is all that remains. Never infer
@@ -155,3 +173,7 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    list, table, wrapped line, tab, repeated lines, wide and combining
    characters, and a recorded patch. A payload preview does not prove clipboard
    delivery.
+5. Compare the two running assignments. Expand Web Fetch, click its body, then
+   use the guide. Open a failed Filehooks report without changing either
+   neighboring group. Inside Codemode, inspect the failed child and return to
+   Calls with the keyboard. Check the same gestures on an unfamiliar renderer.

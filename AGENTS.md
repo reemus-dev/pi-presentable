@@ -15,8 +15,10 @@ review cases.
 - `src/transcript.ts` contains the Pi version check and private layout contract.
   Both live and restored assistant components carry the ordered content. Pi
   already matches results to tool cards by ID. Verify the adjacent cards before
-  grouping them. Leave unsupported content native, including images and tools
-  with unfamiliar renderers.
+  grouping them. Group verified text calls regardless of tool name or renderer.
+  `src/native.ts` composes Pi's call, result and notice components.
+  `src/codemode.ts` projects nested calls for the stock renderer only. Leave
+  images and ambiguous matches native.
 - `src/conversation.ts` holds grouping and classification rules independent of
   Pi. `src/navigation.ts` handles inspection and anchors the reader to the
   measured rows. Apply scroll corrections after Pi updates its viewport bounds.
@@ -40,21 +42,23 @@ versions published at least 3 days ago, set in `.npmrc`.
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided
 peers, with exact versions for development.
 
-Run `mise run demo` in a terminal for the dense design review. It seeds a
-synthetic history and streams real Read, Edit and Write calls in a temporary
-workspace. The Bash result is historical, not a command the demo runs. Use
+Run `mise run demo` in a terminal. It mixes real Read, Edit and Write calls in
+an isolated workspace with simulated subagents, Web Fetch and Filehooks. Bash
+and Codemode are historical. The demo never runs their command or script. Use
 `mise run demo -- --compat` for the interrupted turn and unfamiliar policy
-review card. For either scenario, add `--light` or `--theme <file.json>` after
-`--` to preview a theme without loading the rest of a Pi profile. `/quit`
-reopens the same session. A second `/quit` exits and prints the session path.
-`/presentable` toggles the presentation without replacing the session.
+review card.
+
+For either scenario, add `--light` or `--theme <file.json>` after `--` to
+preview a theme without loading the rest of a Pi profile. `/quit` reopens the
+same session. A second `/quit` exits and prints the session path. `/presentable`
+toggles the presentation without replacing the session.
 
 Before supporting a new Pi version, compare live and reopened output at 54, 80
 and 130+ columns. Check that the slow first call stays first, the failure stays
-visible when folded and the native policy review separates the two surrounding
-groups. Inspect with `F4` and a draft in place. Check paging away and returning
-with `Enter`, the native prompt, `↓ Latest`, reload and return to native
-rendering.
+visible when folded and the policy review opens inside the four-call group with
+both its call and result. Inspect with `F4` and a draft in place. Check paging
+away and returning with `Enter`, the native prompt, `↓ Latest`, reload and
+return to native rendering.
 
 Use only synthetic fixtures. Get approval before adding automated tests,
 installing into a daily Pi profile or using a live provider.
