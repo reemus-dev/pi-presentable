@@ -2,6 +2,12 @@ import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {
   AssistantMessageComponent,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
   type Theme,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -11,12 +17,15 @@ import {
   Container,
   Markdown,
   MouseRegion,
+  ScrollView,
   Spacer,
   Text,
   type TUI,
 } from "@earendil-works/pi-tui";
+import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
-import {activity, type Call, Folds, message} from "./presentation.js";
+import {message} from "./messages.js";
+import {activity, type Call, Folds} from "./presentation.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
 // same document for both renderers and keeps writing to its original chat.
@@ -58,13 +67,27 @@ const Card = Compile(
   Type.Object({
     toolName: Type.String(),
     toolCallId: Type.String(),
+    toolDefinition: Type.Optional(
+      Type.Object({
+        name: Type.Optional(Type.String()),
+        renderShell: Type.Optional(Type.String()),
+        renderCall: Type.Optional(Type.Unknown()),
+        renderResult: Type.Optional(Type.Unknown()),
+      }),
+    ),
     isPartial: Type.Boolean(),
     executionStarted: Type.Boolean(),
     expanded: Type.Boolean(),
     result: Type.Optional(
       Type.Object({
         isError: Type.Boolean(),
-        content: Type.Array(Type.Object({type: Type.String()})),
+        content: Type.Array(
+          Type.Object({
+            type: Type.String(),
+            text: Type.Optional(Type.String()),
+          }),
+        ),
+        details: Type.Optional(Type.Unknown()),
       }),
     ),
   }),
@@ -72,8 +95,45 @@ const Card = Compile(
 
 type Item = {call: Call} | {other: Component};
 
-// The native Read renderer returns no output until Pi expands it. Reuse its
-// result slot for highlighting and truncation warnings, not the surrounding box.
+// A renderer extension may override a built-in without replacing the tool.
+// Pi shares these render functions across definitions. No tool is run here.
+const RENDERERS = [
+  createReadToolDefinition("."),
+  createEditToolDefinition("."),
+  createWriteToolDefinition("."),
+  createGrepToolDefinition("."),
+  createFindToolDefinition("."),
+  createLsToolDefinition("."),
+];
+
+function stockRenderer(
+  card: ToolExecutionComponent,
+  fields: ReturnType<typeof Card.Parse>,
+) {
+  const {toolName: name, toolDefinition: definition} = fields;
+  if (!definition) return false;
+  // Pi creates fresh shell closures. Require the full built-in definition
+  // and its standard call and result slots, not just a renderer resolver.
+  if (name === "bash") {
+    const result: unknown = card["resultRendererComponent"];
+    return (
+      definition.name === name &&
+      !definition.renderShell &&
+      card["callRendererComponent"] instanceof Text &&
+      (result === undefined || result instanceof Container)
+    );
+  }
+  const stock = RENDERERS.find((tool) => tool.name === name);
+  return (
+    stock &&
+    stock.renderCall === definition.renderCall &&
+    stock.renderResult === definition.renderResult &&
+    stock.renderShell === definition.renderShell
+  );
+}
+
+// Reuse Pi's expanded result for syntax, truncation warnings and timers,
+// without wrapping another native title and success box around it.
 function detail(
   card: ToolExecutionComponent,
   width: number,
@@ -84,17 +144,84 @@ function detail(
     card.setExpanded(true);
   }
   const result: unknown = card["resultRendererComponent"];
-  if (card["toolName"] === "read" && result instanceof Text) {
+  if (result instanceof Text || result instanceof Container) {
     const lines = result.render(width);
     return lines[0]?.trim() === "" ? lines.slice(1) : lines;
   }
-  return card.render(width);
+  return [];
+}
+
+const Diff = Compile(Type.Object({diff: Type.String()}));
+const Preview = Compile(
+  Type.Object({preview: Type.Object({diff: Type.String()})}),
+);
+
+type Change = Pick<Call, "changes" | "detail">;
+// Keep only the current rendering per card. Pi rebuilds the projection on
+// every streaming frame, including edits far above the viewport.
+const changes = new WeakMap<
+  Component,
+  {source: string; path: string; theme: Theme; change: Change}
+>();
+
+function changeDetail(
+  card: ToolExecutionComponent,
+  path: string,
+  source: string,
+  theme: Theme,
+) {
+  const cached = changes.get(card);
+  if (
+    cached?.source === source &&
+    cached.path === path &&
+    cached.theme === theme
+  )
+    return cached.change;
+  const edit = card["toolName"] === "edit" ? parseEdit(source) : undefined;
+  if (!edit && card["toolName"] === "edit") return;
+  let columns = 0;
+  let rows: string[] = [];
+  const change: Change = {
+    changes: edit,
+    detail(width) {
+      if (columns !== width) {
+        rows = edit
+          ? renderEdit(edit.lines, path, width, theme)
+          : renderWrite(source, path, width, theme);
+        columns = width;
+      }
+      return rows;
+    },
+  };
+  changes.set(card, {source, path, theme, change});
+  return change;
+}
+
+function changeSource(
+  card: ToolExecutionComponent,
+  part: Type.Static<typeof Tool>,
+  fields: ReturnType<typeof Card.Parse>,
+) {
+  if (part.name === "write") {
+    const {content} = part.arguments;
+    return typeof content === "string" ? content : undefined;
+  }
+  const details = fields.result?.details;
+  if (Diff.Check(details)) return details.diff;
+  const call: unknown = card["callRendererComponent"];
+  if (fields.isPartial && Preview.Check(call)) return call.preview.diff;
+}
+
+function callState(fields: ReturnType<typeof Card.Parse>) {
+  if (fields.isPartial) return fields.executionStarted ? "running" : "queued";
+  return fields.result?.isError ? "failed" : "done";
 }
 
 function callItem(
   part: Type.Static<typeof Tool>,
   sibling: Component | undefined,
   builtins: ReadonlySet<string>,
+  theme: Theme,
 ): Item | undefined {
   if (!(sibling instanceof ToolExecutionComponent)) {
     return;
@@ -106,22 +233,34 @@ function callItem(
   if (fields.toolCallId !== part.id || fields.toolName !== part.name) {
     return;
   }
-  const label = builtins.has(part.name)
-    ? describeCall(part.name, part.arguments)
-    : undefined;
-  if (!label || fields.result?.content.some((block) => block.type !== "text")) {
+  const label = describeCall(part.name, part.arguments);
+  if (
+    !label ||
+    !builtins.has(part.name) ||
+    !stockRenderer(sibling, fields) ||
+    fields.result?.content.some((block) => block.type !== "text")
+  ) {
     return {other: sibling};
   }
-  const pending = fields.executionStarted ? "running" : "queued";
-  const settled = fields.result?.isError ? "failed" : "done";
-  return {
-    call: {
-      ...label,
-      card: sibling,
-      state: fields.isPartial ? pending : settled,
-      detail: (width, expandedHere) => detail(sibling, width, expandedHere),
-    },
+  const state = callState(fields);
+  const call: Call = {
+    ...label,
+    card: sibling,
+    state,
+    detail: (width, expandedHere) => detail(sibling, width, expandedHere),
   };
+  if (part.name === "edit" || part.name === "write") {
+    if (fields.result?.isError) return {other: sibling};
+    const source = changeSource(sibling, part, fields);
+    if (source === undefined) {
+      if (!fields.isPartial) return {other: sibling};
+    } else {
+      const change = changeDetail(sibling, label.target, source, theme);
+      if (!change) return {other: sibling};
+      return {call: {...call, ...change}};
+    }
+  }
+  return {call};
 }
 
 function assistantItems(
@@ -169,7 +308,7 @@ function assistantItems(
   let index = 0;
   for (const part of content) {
     if (part.type === "toolCall") {
-      const item = callItem(part, siblings[start + ids.size], builtins);
+      const item = callItem(part, siblings[start + ids.size], builtins, theme);
       if (!item || ids.has(part.id)) {
         return;
       }
@@ -268,6 +407,9 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   if (!(chat instanceof Container) || chat.constructor !== Container) {
     return;
   }
+  const root = "layoutRoot" in tui ? tui.layoutRoot : undefined;
+  const viewport = root instanceof Container ? root.children[0] : undefined;
+  let clickedHeight: number | undefined;
   const folds = new Folds();
   const view = new Container();
   let current = chat;
@@ -291,10 +433,15 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   const wrapper: Component = {
     invalidate() {
+      for (const child of chat.children) changes.delete(child);
       chat.invalidate();
     },
     handleMouse(event) {
-      return current.handleMouse(event);
+      const result = current.handleMouse(event);
+      if (current === view && result?.handled && event.type === "click") {
+        clickedHeight = event.height;
+      }
+      return result;
     },
     render(width) {
       if (tui.mode !== "fullscreen" || width < 18) {
@@ -313,6 +460,18 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
             : activity(group.calls, folds, all, theme),
         );
         const rows = view.render(width);
+        // Let short expansions follow. Pin longer ones before Pi updates the
+        // viewport so the beginning of the result stays under the pointer.
+        if (
+          clickedHeight !== undefined &&
+          rows.length > clickedHeight + 2 &&
+          viewport instanceof ScrollView &&
+          viewport.isFollowingEnd &&
+          rows.length > viewport.viewportHeight
+        ) {
+          viewport.scrollTo(viewport.scrollTop, {disableFollow: true});
+        }
+        clickedHeight = undefined;
         current = view;
         return rows;
       } catch {

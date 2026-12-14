@@ -37,33 +37,50 @@ export function proseRole(
 }
 
 export type Activity = {
-  verb: string;
+  verb: "Read" | "Write" | "Edit" | "List" | "Search" | "Bash";
   target: string;
   state: "queued" | "running" | "failed" | "done";
 };
 
-export function describeCall(name: string, args: Record<string, unknown>) {
-  const path = typeof args.path === "string" ? args.path : "…";
+function readRange(offset: unknown, limit: number | undefined) {
+  const start = typeof offset === "number" ? offset : 1;
+  if (limit !== undefined) return `:${start}-${start + limit - 1}`;
+  return start > 1 ? `:${start}` : "";
+}
+
+export function describeCall(
+  name: string,
+  args: Record<string, unknown>,
+): Pick<Activity, "verb" | "target"> | undefined {
+  const file = args.file_path ?? args.path;
+  const path = typeof file === "string" ? file : "…";
+  const limit = typeof args.limit === "number" ? args.limit : undefined;
+  const suffix = limit === undefined ? "" : ` (limit ${limit})`;
   switch (name) {
     case "read":
-      return {verb: "Read", target: path};
+      return {verb: "Read", target: path + readRange(args.offset, limit)};
     case "write":
       return {verb: "Write", target: path};
     case "edit":
       return {verb: "Edit", target: path};
     case "ls":
-      return {verb: "List", target: path};
+      return {
+        verb: "List",
+        target: (typeof file === "string" ? file : ".") + suffix,
+      };
     case "grep":
-    case "find":
-      return {
-        verb: "Search",
-        target: typeof args.pattern === "string" ? args.pattern : "…",
-      };
-    case "bash":
-      return {
-        verb: "Bash",
-        target: typeof args.command === "string" ? args.command : "…",
-      };
+    case "find": {
+      const pattern = typeof args.pattern === "string" ? args.pattern : "…";
+      const location = typeof file === "string" ? ` in ${file}` : "";
+      const glob = typeof args.glob === "string" ? ` (${args.glob})` : "";
+      return {verb: "Search", target: pattern + location + glob + suffix};
+    }
+    case "bash": {
+      const command = typeof args.command === "string" ? args.command : "…";
+      const timeout =
+        typeof args.timeout === "number" ? ` (timeout ${args.timeout}s)` : "";
+      return {verb: "Bash", target: command + timeout};
+    }
   }
 }
 

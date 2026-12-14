@@ -19,8 +19,9 @@ review cases.
   with unfamiliar renderers.
 - `src/conversation.ts` holds grouping and classification rules independent of
   Pi.
-- `src/presentation.ts` renders within the native viewport. Keep actions usable
-  without hover or special fonts. Never expose hidden thinking.
+- `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
+  writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks. Keep
+  actions usable without hover or special fonts. Never expose hidden thinking.
 
 ## Development
 
@@ -32,9 +33,12 @@ versions published at least 3 days ago, set in `.npmrc`.
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided
 peers, with exact versions for development.
 
-Run `mise run demo` or `mise run demo -- --light` in a terminal. The launcher
-uses a temporary home, real Read calls and a scripted provider. `/quit` reopens
-that session. A second `/quit` exits and prints the session path. `/presentable`
+Run `mise run demo` in a terminal for the dense design review. It seeds a
+synthetic history and streams real Read, Edit and Write calls in a temporary
+workspace. The Bash result is historical, not a command the demo runs. Use
+`mise run demo -- --compat` for the interrupted turn and unfamiliar policy
+review card. Add `--light` after `--` for either scenario. `/quit` reopens the
+same session. A second `/quit` exits and prints the session path. `/presentable`
 toggles the presentation without replacing the session.
 
 Before supporting a new Pi version, compare live and reopened output at 54, 80

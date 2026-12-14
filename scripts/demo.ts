@@ -2,13 +2,20 @@ import {spawnSync} from "node:child_process";
 import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
-import {fauxAssistantMessage, fauxText} from "@earendil-works/pi-ai";
-import {SessionManager} from "@earendil-works/pi-coding-agent";
+import {
+  fauxAssistantMessage,
+  fauxText,
+  fauxToolCall,
+  type ToolCall,
+  type ToolResultMessage,
+} from "@earendil-works/pi-ai";
+import {createEditTool, SessionManager} from "@earendil-works/pi-coding-agent";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   throw new Error("Run the demo in an interactive terminal.");
 }
 
+const compat = process.argv.includes("--compat");
 const project = resolve(import.meta.dirname, "..");
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-presentable-")));
 const agent = join(home, "agent");
@@ -26,10 +33,6 @@ writeFileSync(
   }),
 );
 writeFileSync(
-  join(home, "client.ts"),
-  "export const retry = (status: number) => status === 503\n",
-);
-writeFileSync(
   join(home, "gateway.log"),
   "GET /catalog 504\nGET /catalog 401\n",
 );
@@ -39,16 +42,199 @@ writeFileSync(
 );
 
 const history = SessionManager.open(session, home, home);
-history.appendMessage({
-  role: "user",
-  content: [fauxText("Start with the deployment logs.")],
-  timestamp: Date.now(),
-});
-history.appendMessage(
-  fauxAssistantMessage("I’ll check the deployment window first.", {
-    stopReason: "aborted",
-  }),
-);
+function ask(text: string) {
+  history.appendMessage({
+    role: "user",
+    content: [fauxText(text)],
+    timestamp: Date.now(),
+  });
+}
+
+function work(progress: string, ...calls: ToolCall[]) {
+  history.appendMessage(
+    fauxAssistantMessage([fauxText(progress), ...calls], {
+      stopReason: "toolUse",
+    }),
+  );
+}
+
+function recordResult(
+  call: ToolCall,
+  {
+    content,
+    details,
+    isError = false,
+  }: Pick<ToolResultMessage, "content" | "details"> & {isError?: boolean},
+) {
+  history.appendMessage({
+    role: "toolResult",
+    toolName: call.name,
+    toolCallId: call.id,
+    timestamp: Date.now(),
+    content,
+    details,
+    isError,
+  });
+}
+
+async function seedHistory() {
+  const files = {
+    "catalog.ts": 'export const refresh = () => request("GET", "/catalog")',
+    "request.ts": `const first = await send(request)
+if (request.method !== "GET" || !retry(first.status)) return first
+return send(request)`,
+    "client.ts":
+      "export function retry(status: number) {\n\treturn status === 503\n}",
+    "transport.ts": "export const send = request => fetch(request.clone())",
+    "routes.conf": "GET /catalog → inventory\nupstream_retries 0",
+    "deploy.log": "12:01 draining inventory-2\n12:02 inventory-3 ready",
+    "edge.log": "12:01 r012 GET /catalog → 504\n12:02 r013 GET /catalog → 200",
+    "inventory.log": "r012 upstream timed out during drain\nr013 ok",
+    "panel.ts": 'if (status === 429) showCooldown(headers.get("Retry-After"))',
+    "auth.ts":
+      'if (status === 401) showSignIn(headers.get("WWW-Authenticate"))',
+    "limits.ts": 'return response(429, {"Retry-After": "30"})',
+    "mobile.ts": "if (status === 429) scheduleNextSync(retryAfter(response))",
+    "scheduler.ts": "enqueue({at: Math.max(nextSyncAt, blockedUntil)})",
+    "sync.tsv": "catalog\tstatus\n世界\t200\nCafe\u0301\t429\nCafe\u0301\t429",
+  };
+  ask(`Catalog refresh failed right after the deploy. A second click worked. Trace the timeout before changing anything.
+
+- Check whether the gateway or the client retries.
+- Compare the mobile cooldown with the panel.`);
+  const reads = Object.entries(files).map(([path, text]) => {
+    writeFileSync(join(home, path), `${text}\n`);
+    return {call: fauxToolCall("read", {path}), text};
+  });
+  work(
+    "I’ll follow the request through the deploy window and compare the two clients.",
+    ...reads.map(({call}) => call),
+  );
+  for (const {call, text} of reads) {
+    recordResult(call, {content: [fauxText(text)]});
+  }
+  history.appendMessage(
+    fauxAssistantMessage(`**The gateway timed out while inventory was draining.** It never retries. The client retries 503, but this was a 504. The second click started a new request.
+
+\`\`\`text
+12:01  r012  GET /catalog → inventory-2 → 504
+12:02  r013  GET /catalog → inventory-3 → 200
+\`\`\`
+
+Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel waits for another click.`),
+  );
+
+  ask("Can the second send loop? What if a timeout is followed by a 401?");
+  const search = fauxToolCall("grep", {pattern: "send\\(", glob: "*.ts"});
+  const transport = fauxToolCall("read", {path: "transport.ts"});
+  const auth = fauxToolCall("read", {path: "auth.ts"});
+  work(
+    "I’ll check where each send goes and who handles a sign-in challenge.",
+    search,
+    transport,
+    auth,
+  );
+  recordResult(search, {
+    content: [
+      fauxText(
+        "request.ts:1:const first = await send(request)\nrequest.ts:3:return send(request)",
+      ),
+    ],
+  });
+  recordResult(transport, {content: [fauxText(files["transport.ts"])]});
+  recordResult(auth, {content: [fauxText(files["auth.ts"])]});
+  history.appendMessage(
+    fauxAssistantMessage(`No. Both calls go straight to \`send\`. The second response goes back to the caller without another policy check.
+
+| GET sequence | Current behavior | After the change | What the caller receives |
+| :--- | :--- | :--- | :--- |
+| 503 → 503 | Two sends | No change | Second 503, without a third attempt |
+| 504 → 401 | Stops at the timeout | One retry | Original sign-in challenge and headers |
+| 429 | Panel shows cooldown | No change | Retry-After from the first response |`),
+  );
+
+  ask(
+    "Add the regression cases first. Show me the baseline before you change the client.",
+  );
+  const cases = [
+    [200],
+    [204],
+    [400],
+    [401],
+    [403],
+    [404],
+    [429],
+    [500],
+    [502, 200],
+    [503, 200],
+    [504, 200],
+    [502, 504],
+    [503, 503],
+    [504, 401],
+  ];
+  const path = "scenarios.ts";
+  const oldText = "export const scenarios = []\n";
+  const newText = `export const scenarios = [\n${cases
+    .map(
+      (statuses) => `  {
+    name: "GET ${statuses.join(" then ")}",
+    method: "GET",
+    responses: [${statuses.join(", ")}],
+    expectedCalls: ${statuses.length},
+    expectedStatus: ${statuses.at(-1)},
+  },`,
+    )
+    .join("\n")}\n]\n`;
+  writeFileSync(join(home, path), oldText);
+  const input = {path, edits: [{oldText, newText}]};
+  const edit = fauxToolCall("edit", input);
+  work(
+    "I’ll check the send count as well as the final status so two consecutive 503s can’t hide a missing retry.",
+    edit,
+  );
+  recordResult(edit, await createEditTool(home).execute(edit.id, input));
+
+  // Historical command and output only. Bash is not enabled for the provider.
+  const baseline = fauxToolCall("bash", {
+    command: "npm test -- client.test.ts",
+  });
+  work("I’ll run the matrix against the unchanged client.", baseline);
+  recordResult(baseline, {
+    isError: true,
+    content: [
+      fauxText(`FAIL GET 502 then 200
+FAIL GET 504 then 200
+FAIL GET 502 then 504
+FAIL GET 504 then 401
+  Expected 2 sends, received 1
+
+10 passed, 4 failed
+Command exited with code 1`),
+    ],
+  });
+  history.appendMessage(
+    fauxAssistantMessage(`**Four of 14 cases failed.** Each stopped after one send.
+
+- Add 502 and 504 to the existing 503 check.
+- Keep the GET guard and the single retry.
+- Return the second response intact, including its headers.`),
+  );
+}
+
+if (compat) {
+  writeFileSync(
+    join(home, "client.ts"),
+    "export const retry = (status: number) => status === 503\n",
+  );
+  ask("Start with the deployment logs.");
+  history.appendMessage(
+    fauxAssistantMessage("I’ll check the deployment window first.", {
+      stopReason: "aborted",
+    }),
+  );
+} else {
+  await seedHistory();
+}
 
 function run(...prompt: string[]) {
   const result = spawnSync(
@@ -64,7 +250,8 @@ function run(...prompt: string[]) {
       "--no-themes",
       "--no-approve",
       "--tools",
-      "read,review_policy",
+      // Keep the stock Bash renderer registered for history but inactive.
+      compat ? "read,review_policy" : "-bash",
       "-e",
       project,
       "-e",
@@ -83,6 +270,7 @@ function run(...prompt: string[]) {
         PI_CODING_AGENT_DIR: agent,
         PI_OFFLINE: "1",
         PRESENTABLE_DEMO: home,
+        PRESENTABLE_COMPAT: compat ? "1" : "0",
         PATH: process.env.PATH,
         TERM: process.env.TERM,
         TERM_PROGRAM: process.env.TERM_PROGRAM,
@@ -101,7 +289,9 @@ function run(...prompt: string[]) {
 
 console.log("Live · /quit reopens the session:", session);
 run(
-  "Compare the client with the retry policy. Ask before reviewing the trace.",
+  compat
+    ? "Compare the client with the retry policy. Ask before reviewing the trace."
+    : "Go ahead with the client change. Document the policy and ask before reading the saved gateway trace. Leave me the command to rerun the timeout case.",
 );
 console.log("Reopened · /quit exits the demo");
 run();
