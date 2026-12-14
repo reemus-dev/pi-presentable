@@ -14,6 +14,7 @@ import {
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import {
+  Box,
   type Component,
   Container,
   Markdown,
@@ -28,7 +29,12 @@ import {
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
 import {toolActions} from "./copy.js";
-import {message, type MessageLayout, type Prose} from "./messages.js";
+import {
+  message,
+  type MessageLayout,
+  PROGRESS_INDENT,
+  type Prose,
+} from "./messages.js";
 import {navigation, type Stop} from "./navigation.js";
 import {
   activity,
@@ -326,7 +332,13 @@ function assistantItems(
   const prose: Markdown[] = [];
   for (const child of body.children) {
     if (child instanceof MouseRegion) {
-      items.push({other: new Spacer(1)}, {other: child});
+      // Align Pi's visible text or collapsed label with the progress below it.
+      const thinking = new Box(
+        Math.max(0, PROGRESS_INDENT - fields.outputPad),
+        0,
+      );
+      thinking.addChild(child);
+      items.push({other: new Spacer(1)}, {other: thinking});
     } else if (child instanceof Markdown) {
       prose.push(child);
     } else if (!(child instanceof Spacer)) {

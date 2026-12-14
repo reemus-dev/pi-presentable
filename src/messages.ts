@@ -33,6 +33,7 @@ export type MessageLayout = {
   spans: Span[];
 };
 
+export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
@@ -302,7 +303,9 @@ function layout(
       token.type === "table" || token.type === "code"
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
-    const left = progress ? 3 : Math.max(2, Math.floor((width - size) / 2));
+    const left = progress
+      ? PROGRESS_INDENT
+      : Math.max(2, Math.floor((width - size) / 2));
     meta.spans.push({
       at: lines.length,
       left: left + Number(token.type === "code"),

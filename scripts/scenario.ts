@@ -60,6 +60,11 @@ function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
     if (!existsSync("notes.md")) {
       steps.push(
         work(
+          fauxThinking(
+            `The failing cases all stop after one send. The status check controls which responses qualify for a retry. The GET guard controls which requests can repeat.
+
+A 504 followed by a 401 is the useful edge case. The caller needs the sign-in challenge from the second response, not the original timeout.`,
+          ),
           fauxText(
             "I’ll check the GET guard and look for local policy overrides before changing the retry budget.",
           ),
