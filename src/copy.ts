@@ -276,7 +276,6 @@ export function copyControls(
     }
   }
 
-  const hovered = () => pointer && hitAt(pointer)?.action.label;
   return {
     clear,
     mouse,
@@ -288,7 +287,6 @@ export function copyControls(
       focus: Stop | undefined,
       choice: number,
     ) {
-      const before = hovered();
       hits = [];
       if (stops) {
         const stop = (pointer && target(stops, pointer)) ?? focus;
@@ -297,8 +295,6 @@ export function copyControls(
         clear();
       }
       reconcilePress();
-      // The dock renders before the screen is composited.
-      if (before !== hovered()) tui.requestRender();
     },
     hint(focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);

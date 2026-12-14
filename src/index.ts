@@ -49,8 +49,7 @@ export default function presentable(pi: ExtensionAPI) {
 
         attach();
         return {
-          render: (width) => view?.render(width) ?? [],
-          handleMouse: (event) => view?.handleMouse(event),
+          render: () => [],
           invalidate: attach,
           dispose() {
             unsubscribe?.();

@@ -611,7 +611,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   const state = new ActivityState();
   const dock = decorate(tui, viewport, (screen, width, selection) => {
     selectedMarkers(screen, width, viewport, nav.stops, selection);
-    nav.paint(screen, width, theme, selection !== undefined);
+    return nav.paint(screen, width, theme, selection !== undefined);
   });
   const nav = navigation(tui, viewport, state, expandAll, dock);
   let frame: ReturnType<typeof renderChat> | undefined;
@@ -723,10 +723,5 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     },
   };
   document.children[2] = wrapper;
-  return {
-    input: nav.input,
-    handleMouse: nav.handleMouse,
-    render: (width: number) => nav.hints(width, theme),
-    restore,
-  };
+  return {input: nav.input, restore};
 }

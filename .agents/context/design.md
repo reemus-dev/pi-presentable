@@ -28,7 +28,8 @@ Keep progress and tool activity on the terminal background. Give messages one
 small step in lightness from that background, lighter in dark themes and darker
 in light themes. Give code one more step from its parent, keeping the same hue.
 Keep saturation low. Use the active Pi theme for tints, not text or link colors
-as backgrounds. Let the padded reply and the next user panel meet directly.
+as backgrounds. Let adjacent user and reply panels meet directly in either
+order.
 
 ## Tool activity
 
@@ -63,9 +64,9 @@ as backgrounds. Let the padded reply and the next user panel meet directly.
   repeating the title. Preserve diff syntax, old and new line numbers, wrapped
   continuations and intraline highlighting.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
-  larger than the glyphs. Name the action in the footer without displacing the
-  user's footer. Keep controls out of selection and search. Never shift text to
-  show them or require special fonts or mouse motion.
+  larger than the glyphs. Name the action on the editor border. Keep controls
+  out of selection and search. Never shift text to show them or require special
+  fonts or mouse motion.
 
 ## Interaction
 
@@ -92,10 +93,11 @@ retains a numeric offset, so resizing or expanding content above the reader can
 move the inspected item. Preserve the item and its screen position across
 reflow. New output must not pull a reader away from older work.
 
-Keep Latest outside the text. Indicate the direction back to offscreen focus.
-Never let `Enter` silently submit a draft during inspection. Native questions
-and permissions take priority over inspection, previews and shortcuts. Preserve
-the reader's place and draft.
+Use free space on the editor border for Latest and contextual hints. Reserve no
+extra row. Indicate the direction back to offscreen focus. Never let `Enter`
+silently submit a draft during inspection. Native questions and permissions take
+priority over inspection, previews and shortcuts. Preserve the reader's place
+and draft.
 
 ## Copying
 

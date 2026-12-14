@@ -95,7 +95,6 @@ export function navigation(
   let following = view.isFollowingEnd;
   let pinned = false;
   let reveal = false;
-  let direction = "";
 
   function readingRow(stop: Stop) {
     const offset =
@@ -252,16 +251,6 @@ export function navigation(
     view.scrollTo(Math.max(row + below - room, Math.min(top, first)));
   }
 
-  function updateDirection() {
-    let arrow = "";
-    if (focus && !visible(focus))
-      arrow = readingRow(focus) < view.scrollTop ? "↑" : "↓";
-    if (direction !== arrow) {
-      direction = arrow;
-      tui.requestRender();
-    }
-  }
-
   function reconcile() {
     if (!inspecting) return;
     const target = focus && locate(stops, focus);
@@ -322,77 +311,56 @@ export function navigation(
       else if (anchor && hold) restorePosition(anchor, previousRow, top);
       reveal = false;
     }
-    if (following !== view.isFollowingEnd) {
-      following = view.isFollowingEnd;
-      if (dock.active()) tui.requestRender();
-    }
-    updateDirection();
+    following = view.isFollowingEnd;
   }
 
   function instructions(room: number) {
-    if (!inspecting)
-      return dock.active() && stops.length > 0 ? " F4 inspect" : "";
-    if (direction) return ` Esc edit  ${direction} Enter return`;
+    const away = focus && !visible(focus) ? focus : undefined;
+    const hint = controls.hint(away ? undefined : focus, choice);
+    if (hint) return hint;
+    if (!inspecting) return "";
+    if (away) {
+      const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
+      return ` Esc edit  ${arrow} Enter return`;
+    }
     if (!focus) return " Esc edit";
     const actions = focus.copy?.actions;
     const action = actions?.[choice];
-    if (actions && action && dock.active())
+    if (actions && action)
       return inspectionHint(focus, action.label, actions.length > 1, room);
     const keys = " Esc edit  ↑↓ move";
     if (focus.kind === "message") return keys + "  Enter top";
     return expandAll() ? keys : keys + "  ←→ fold  Enter toggle";
   }
 
-  const latest = " ↓ Latest ";
-  function hints(width: number, theme: Theme) {
-    if (!draftEditor(tui)) return [];
-    const end = !following && dock.active() ? latest : "";
-    const room = Math.max(0, width - visibleWidth(end));
-    const keys =
-      controls.hint(direction ? undefined : focus, choice) ??
-      instructions(room);
-    if (!keys && !end) return [];
-    const left = truncateToWidth(keys, room, "…", true);
-    return [
-      theme.fg("muted", left) + theme.fg("accent", truncateToWidth(end, width)),
-    ];
-  }
-
-  function handleMouse(event: TuiMouseEvent) {
-    if (
-      following ||
-      !dock.active() ||
-      event.button !== "left" ||
-      event.x < event.width - visibleWidth(latest)
-    )
-      return;
-    if (event.type === "press") return {handled: true};
-    if (event.type !== "click") return;
-    pinned = false;
-    view.scrollToEnd();
-    return {handled: true, render: true};
-  }
-
   return {
     input,
-    handleMouse,
     layout,
-    hints,
     clearPointer: controls.clear,
     pointer(event: TuiMouseEvent) {
       if (!dock.active() || !draftEditor(tui) || tui.hasOverlay()) return;
       return controls.mouse(event, stops);
     },
     paint(screen: string[], width: number, theme: Theme, selected: boolean) {
-      const hidden = selected || !draftEditor(tui) || tui.hasOverlay();
+      const editor = draftEditor(tui);
+      const active = editor && !tui.hasOverlay();
       controls.paint(
         screen,
         width,
         theme,
-        hidden ? undefined : stops,
+        active && !selected ? stops : undefined,
         focus,
         choice,
       );
+      if (!active || editor.isShowingAutocomplete() || width < 18) return;
+      const latest = following ? "" : " ↓ Latest ";
+      const room = width - visibleWidth(latest) - 6;
+      const hint = truncateToWidth(instructions(room), room, "…");
+      if (!hint && !latest) return;
+      return {
+        hint: hint ? theme.fg("muted", hint + " ") : "",
+        latest: latest ? theme.fg("accent", latest) : "",
+      };
     },
     get focus() {
       return focus;

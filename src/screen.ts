@@ -6,6 +6,7 @@ import {
   sliceByColumn,
   stripTerminalSequences,
   TuiAltScreen,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Stop} from "./navigation.js";
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
@@ -122,10 +123,59 @@ function projectSelection(
   };
 }
 
+type Labels = {hint: string; latest: string};
+const EditorBox = Compile(
+  Type.Object({
+    component: Type.Unknown(),
+    rect: Type.Object({y: Type.Integer(), height: Type.Integer()}),
+    lines: Type.Array(Type.String()),
+  }),
+);
+
+// Pi's dock can contain pending messages and widgets on either side of the
+// editor. Use its measured box, never a row offset from the footer. Leave
+// clipped editors and borders with hidden-line counts alone.
+function paintBorder(
+  screen: string[],
+  width: number,
+  box: unknown,
+  editor: unknown,
+  labels: Labels,
+) {
+  if (
+    !EditorBox.Check(box) ||
+    box.component !== editor ||
+    box.rect.height !== box.lines.length
+  )
+    return;
+  const row = box.rect.y + box.rect.height - 1;
+  let line = screen[row];
+  if (!line || stripTerminalSequences(line) !== "─".repeat(width)) return;
+  if (labels.hint) {
+    line = compositeTuiLine(
+      line,
+      labels.hint,
+      2,
+      visibleWidth(labels.hint),
+      width,
+    );
+    screen[row] = line;
+  }
+  if (!labels.latest) return;
+  const size = visibleWidth(labels.latest);
+  const column = width - size - 2;
+  screen[row] = compositeTuiLine(line, labels.latest, column, size, width);
+  return {row, column, width: size};
+}
+
 // [UNTIL] Pi exposes a viewport decoration pass. The primary scroll view is
 // the first full-width child at (0, 0). Use the floating Latest pass after
-// search and before overlays and selection. Latest itself lives in the dock.
-type Paint = (screen: string[], width: number, selection: unknown) => void;
+// search and before overlays and selection. Pi handles clicks on its rectangle.
+type Paint = (
+  screen: string[],
+  width: number,
+  selection: unknown,
+) => Labels | undefined;
 
 function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
@@ -146,12 +196,19 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
   const selection = host.getSelectionBounds.bind(host);
   function composite(
     screen: string[],
-    layout: {primaryScrollView?: ScrollView},
+    layout: {
+      primaryScrollView?: ScrollView;
+      root?: {children?: {children?: unknown[]}[]};
+    },
     width: number,
   ) {
     if (!active() || layout.primaryScrollView !== view)
       return fallback(screen, layout, width);
-    paint(screen, width, selection());
+    const labels = paint(screen, width, selection());
+    const editor = layout.root?.children?.[1]?.children?.[3];
+    const rect =
+      labels && paintBorder(screen, width, editor, tui.children[4], labels);
+    Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
     return screen;
   }
   if (!Reflect.set(renderer, key, composite)) return;
@@ -169,7 +226,10 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
     },
     restore() {
       projection?.restore();
-      if (renderer[key] === composite) Reflect.deleteProperty(renderer, key);
+      if (renderer[key] === composite) {
+        Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
+        Reflect.deleteProperty(renderer, key);
+      }
     },
   };
 }
