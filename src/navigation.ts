@@ -19,7 +19,7 @@ import type {ActivityState, Header} from "./presentation.js";
 type Target =
   | Header
   | {kind: "message"; card: Component; part: number; role: Role};
-export type Stop = Target & {row: number; parent?: Component};
+export type Stop = Target & {row: number; parent?: Component; marker?: number};
 
 function locate(stops: Stop[], target: Target) {
   return stops.find(
@@ -55,10 +55,7 @@ function draftEditor(tui: TuiAltScreen) {
     return editor;
 }
 
-function available(
-  data: string,
-  key: "f4" | "alt+shift+up" | "alt+shift+down",
-) {
+function available(data: string, key: "f4" | "ctrl+alt+up" | "ctrl+alt+down") {
   if (!matchesKey(data, key)) return false;
   return !Object.values(getKeybindings().getResolvedBindings())
     .flat()
@@ -180,8 +177,8 @@ export function navigation(
           stops[0];
         select(inspecting ? undefined : nearest);
       }
-    } else if (available(data, "alt+shift+up")) jump(false);
-    else if (available(data, "alt+shift+down")) jump(true);
+    } else if (available(data, "ctrl+alt+up")) jump(false);
+    else if (available(data, "ctrl+alt+down")) jump(true);
     else if (!inspect(data) && !submit) return;
     return {consume: true};
   }
@@ -322,6 +319,9 @@ export function navigation(
     hints,
     get focus() {
       return focus;
+    },
+    get stops() {
+      return stops;
     },
   };
 }

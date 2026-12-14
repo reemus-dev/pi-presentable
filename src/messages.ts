@@ -22,6 +22,8 @@ export type Prose = {
   last: boolean;
 };
 
+export type MessageLayout = {marker?: number};
+
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
@@ -44,6 +46,7 @@ const layouts = new WeakMap<
     width: number;
     colors: Theme["colors"];
     lines: string[];
+    meta: MessageLayout;
     focused: boolean;
   }
 >();
@@ -117,8 +120,9 @@ function layout(
   native: readonly string[],
   parsed: unknown,
   focused: boolean,
+  meta: MessageLayout,
 ) {
-  const {role, first, last} = block;
+  const {role, first} = block;
   const renderer: unknown = block.markdown;
   if (
     !Parsed.Check(parsed) ||
@@ -159,25 +163,27 @@ function layout(
     const left = progress ? 3 : Math.max(2, Math.floor((width - size) / 2));
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {
-      const prefix =
-        gutter + (first && lines.length === 0 ? marker : " ") + " ";
-      lines.push(panel(prefix + row));
+      const leading = first && lines.length === 0;
+      if (leading) meta.marker = gutter.length;
+      lines.push(panel(gutter + (leading ? marker : " ") + " " + row));
     }
   }
   if (lines.length === 0) {
     return lines;
   }
-  if (!progress) {
-    if (first) {
-      lines.unshift(panel(""));
-    }
-    if (last) {
-      lines.push(panel(""));
-    }
+  return padded(lines, block, panel);
+}
+
+function padded(
+  lines: string[],
+  {role, first, last}: Prose,
+  panel: (line: string) => string,
+) {
+  if (role !== "progress") {
+    if (first) lines.unshift(panel(""));
+    if (last) lines.push(panel(""));
   }
-  if (first && !user) {
-    lines.unshift("");
-  }
+  if (first && role !== "user") lines.unshift("");
   return lines;
 }
 
@@ -199,6 +205,7 @@ export function message(
   block: Prose,
   theme: Theme,
   focused: boolean,
+  meta: MessageLayout,
 ): Component {
   const {markdown, role, padding} = block;
   return {
@@ -227,6 +234,7 @@ export function message(
         cached.block.last === block.last &&
         cached.colors === theme.colors
       ) {
+        Object.assign(meta, cached.meta);
         return cached.lines;
       }
       // A resize can change only the wide column. Refresh Pi's weak token
@@ -241,9 +249,25 @@ export function message(
         ref = markdown["cachedTokens"];
       }
       const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
-      const lines = layout(block, theme, width, prose, native, parsed, focused);
+      const lines = layout(
+        block,
+        theme,
+        width,
+        prose,
+        native,
+        parsed,
+        focused,
+        meta,
+      );
       markPrompt(lines, block);
-      layouts.set(native, {block, width, colors: theme.colors, lines, focused});
+      layouts.set(native, {
+        block,
+        width,
+        colors: theme.colors,
+        lines,
+        focused,
+        meta,
+      });
       return lines;
     },
   };

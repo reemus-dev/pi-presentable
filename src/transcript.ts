@@ -26,9 +26,10 @@ import {
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
-import {message, type Prose} from "./messages.js";
+import {message, type MessageLayout, type Prose} from "./messages.js";
 import {navigation, type Stop} from "./navigation.js";
 import {activity, ActivityState, type Call} from "./presentation.js";
+import {decorate, selectedMarkers} from "./screen.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
 // same document for both renderers and keeps writing to its original chat.
@@ -414,6 +415,7 @@ function renderChat(
   focus: Stop | undefined,
 ) {
   const headerRows = new Map<number, Map<number, Component>>();
+  const messages = new Map<number, MessageLayout>();
   view.children = groups.map((group, index) => {
     if ("other" in group) {
       const block = group.other;
@@ -422,7 +424,9 @@ function renderChat(
         focus?.kind === "message" &&
         focus.card === block.owner &&
         focus.part === block.part;
-      return message(block, theme, focused);
+      const meta: MessageLayout = {};
+      messages.set(index, meta);
+      return message(block, theme, focused, meta);
     }
     const headers = new Map<number, Component>();
     headerRows.set(index, headers);
@@ -457,6 +461,7 @@ function renderChat(
           role: block.role,
           card: block.owner,
           part: block.part,
+          marker: messages.get(index)?.marker,
           row: top + Math.min(offset, height - 1),
         });
       }
@@ -472,35 +477,6 @@ function renderChat(
     top += height;
   }
   return {rows, stops};
-}
-
-const hiddenIndicator = () => "";
-
-// [UNTIL] Pi lets a widget replace the floating Latest label. Pi's stable
-// TUI proxy binds methods (including valueOf) to the current renderer. Only
-// touch that instance, never an unrelated renderer installed before disposal.
-function dockLatest(tui: TuiAltScreen) {
-  const renderer = tui.valueOf();
-  if (
-    !(renderer instanceof TuiAltScreen) ||
-    !Object.hasOwn(renderer, "scrollToEndIndicator")
-  )
-    return;
-  const original: unknown = renderer["scrollToEndIndicator"];
-  if (
-    typeof original !== "function" ||
-    !Reflect.set(renderer, "scrollToEndIndicator", hiddenIndicator)
-  )
-    return;
-  return {
-    active: () =>
-      tui.valueOf() === renderer &&
-      renderer["scrollToEndIndicator"] === hiddenIndicator,
-    restore() {
-      if (renderer["scrollToEndIndicator"] === hiddenIndicator)
-        Reflect.set(renderer, "scrollToEndIndicator", original);
-    },
-  };
 }
 
 type Host = {
@@ -535,7 +511,9 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   )
     return;
   const state = new ActivityState();
-  const latest = dockLatest(tui);
+  const latest = decorate(tui, viewport, (screen, width, selection) => {
+    selectedMarkers(screen, width, viewport, nav.stops, selection);
+  });
   const nav = navigation(tui, viewport, state, expandAll, latest?.active);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {

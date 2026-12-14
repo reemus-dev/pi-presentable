@@ -83,7 +83,7 @@ terminals that do not forward a key.
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning.          |
 | `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                               |
 | `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                                  |
-| `Alt+Shift+↑/↓` or `Ctrl+Shift+↑/↓`             | Jump between user messages and final replies, skipping progress.                                                             |
+| `Ctrl+Alt+↑/↓` or `Ctrl+Shift+↑/↓`              | Jump between user messages and final replies, skipping progress.                                                             |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                               |
 
 Show the beginning of an expanded result, not its tail. Keep the header in view
@@ -101,7 +101,8 @@ the reader's place and draft.
 
 A drag selects content. A click on a copy action requests a specific source.
 Keep these separate even when a drag starts in the gutter or crosses an icon.
-Respect Pi's copy-on-select preference.
+Give selected markers the same contrast as selected text. Respect Pi's
+copy-on-select preference.
 
 | Selection                               | Payload                                                                                                                         |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
