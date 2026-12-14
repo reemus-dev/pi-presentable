@@ -90,11 +90,11 @@ function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
         ),
         work(
           fauxText(
-            "I’ll read back both files and compare them with the response matrix.",
+            "I’ll read back both files and check where the client sends the second request.",
           ),
           read("client.ts"),
           read("notes.md"),
-          read("scenarios.ts"),
+          read("request.ts"),
         ),
       );
     }

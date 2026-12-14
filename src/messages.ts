@@ -24,17 +24,15 @@ export type Prose = {
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
-// Pi has no separate reply or code-panel background. Soften its message
-// and neutral tool fills toward the theme's dark or light end.
+// Pi has no reply background. A trace of its link color distinguishes
+// replies from both the user panel and unpainted tool activity.
 function panelColor(theme: Theme, user: boolean) {
-  const base = user ? theme.colors.userMessageBg : theme.colors.toolPendingBg;
+  const {userMessageBg, toolPendingBg, mdLink} = theme.colors;
+  const base = user
+    ? userMessageBg
+    : mixColors(toolPendingBg, mdLink, 0.04, "srgb");
   const edge = theme.appearance === "dark" ? 0 : 255;
-  return mixColors(
-    base,
-    rgbColor(edge, edge, edge),
-    user ? 0.35 : 0.55,
-    "srgb",
-  );
+  return mixColors(base, rgbColor(edge, edge, edge), 0.35, "srgb");
 }
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*

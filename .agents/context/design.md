@@ -24,9 +24,10 @@ margins. Preserve indentation. Keep answers in place as streaming ends. When the
 provider gives no phase, start in the reading column. A tool call can establish
 that the prose was progress.
 
-Use the active Pi theme for all colors. Derive shades from its colors when Pi
-has no matching token. Keep message fills subtle, distinguish code from prose
-and leave the terminal background alone.
+Use the active Pi theme for all colors. Derive shades when Pi has no matching
+token. Give replies a subtle cool tint. Let the padded reply and the next user
+panel meet directly, without a stripe of terminal background between them. Keep
+progress and tool activity on the terminal background.
 
 ## Tool activity
 
@@ -51,11 +52,15 @@ and leave the terminal background alone.
   Use `▸` and `▾`, a compact icon and a matching colored verb. Use regular
   weight for titles and verbs. Align targets. Keep counts beside titles and
   right-align status and change counts. On narrow screens, prioritize failures,
-  filenames and change counts over incidental metadata.
-- Tint the expanded header. Use the theme's selection background on hover for
-  clickable headers and guides. Indent the result beneath a subtle guide that
-  stops before the next header. Avoid repeating the title. Preserve diff syntax,
-  old and new line numbers, wrapped continuations and intraline highlighting.
+  filenames and change counts over incidental metadata. For long paths, drop
+  leading directories before shortening the middle of the filename. Keep the
+  start of long commands. Show the full path or command above the result when
+  the header cannot show it all.
+- Tint the expanded header. Give clickable headers and guides a low-contrast
+  hover tint. Reserve the stronger highlight for individual actions. Indent the
+  result beneath a subtle guide that stops before the next header. Avoid
+  repeating the title. Preserve diff syntax, old and new line numbers, wrapped
+  continuations and intraline highlighting.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
   larger than the glyphs. Name the action in the footer without displacing the
   user's footer. Keep controls out of selection and search. Never shift text to

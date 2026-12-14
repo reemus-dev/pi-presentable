@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import {tmpdir} from "node:os";
-import {join, resolve} from "node:path";
+import {dirname, join, resolve} from "node:path";
 import {parseArgs} from "node:util";
 import {Type} from "typebox";
 import {Value} from "typebox/value";
@@ -200,7 +200,8 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
     [503, 503],
     [504, 401],
   ];
-  const path = "scenarios.ts";
+  const path =
+    "packages/storefront/catalog/src/clients/inventory/__tests__/integration/fixtures/rolling-deployments/catalog-refresh-timeout-and-authentication-retry-scenarios.ts";
   const oldText = "export const scenarios = []\n";
   const newText = `export const scenarios = [\n${cases
     .map(
@@ -213,6 +214,7 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
   },`,
     )
     .join("\n")}\n]\n`;
+  mkdirSync(dirname(join(home, path)), {recursive: true});
   writeFileSync(join(home, path), oldText);
   const input = {path, edits: [{oldText, newText}]};
   const edit = fauxToolCall("edit", input);
@@ -224,7 +226,8 @@ Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel wai
 
   // Historical command and output only. Bash is not enabled for the provider.
   const baseline = fauxToolCall("bash", {
-    command: "npm test -- client.test.ts",
+    command:
+      'npm test -- client.test.ts --runInBand --verbose --no-cache --testNamePattern "GET" --reporters=default --json --outputFile=reports/catalog/initial-retry-matrix.json',
   });
   work("I’ll run the matrix against the unchanged client.", baseline);
   recordResult(baseline, {

@@ -3,6 +3,7 @@ import {
   type Component,
   mixColors,
   replaceControlCharacters,
+  sliceByColumn,
   stripTerminalSequences,
   truncateToWidth,
   type TuiMouseEvent,
@@ -31,6 +32,41 @@ const TOOLS = {
 
 function pad(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
+}
+
+function compactTarget(verb: Activity["verb"], text: string, width: number) {
+  const size = visibleWidth(text);
+  if (size <= width) return text;
+  if (width <= 1) return width === 1 ? "…" : "";
+  if (verb === "Bash" || verb === "Search") {
+    const head = sliceByColumn(text, 0, width - 1, true);
+    const space = head.lastIndexOf(" ");
+    // Prefer a word boundary unless a single long argument would hide most of the preview.
+    if (text[head.length] !== " " && space >= head.length * 0.75) {
+      return head.slice(0, space) + " …";
+    }
+    return head + "…";
+  }
+
+  // Prefer complete trailing path components. If the filename itself is
+  // too long, keep its beginning and extension (including any Read range).
+  const tail = sliceByColumn(text, size - width + 1, width - 1, true);
+  const slash = tail.search(/[/\\](?=.)/u);
+  if (slash >= 0) return "…" + tail.slice(slash);
+  const last = text.length - 2;
+  const separator = Math.max(
+    text.lastIndexOf("/", last),
+    text.lastIndexOf("\\", last),
+  );
+  const prefix = separator >= 0 && width >= 10 ? "…" + text[separator] : "";
+  const room = width - prefix.length - 1;
+  const right = Math.floor(room / 2);
+  return (
+    prefix +
+    sliceByColumn(text.slice(separator + 1), 0, room - right, true) +
+    "…" +
+    sliceByColumn(text, size - right, right, true)
+  );
 }
 
 function stats({added, removed}: NonNullable<Call["changes"]>, theme: Theme) {
@@ -86,6 +122,8 @@ export function activity(
   if (!head) throw new Error("An activity group needs a call");
   const headers = new Map<number, Component>();
   const open = expandAll || !state.closedGroups.has(head.card);
+  const {toolPendingBg, selectedBg} = theme.colors;
+  const hoverBg = mixColors(toolPendingBg, selectedBg, 0.16, "srgb");
   const caret = (expanded: boolean, hovered: boolean) =>
     theme.fg(hovered ? "accent" : "muted", expanded ? "▾ " : "▸ ");
 
@@ -97,7 +135,7 @@ export function activity(
   ) {
     const guide =
       state.hover?.kind === "guide" && state.hover.card === call.card
-        ? theme.style("    │ ", {fg: "accent", bg: "selectedBg"})
+        ? theme.style("    │ ", {fg: "accent", bg: hoverBg})
         : theme.fg("dim", "    │ ");
     if (fullTarget !== undefined) {
       for (const part of fullTarget.split("\n")) {
@@ -134,7 +172,7 @@ export function activity(
           : title;
       const summaryRow = pad(truncateToWidth(label, room), room) + " " + right;
       const highlight = (row: string) =>
-        theme.bg("selectedBg", pad(row, width));
+        theme.style(pad(row, width), {bg: hoverBg});
       const lines = ["", overGroup ? highlight(summaryRow) : summaryRow];
       if (!open) return lines;
       for (const call of calls) {
@@ -148,25 +186,23 @@ export function activity(
           left >= 20 ? `${icon} ${call.verb.padEnd(8)}` : `${call.verb} `;
         const prefix = "  " + caret(expanded, hovered) + theme.fg(fg, verb);
         const raw = stripTerminalSequences(call.target);
-        const target = replaceControlCharacters(raw).replaceAll(/\s+/gu, " ");
-        const full = prefix + target;
-        const header = pad(truncateToWidth(full, left), left) + " " + end;
+        const target = compactTarget(
+          call.verb,
+          replaceControlCharacters(raw).replaceAll(/\s+/gu, " "),
+          left - visibleWidth(prefix),
+        );
+        const header =
+          pad(truncateToWidth(prefix + target, left), left) + " " + end;
         if (hovered) {
           lines.push(highlight(header));
         } else if (expanded) {
-          const bg = mixColors(
-            theme.colors.toolPendingBg,
-            theme.colors[fg],
-            0.08,
-            "srgb",
-          );
+          const bg = mixColors(toolPendingBg, theme.colors[fg], 0.035, "srgb");
           lines.push(theme.style(pad(header, width), {bg}));
         } else {
           lines.push(header);
         }
         if (!expanded) continue;
-        const clipped = visibleWidth(full) > left || raw !== target;
-        appendResult(lines, call, width - 8, clipped ? raw : undefined);
+        appendResult(lines, call, width - 8, raw === target ? undefined : raw);
       }
       return lines;
     },

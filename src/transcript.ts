@@ -24,7 +24,12 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
-import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
+import {
+  describeCall,
+  groupAdjacent,
+  proseRole,
+  type Role,
+} from "./conversation.js";
 import {message} from "./messages.js";
 import {activity, ActivityState, type Call} from "./presentation.js";
 
@@ -94,7 +99,7 @@ const Card = Compile(
   }),
 );
 
-type Item = {call: Call} | {other: Component};
+type Item = {call: Call} | {other: Component; role?: Role};
 
 // A renderer extension may override a built-in without replacing the tool.
 // Pi shares these render functions across definitions. No tool is run here.
@@ -322,6 +327,7 @@ function assistantItems(
       }
       const role = proseRole(part.textSignature, hasCalls, fields.isStreaming);
       items.push({
+        role,
         other: message(
           {
             markdown,
@@ -368,6 +374,17 @@ function project(
       child.children.length === 1 &&
       child.children[0] instanceof Markdown
     ) {
+      // Both panels have their own padding. Pi's extra spacer would show
+      // a stripe of terminal background between the reply and the next turn.
+      const before = items.at(-2);
+      if (
+        children[index - 1] instanceof Spacer &&
+        before &&
+        "role" in before &&
+        before.role === "reply"
+      ) {
+        items.pop();
+      }
       items.push({
         other: message(
           {
