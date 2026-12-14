@@ -4,6 +4,10 @@ A conversation view for fullscreen Pi. Pi owns the transcript, editor, prompts,
 selection and scroll position. Change presentation only. Never modify messages,
 execute a tool or persist presentation state to make the view work.
 
+Before changing layout, grouping, interaction, copying or the demo, read the
+[conversation design](.agents/context/design.md) for the target behavior and
+review cases.
+
 ## Where to work
 
 - `src/index.ts` registers the extension. Use a named widget for the TUI and

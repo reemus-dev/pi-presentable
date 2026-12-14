@@ -1,0 +1,147 @@
+# Conversation design
+
+Readers should see what the agent did without opening every group. They should
+be able to inspect a result, copy part of it and return to their draft without
+losing their place. This is the Stage 4 design target, not a list of shipped
+features. Preserve the experience without relying on a scripted conversation.
+
+## Reading and layout
+
+Distinguish conversation from work, not just user from assistant. Keep both in
+one chronological transcript with one scroll position.
+
+| Content       | Marker and alignment                                      | Background                               |
+| ------------- | --------------------------------------------------------- | ---------------------------------------- |
+| User          | `❯` once, centered reading column                         | Subtle warm tint, edge to edge           |
+| Progress      | `○` once, aligned with group chevrons, wraps at pane edge | Terminal background                      |
+| Tool activity | Full width, one leading cell for focus                    | Plain until expanded, hovered or focused |
+| Final reply   | `●` once, same column as the user                         | Subtle cool tint, edge to edge           |
+
+Center the column, not each line. Wrap prose at 88 columns or sooner. Align
+headings, lists, tables and code to the same left edge. Let tables and code use
+space to the right. Preserve indentation. Keep answers in place as streaming
+ends. When the provider gives no phase, start in the reading column. A tool call
+can establish that the prose was progress.
+
+In the dark reference, the terminal is `#101010`, user messages `#191614`,
+replies `#141515` and code fences `#090b0b`. Keep message fills barely visible
+and make code easier to distinguish. Respect light themes and leave the terminal
+background alone.
+
+## Tool activity
+
+```text
+ ○ I’ll check both paths against the local server.
+
+ ▾ Verification  ·  2 calls                                  × 1 failed
+  ▸ ≡ Read    client.test.ts
+  ▾ > Bash    npm test -- gateway.test.ts                     × failed
+    │ ECONNREFUSED 127.0.0.1:8080
+    │ The gateway stopped before the first request.
+```
+
+- Group adjacent calls between messages. Prose, visible thinking, native cards,
+  images and other visible content end a group. Keep nested work under its
+  parent. Add calls as they arrive and update them in place, even if parallel
+  calls finish out of order. Infer useful labels from the work itself.
+- Open groups one level by default, including history. A summary alone hides too
+  much. Show one header per call with its result closed. Keep failures and
+  running work visible even when the reader folds the group.
+- Separate groups and messages with space. Put sibling calls on adjacent rows.
+  Use `▸` and `▾`, a compact icon and a matching colored verb. Use regular
+  weight for titles and verbs. Align targets. Keep counts beside titles and
+  right-align status and change counts. On narrow screens, prioritize failures,
+  filenames and change counts over incidental metadata.
+- Tint the expanded header. Indent the result beneath a subtle guide that stops
+  before the next header. Avoid repeating the title. Preserve diff syntax, old
+  and new line numbers, wrapped continuations and intraline highlighting.
+- Reveal copy actions in unused cells on hover or inspection. Make hit areas
+  larger than the glyphs. Name the action in the footer without displacing the
+  user's footer. Keep controls out of selection and search. Never shift text to
+  show them or require special fonts or mouse motion.
+
+## Interaction
+
+Reading requires no selection. Keep hover, keyboard focus, expansion and
+execution independent. Plain arrows belong to the editor until the reader enters
+inspection. These are reference bindings. Respect Pi's shortcuts and allow for
+terminals that do not forward a key.
+
+| Input                                           | Behavior                                                                                                                     |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Click a group or call header                    | Toggle only that item without taking editor focus. Reopening a group restores child folds.                                   |
+| Click the guide or left padding beside a result | Collapse even when the header is offscreen. Highlight the guide on hover. A drag or click on result text never folds a call. |
+| `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                         |
+| `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                                     |
+| `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning.          |
+| `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                               |
+| `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                                  |
+| `Alt+Shift+↑/↓` or `Ctrl+Shift+↑/↓`             | Jump between user messages and final replies, skipping progress.                                                             |
+| Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                               |
+
+Show the beginning of an expanded result, not its tail. Keep the header in view
+where possible. A small expansion that fits should not interrupt following. Pi
+retains a numeric offset, so resizing or expanding content above the reader can
+move the inspected item. Preserve the item and its screen position across
+reflow. New output must not pull a reader away from older work.
+
+Keep Latest outside the text. Indicate the direction back to offscreen focus.
+Never let `Enter` silently submit a draft during inspection. Native questions
+and permissions take priority over inspection, previews and shortcuts. Preserve
+the reader's place and draft.
+
+## Copying
+
+A drag selects content. A click on a copy action requests a specific source.
+Keep these separate even when a drag starts in the gutter or crosses an icon.
+Respect Pi's copy-on-select preference.
+
+| Selection                               | Payload                                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Fragment of prose or code               | Visible text in reading order without decoration, gutter numbers, guides or soft wraps. Preserve real newlines and indentation. |
+| Whole list, heading, paragraph or table | Original Markdown for the covered block.                                                                                        |
+| Code alone, even every line             | Plain code without fences so a command can go straight into a terminal.                                                         |
+| Entire code block plus other content    | Include fences and the language tag. Blank padding alone does not count.                                                        |
+
+Exclude folded content, hidden instructions and unrelated source. Cancel stale
+selections when reflow changes the selected cells. Prefer the visible fragment
+when mapping is uncertain. Repeated text alone cannot identify a source row.
+
+Offer explicit actions for message Markdown, code, the original Bash command,
+output, the recorded unified edit patch and written content. Only offer sources
+that exist. Label truncated output as an excerpt.
+
+## Pi integration constraints
+
+- Pi's tool renderer handles one call at a time. A visible card adds spacing.
+  Use a single group component for adjacent rows. Use Pi's ordered assistant
+  content and matching cards for live and reopened sessions, never paint order,
+  a parallel event history or fixture metadata.
+- A custom call renderer can contain the entire script. Preserve both call and
+  result, including their interactions. If composition would lose information,
+  leave the complete card native. A native success background is preferable to
+  hiding the tool. Keep this fallback visible in compatibility reviews.
+- Pi records `details.diff` for display and `details.patch` for copying an Edit.
+  A Write does not record the previous file. Preserve available live previews.
+  On replay show written content when that is all that remains. Never infer
+  creation or reconstruct a historical change from today's files or screen rows.
+- Keep private Pi access version-checked and reversible. Pi can switch renderers
+  before disposal. Restore only what the extension owns without assuming the old
+  renderer is still active. On uncertainty prefer native content and input.
+
+## Review cases
+
+Use synthetic sessions at 54, 80 and 130+ columns, live and reopened. Compare
+stock Pi first, then optional renderers. Keep a draft in the editor.
+
+1. Scan a 14-call group, fold and reopen it. Find an earlier failure and a later
+   outcome without opening every result. Check chronological order and
+   alignment.
+2. Expand a 100-line edit while work continues. Scroll into it, drag across the
+   guide, then collapse from the gutter. Only the click should fold the call.
+3. Leave several calls open, expand all twice and resize. Answer a native prompt
+   while inspecting older work. Return to Latest and check the draft.
+4. Compare a command alone with the command plus its preceding sentence. Check a
+   list, table, wrapped line, tab, repeated lines, wide and combining
+   characters, and a recorded patch. A payload preview does not prove clipboard
+   delivery.
