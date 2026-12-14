@@ -32,11 +32,12 @@ import {message, type MessageLayout, type Prose} from "./messages.js";
 import {navigation, type Stop} from "./navigation.js";
 import {
   activity,
+  type ActivityLayout,
   ActivityState,
   type Call,
-  type CallRow,
 } from "./presentation.js";
 import {decorate, selectedMarkers} from "./screen.js";
+import type {SelectionFrame} from "./selection.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
 // same document for both renderers and keeps writing to its original chat.
@@ -199,17 +200,17 @@ function changeDetail(
   const edit = card["toolName"] === "edit" ? parseEdit(source) : undefined;
   if (!edit && card["toolName"] === "edit") return;
   let columns = 0;
-  let rows: string[] = [];
+  let rendered: ReturnType<Call["detail"]> = {rows: [], gutter: 0};
   const change: Change = {
     changes: edit,
     detail(width) {
       if (columns !== width) {
-        rows = edit
+        rendered = edit
           ? renderEdit(edit.lines, path, width, theme)
           : renderWrite(source, path, width, theme);
         columns = width;
       }
-      return rows;
+      return rendered;
     },
   };
   changes.set(card, {source, path, colors: theme.colors, change});
@@ -262,15 +263,24 @@ function callItem(
     return {other: sibling};
   }
   const state = callState(fields);
+  const actions =
+    !fields.isPartial && fields.result ? toolActions(part, fields.result) : [];
   const call: Call = {
     ...label,
     card: sibling,
-    actions:
-      !fields.isPartial && fields.result
-        ? toolActions(part, fields.result)
-        : [],
+    actions,
     state,
-    detail: (width, expandedHere) => detail(sibling, width, expandedHere),
+    detail(width, expandedHere) {
+      const output = actions.find(
+        (action) => action.label === "output" || action.label === "excerpt",
+      );
+      return {
+        rows: detail(sibling, width, expandedHere),
+        gutter: 0,
+        source:
+          part.name === "bash" ? output?.text.trim() : output?.text.trimEnd(),
+      };
+    },
   };
   if (part.name === "edit" || part.name === "write") {
     if (fields.result?.isError) return {other: sibling};
@@ -487,7 +497,7 @@ function renderChat(
   width: number,
   focus: Stop | undefined,
 ) {
-  const headerRows = new Map<number, Map<number, CallRow>>();
+  const activities = new Map<number, ActivityLayout>();
   const messages = new Map<number, MessageLayout>();
   view.children = groups.map((group, index) => {
     if ("other" in group) {
@@ -497,50 +507,56 @@ function renderChat(
         focus?.kind === "message" &&
         focus.card === block.owner &&
         focus.part === block.part;
-      const meta: MessageLayout = {end: 0, actions: []};
+      const meta: MessageLayout = {end: 0, actions: [], spans: []};
       messages.set(index, meta);
       return message(block, theme, focused, meta);
     }
-    const headers = new Map<number, CallRow>();
-    headerRows.set(index, headers);
+    const meta: ActivityLayout = {headers: new Map(), spans: []};
+    activities.set(index, meta);
     return activity(
       group.calls,
       state,
       all,
       theme,
-      headers,
+      meta,
       focus?.kind === "message" ? undefined : focus,
     );
   });
   const rows = view.render(width);
   const stops: Stop[] = [];
+  const spans: SelectionFrame["spans"] = [];
   // Use the heights Pi measured, including native cards we don't project.
   const layout: unknown = view["childLines"];
   if (!Layout.Check(layout) || layout.parts.length !== groups.length)
-    return {rows, stops};
+    return {rows, stops, spans, width};
   const {parts} = layout;
   let top = 0;
   for (const [index, group] of groups.entries()) {
     const part = parts[index];
-    if (!Array.isArray(part)) return {rows, stops: []};
+    if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
     const height = part.length;
     if ("other" in group) {
       const block = group.other;
       const meta = messages.get(index);
-      if (!("render" in block) && meta && height > 0)
+      if (!("render" in block) && meta && height > 0) {
         addMessage(stops, block, meta, top, height);
+        for (const span of meta.spans)
+          spans.push({...span, owner: block.owner, at: top + span.at});
+      }
     } else {
       const parent = group.calls[0]?.card;
-      if (parent) {
+      const meta = activities.get(index);
+      if (parent && meta) {
+        for (const span of meta.spans) spans.push({...span, at: top + span.at});
         stops.push({kind: "group", card: parent, row: top + 1});
-        for (const [offset, header] of headerRows.get(index) ?? []) {
+        for (const [offset, header] of meta.headers) {
           stops.push({kind: "call", ...header, parent, row: top + offset});
         }
       }
     }
     top += height;
   }
-  return {rows, stops};
+  return {rows, stops, spans, width};
 }
 
 type Host = {
@@ -588,6 +604,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     if (frame) {
       const prefix = height - frame.rows.length;
       for (const stop of frame.stops) stop.row += prefix;
+      dock.update({...frame, top: prefix});
     }
     nav.layout(frame?.stops, height, scrollTop, isFollowingEnd, viewportHeight);
     frame = undefined;
@@ -670,7 +687,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         }
         current = chat;
         const rows = chat.render(width);
-        frame = {rows, stops: []};
+        frame = {rows, stops: [], spans: [], width};
         return rows;
       }
       try {

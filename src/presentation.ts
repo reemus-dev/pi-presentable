@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {type Activity, groupTitle} from "./conversation.js";
 import {buttonWidth, type CopyAction, type CopyArea} from "./copy.js";
+import type {Span} from "./selection.js";
 import {surfaces} from "./surfaces.js";
 
 export type Call = Activity & {
@@ -20,7 +21,7 @@ export type Call = Activity & {
   detail: (
     width: number,
     expandedHere: WeakSet<Component>,
-  ) => readonly string[];
+  ) => {rows: readonly string[]; gutter: number; source?: string};
 };
 
 const TOOLS = {
@@ -106,7 +107,10 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
 }
 
 export type Header = {kind: "group" | "call"; card: Component};
-export type CallRow = {card: Component; copy?: CopyArea};
+export type ActivityLayout = {
+  headers: Map<number, {card: Component; copy?: CopyArea}>;
+  spans: (Span & {owner: Component})[];
+};
 type Hover = Header | {kind: "guide"; card: Component};
 
 export class ActivityState {
@@ -128,7 +132,7 @@ export function activity(
   state: ActivityState,
   expandAll: boolean,
   theme: Theme,
-  headers: Map<number, CallRow>,
+  {headers, spans}: ActivityLayout,
   focus: Header | undefined,
 ): Component {
   const head = calls[0];
@@ -163,28 +167,37 @@ export function activity(
       state.hover?.kind === "guide" && state.hover.card === call.card
         ? theme.style("    │ ", {fg: "accent", bg: hoverBg})
         : theme.fg("dim", "    │ ");
+    function append(rows: readonly string[], gutter: number, source?: string) {
+      spans.push({
+        owner: call.card,
+        at: lines.length,
+        height: rows.length,
+        left: 6 + gutter,
+        source,
+      });
+      for (const row of rows) lines.push(guide + row);
+    }
     if (fullTarget !== undefined) {
-      for (const part of fullTarget.split("\n")) {
-        for (const row of wrapTextWithAnsi(
-          replaceControlCharacters(part),
-          width,
-        )) {
-          lines.push(guide + row);
-        }
-      }
+      const source = fullTarget
+        .split("\n")
+        .map(replaceControlCharacters)
+        .join("\n");
+      append(wrapTextWithAnsi(source, width), 0, source);
     }
-    const result = call.detail(width, state.expandedHere);
-    if (result.length === 0) {
+    const {rows, gutter, source} = call.detail(width, state.expandedHere);
+    if (rows.length > 0) append(rows, gutter, source);
+    else {
       const waiting = call.state === "queued" || call.state === "running";
-      lines.push(guide + theme.fg("muted", waiting ? "Waiting…" : "No output"));
+      append([theme.fg("muted", waiting ? "Waiting…" : "No output")], 0);
     }
-    for (const row of result) lines.push(guide + row);
   }
 
   return {
     invalidate() {},
     render(width) {
       headers.clear();
+      spans.length = 0;
+      spans.push({owner: head.card, at: 1, height: 1, left: 3, kind: "header"});
       const right = truncateToWidth(summary(calls, open, theme), width - 9);
       const room = width - 3 - visibleWidth(right);
       const hover = state.hover;
@@ -217,6 +230,13 @@ export function activity(
             ? {actions, end: left, above: 0, below: 0}
             : undefined;
         headers.set(lines.length, {card, copy});
+        spans.push({
+          owner: card,
+          at: lines.length,
+          height: 1,
+          left: left >= 20 ? 6 : 4,
+          kind: "header",
+        });
         const raw = stripTerminalSequences(call.target);
         const target = compactTarget(
           call.verb,

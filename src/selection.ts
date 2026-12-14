@@ -1,0 +1,261 @@
+import {
+  type Component,
+  sliceByColumn,
+  stripTerminalSequences,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
+
+// Renderers know which cells are gutters and where a logical block starts.
+// Keep the rows themselves in Pi's document, not a second transcript.
+export type Span = {
+  at: number;
+  height: number;
+  left: number;
+  kind?: string;
+  source?: string;
+  markdown?: string;
+};
+export type SelectionFrame = {
+  top: number;
+  width: number;
+  rows: readonly string[];
+  spans: (Span & {owner: Component})[];
+};
+
+// Pi pins a drag to numeric document cells. A resize or fold can put a
+// different occurrence of the same text there. Check ownership as well as
+// visible rows, ignoring style changes and output appended below the reader.
+export function moved(
+  previous: SelectionFrame,
+  next: SelectionFrame,
+  first: number,
+  last: number,
+) {
+  if (last < previous.top && last < next.top) return false;
+  if (previous.width !== next.width || previous.top !== next.top) return true;
+  const start = Math.max(0, first - next.top);
+  const end = last - next.top;
+  for (let i = start; i <= end; i++) {
+    const a = previous.rows[i];
+    const b = next.rows[i];
+    if (
+      a === undefined ||
+      b === undefined ||
+      (a !== b && stripTerminalSequences(a) !== stripTerminalSequences(b))
+    )
+      return true;
+  }
+  const overlaps = (span: Span) =>
+    span.at <= end && span.at + span.height > start;
+  const old = previous.spans.filter(overlaps);
+  const current = next.spans.filter(overlaps);
+  return (
+    old.length !== current.length ||
+    old.some((span, index) => {
+      const other = current[index];
+      return (
+        !other ||
+        span.owner !== other.owner ||
+        span.at !== other.at ||
+        span.left !== other.left ||
+        span.kind !== other.kind ||
+        span.markdown !== other.markdown
+      );
+    })
+  );
+}
+
+type Columns = {start: number; end: number};
+type Row = {
+  left: number;
+  text: string;
+  before?: string;
+  tabs?: number[];
+  offset?: number;
+};
+
+function expandTabs(line: string) {
+  const tabs: number[] = [];
+  const text = line.replaceAll("\t", (_, index: number) => {
+    tabs.push(index + tabs.length * 2);
+    return "   ";
+  });
+  return {text, tabs};
+}
+
+function restoreTabs(text: string, tabs: number[], from: number) {
+  if (text.length < 3) return text;
+  let result = text;
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    const tab = tabs[i];
+    if (tab === undefined) continue;
+    const at = tab - from;
+    if (at < 0) break;
+    if (at + 3 <= text.length)
+      result = result.slice(0, at) + "\t" + result.slice(at + 3);
+  }
+  return result;
+}
+
+// Consume only consecutive matches, never search ahead for a repeated line.
+// A wrap may drop spaces, split a word, or add a list's hanging indent.
+function matchRows(rows: Row[], {source, kind}: Span) {
+  if (source === undefined) return;
+  const lines = source.split(/\r\n?|\n/u);
+  let index = 0;
+  let offset = 0;
+  let line = expandTabs(lines[0] ?? "");
+  const mapped: Row[] = [];
+  for (const row of rows) {
+    // Pi can append warnings and timing rows after the recorded output.
+    // Keep these visible rows separate once the entire source is matched.
+    if (index >= lines.length) {
+      if (kind !== undefined) return;
+      return mapped.concat(rows.slice(mapped.length));
+    }
+    let {text, left} = row;
+    let before = "\n";
+    if (offset > 0) {
+      const gap = /^ */u.exec(line.text.slice(offset))?.[0] ?? "";
+      before = restoreTabs(gap, line.tabs, offset);
+      offset += gap.length;
+      left += text.length - text.trimStart().length;
+      text = text.trimStart();
+    }
+    if (!line.text.startsWith(text, offset)) return;
+    mapped.push({text, left, before, tabs: line.tabs, offset});
+    offset += text.length;
+    if (!line.text.slice(offset).trim()) {
+      index++;
+      offset = 0;
+      line = expandTabs(lines[index] ?? "");
+    }
+  }
+  if (index === lines.length) return mapped;
+}
+
+function fragment(row: Row, columns: Columns) {
+  const start = Math.max(0, columns.start - row.left);
+  const size = columns.end - row.left - start;
+  if (size <= 0) return "";
+  const text = sliceByColumn(row.text, start, size, true);
+  if (!row.tabs || row.tabs.length === 0) return text;
+  // Tab offsets index the input string, not terminal cells.
+  return restoreTabs(
+    text,
+    row.tabs,
+    (row.offset ?? 0) + sliceByColumn(row.text, 0, start, true).length,
+  );
+}
+
+function content(row: Row, table: boolean) {
+  if (!table) return row.text.trim();
+  if (/^[┌├└]/u.test(row.text)) return "";
+  return row.text.replaceAll(/^[ │]+|[ │]+$/gu, "");
+}
+
+function covered(
+  rows: Row[],
+  table: boolean,
+  code: boolean,
+  columns: (i: number) => Columns | undefined,
+) {
+  let found = false;
+  for (const [i, row] of rows.entries()) {
+    const text = code ? row.text : content(row, table);
+    if (!code && !text) continue;
+    const selection = columns(i);
+    if (!selection) return false;
+    if (!text) continue;
+    const start =
+      row.left + visibleWidth(row.text.slice(0, row.text.indexOf(text)));
+    if (selection.start > start || selection.end < start + visibleWidth(text))
+      return false;
+    found = true;
+  }
+  return found;
+}
+
+type Piece = {text: string; before?: string; code?: string};
+
+function blockPieces(
+  span: Span,
+  lines: readonly string[],
+  columns: (i: number) => Columns | undefined,
+): Piece[] {
+  const visible: Row[] = lines.map((line) => ({
+    left: span.left,
+    text: stripTerminalSequences(line).slice(span.left).trimEnd(),
+  }));
+  const table =
+    span.kind === "table" && visible[0]?.text.startsWith("┌") === true;
+  const matched = matchRows(visible, span);
+  const rows = matched ?? visible;
+  if (span.markdown && covered(rows, table, span.kind === "code", columns)) {
+    if (span.kind !== "code") return [{text: span.markdown}];
+    if (matched && span.source)
+      return [{text: span.markdown, code: span.source.replace(/\n+$/u, "")}];
+  }
+  const parts: Piece[] = [];
+  for (const [i, row] of rows.entries()) {
+    const range = columns(i);
+    if (!range || (table && !content(row, true))) continue;
+    let text = fragment(row, range);
+    if (span.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
+    if (table)
+      text = text
+        .split("│")
+        .map((cell) => cell.trim())
+        .join("\t")
+        .trim();
+    parts.push({text, before: row.before});
+  }
+  return parts;
+}
+
+export function selectedText(
+  frame: SelectionFrame,
+  first: number,
+  last: number,
+  columns: (line: string, row: number) => Columns,
+) {
+  const {rows, top} = frame;
+  if (first < top || last >= top + rows.length) return;
+  const parts: Piece[] = [];
+  let row = first - top;
+  function plainUntil(end: number) {
+    while (row < end) {
+      const line = rows[row] ?? "";
+      const {start, end: right} = columns(line, top + row);
+      const text = sliceByColumn(line, start, Math.max(0, right - start), true);
+      parts.push({text: stripTerminalSequences(text).trimEnd()});
+      row++;
+    }
+  }
+  for (const span of frame.spans) {
+    const end = span.at + span.height;
+    if (end <= row) continue;
+    if (top + span.at > last) break;
+    plainUntil(span.at);
+    const block = blockPieces(span, rows.slice(span.at, end), (i) => {
+      const y = span.at + i;
+      if (top + y < first || top + y > last) return;
+      return columns(rows[y] ?? "", top + y);
+    });
+    for (const piece of block) parts.push(piece);
+    row = end;
+  }
+  plainUntil(last - top + 1);
+  const start = parts.findIndex(({text}) => text.trim());
+  const finish = parts.findLastIndex(({text}) => text.trim());
+  // Pi distinguishes an empty selection from no selection. Returning undefined
+  // here would make Ctrl+X copy the last assistant message instead.
+  if (start < 0) return "";
+  if (start === finish) return parts[start]?.code ?? parts[start]?.text;
+  return parts
+    .slice(start, finish + 1)
+    .map(({text, before}, index) =>
+      index === 0 ? text : (before ?? "\n") + text,
+    )
+    .join("");
+}

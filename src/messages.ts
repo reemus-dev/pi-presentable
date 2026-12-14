@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
+import type {Span} from "./selection.js";
 import {surfaces} from "./surfaces.js";
 
 export type Prose = {
@@ -29,6 +30,7 @@ export type MessageLayout = {
   marker?: number;
   end: number;
   actions: CopyAction[];
+  spans: Span[];
 };
 
 const PROSE_WIDTH = 88;
@@ -113,16 +115,23 @@ function renderBlock(
       (max, row) => Math.max(max, visibleWidth(row) + 2),
       prose,
     );
-    return code.map((row) => fill(theme, " " + row, size, codeBg));
+    return {rows: code.map((row) => fill(theme, " " + row, size, codeBg))};
   }
   if (token.type === "table") {
-    return table(renderer.renderToken(token, wide), theme).flatMap((row) =>
-      wrapTextWithAnsi(row, wide),
+    const rows = table(renderer.renderToken(token, wide), theme).flatMap(
+      (row) => wrapTextWithAnsi(row, wide),
     );
+    return {rows};
   }
-  return renderer
-    .renderToken(token, prose)
-    .flatMap((row) => wrapTextWithAnsi(row, prose));
+  const rendered = renderer.renderToken(token, prose);
+  const rows = rendered.flatMap((row) => wrapTextWithAnsi(row, prose));
+  // Pi wraps lists internally. Render a wide reference only for lists, so
+  // a hanging indent is not mistaken for a hard line break during selection.
+  const logical =
+    token.type === "list" && token.raw.length > prose
+      ? renderer.renderToken(token, Math.min(8192, token.raw.length * 2))
+      : rendered;
+  return {rows, source: stripTerminalSequences(logical.join("\n"))};
 }
 
 // Pi caches transformed Markdown with expanded tabs. Restore original tabs
@@ -132,6 +141,26 @@ function messageSource(markdown: Markdown, source: string) {
   return typeof input === "string" && input.replaceAll("\t", "   ") === source
     ? input
     : source;
+}
+
+// The parser discards extra cells but leaves them in raw Markdown. Count
+// unescaped separators after removing the optional outer edges.
+function completeTable(token: Type.Static<typeof Token>) {
+  if (token.type !== "table") return true;
+  const header: unknown = Reflect.get(token, "header");
+  const rows: unknown = Reflect.get(token, "rows");
+  if (!Array.isArray(header) || !Array.isArray(rows)) return false;
+  const lines = token.raw.trimEnd().split("\n");
+  return (
+    lines.length === rows.length + 2 &&
+    lines.every((line) => {
+      const cells = line
+        .trim()
+        .replaceAll(/\\[\\|]/gu, "_")
+        .replaceAll(/^\||\|$/gu, "");
+      return cells.split("|").length <= header.length;
+    })
+  );
 }
 
 function canCopyMarkdown(source: string, tokens: Type.Static<typeof Token>[]) {
@@ -169,11 +198,15 @@ function sources(
   parsed: ReturnType<typeof Parsed.Parse>,
   meta: MessageLayout,
 ) {
-  const code = new Map<Type.Static<typeof Token>, string>();
-  if (block.streaming) return code;
+  const blocks = new Map<
+    Type.Static<typeof Token>,
+    {markdown?: string; code?: string}
+  >();
+  if (block.streaming) return blocks;
   const source = messageSource(block.markdown, parsed.source);
   const {tokens} = parsed;
-  if (canCopyMarkdown(source, tokens))
+  const safe = canCopyMarkdown(source, tokens);
+  if (safe && tokens.every(completeTable))
     meta.actions.push({label: "Markdown", text: source});
   const lines = source.includes("\t") ? source.split(/\r\n?|\n/gu) : undefined;
   if (
@@ -181,9 +214,21 @@ function sources(
     tokens.map(({raw}) => raw).join("") !==
       parsed.source.replaceAll(/\r\n?/gu, "\n")
   )
-    return code;
+    return blocks;
   let row = 0;
   for (const token of tokens) {
+    const count = token.raw.split("\n").length;
+    const part: {markdown?: string; code?: string} = {};
+    if (
+      safe &&
+      completeTable(token) &&
+      ["paragraph", "heading", "list", "table", "code"].includes(token.type)
+    ) {
+      const raw = token.raw.replace(/\n+$/u, "");
+      const original =
+        lines?.slice(row, row + raw.split("\n").length).join("\n") ?? raw;
+      if (original.replaceAll("\t", "   ") === raw) part.markdown = original;
+    }
     if (
       token.type === "code" &&
       token.text &&
@@ -191,11 +236,12 @@ function sources(
     ) {
       const first = row + (/^ {0,3}(?:`{3}|~{3})/u.test(token.raw) ? 1 : 0);
       const text = lines ? restoreCode(token.text, lines, first) : token.text;
-      if (text) code.set(token, text);
+      part.code = text;
     }
-    if (lines) row += token.raw.split("\n").length - 1;
+    blocks.set(token, part);
+    row += count - 1;
   }
-  return code;
+  return blocks;
 }
 
 function layout(
@@ -227,21 +273,29 @@ function layout(
     bold: user,
     inverse: focused,
   });
-  const code = sources(block, parsed, meta);
+  const blocks = sources(block, parsed, meta);
   meta.end = progress ? width - 2 : Math.floor((width + prose) / 2);
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
   for (const token of parsed.tokens) {
     if (token.type === "space") continue;
-    const rows = renderBlock(renderer, token, theme, codeBg, prose, width - 4);
+    const {rows, source} = renderBlock(
+      renderer,
+      token,
+      theme,
+      codeBg,
+      prose,
+      width - 4,
+    );
     if (rows.length === 0) {
       continue;
     }
     if (lines.length > 0) {
       lines.push(panel(""));
     }
-    const text = code.get(token);
-    if (text) meta.actions.push({label: "code", text, offset: lines.length});
+    const {code, markdown} = blocks.get(token) ?? {};
+    if (code)
+      meta.actions.push({label: "code", text: code, offset: lines.length});
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -249,6 +303,14 @@ function layout(
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
     const left = progress ? 3 : Math.max(2, Math.floor((width - size) / 2));
+    meta.spans.push({
+      at: lines.length,
+      left: left + Number(token.type === "code"),
+      height: rows.length,
+      kind: token.type,
+      source: code ?? source,
+      markdown,
+    });
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {
       const leading = first && lines.length === 0;
@@ -256,15 +318,20 @@ function layout(
       lines.push(panel(gutter + (leading ? marker : " ") + " " + row));
     }
   }
-  return padded(lines, block, panel);
+  return padded(lines, block, panel, meta.spans);
 }
 
 function padded(
   lines: string[],
   {role, first, last}: Prose,
   panel: (line: string) => string,
+  spans: Span[],
 ) {
   if (lines.length === 0) return lines;
+  if (first) {
+    const shift = role === "reply" || role === "pending" ? 2 : 1;
+    for (const span of spans) span.at += shift;
+  }
   if (role !== "progress") {
     if (first) lines.unshift(panel(""));
     if (last) lines.push(panel(""));

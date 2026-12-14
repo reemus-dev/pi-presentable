@@ -17,6 +17,7 @@ type Line = {
   next: string;
   sign: string;
   text: string;
+  source: string;
 };
 
 function clean(text: string) {
@@ -33,7 +34,7 @@ export function parseEdit(diff: string) {
   let removed = 0;
   for (const row of diff.split("\n")) {
     if (row.trim() === "...") {
-      lines.push({old: "", next: "", sign: " ", text: "…"});
+      lines.push({old: "", next: "", sign: " ", text: "…", source: "…"});
       continue;
     }
     const match = /^([ +-]) *(\d+) (.*)$/u.exec(row);
@@ -49,7 +50,7 @@ export function parseEdit(diff: string) {
     } else {
       next = String(Number(number) + added - removed);
     }
-    lines.push({old, next, sign, text: clean(text)});
+    lines.push({old, next, sign, text: clean(text), source: text});
   }
   return {lines, added, removed};
 }
@@ -129,7 +130,7 @@ export function renderEdit(
       rows.push(changed ? theme.style(row + padding, {bg}) : row);
     }
   }
-  return rows;
+  return {rows, gutter, source: lines.map((line) => line.source).join("\n")};
 }
 
 export function renderWrite(
@@ -138,19 +139,18 @@ export function renderWrite(
   width: number,
   theme: Theme,
 ) {
-  if (!content) return [theme.fg("muted", "Empty file")];
-  const source = content
-    .replaceAll("\r\n", "\n")
-    .replace(/\n$/u, "")
-    .split("\n")
-    .map(clean)
-    .join("\n");
-  const lines = highlightCode(source, getLanguageFromPath(path));
+  if (!content) return {rows: [theme.fg("muted", "Empty file")], gutter: 0};
+  const source = content.replaceAll("\r\n", "\n").replace(/\n$/u, "");
+  const lines = highlightCode(
+    source.split("\n").map(clean).join("\n"),
+    getLanguageFromPath(path),
+  );
   const digits = String(lines.length).length;
-  return lines.flatMap((line, index) => {
+  const rows = lines.flatMap((line, index) => {
     const number = theme.fg("dim", String(index + 1).padStart(digits));
     return wrapTextWithAnsi(line, Math.max(1, width - digits - 2)).map(
       (part, i) => (i === 0 ? `${number}  ` : " ".repeat(digits + 2)) + part,
     );
   });
+  return {rows, gutter: digits + 2, source};
 }
