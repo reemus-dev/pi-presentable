@@ -6,12 +6,11 @@ import {
   type Color,
   type Component,
   type Markdown,
-  mixColors,
-  rgbColor,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
+import {surfaces} from "./surfaces.js";
 
 export type Prose = {
   markdown: Markdown;
@@ -23,17 +22,6 @@ export type Prose = {
 
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
-
-// Pi has no reply background. A trace of its link color distinguishes
-// replies from both the user panel and unpainted tool activity.
-function panelColor(theme: Theme, user: boolean) {
-  const {userMessageBg, toolPendingBg, mdLink} = theme.colors;
-  const base = user
-    ? userMessageBg
-    : mixColors(toolPendingBg, mdLink, 0.04, "srgb");
-  const edge = theme.appearance === "dark" ? 0 : 255;
-  return mixColors(base, rgbColor(edge, edge, edge), 0.35, "srgb");
-}
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*
 // its transform, reference resolution, streaming fixes and comment removal.
@@ -86,6 +74,7 @@ function renderBlock(
   renderer: Type.Static<typeof Renderer>,
   token: Type.Static<typeof Token>,
   theme: Theme,
+  codeBg: Color,
   prose: number,
   wide: number,
 ) {
@@ -100,9 +89,7 @@ function renderBlock(
       (max, row) => Math.max(max, visibleWidth(row) + 2),
       prose,
     );
-    const {toolPendingBg, text} = theme.colors;
-    const bg = mixColors(toolPendingBg, text, 0.035, "srgb");
-    return code.map((row) => fill(theme, " " + row, size, bg));
+    return code.map((row) => fill(theme, " " + row, size, codeBg));
   }
   if (token.type === "table") {
     return table(renderer.renderToken(token, wide), theme).flatMap((row) =>
@@ -135,16 +122,15 @@ function layout(
   }
   const progress = role === "progress";
   const user = role === "user";
-  const bg = panelColor(theme, user);
+  const {bg, codeBg} = surfaces(theme)[role];
   const marker = theme.style(MARKERS[role], {fg: "accent", bold: user});
-  const panel = (line: string) =>
-    progress ? line : fill(theme, line, width, bg);
+  const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
   for (const token of parsed.tokens) {
     if (token.type === "space") {
       continue;
     }
-    const rows = renderBlock(renderer, token, theme, prose, width - 4);
+    const rows = renderBlock(renderer, token, theme, codeBg, prose, width - 4);
     if (rows.length === 0) {
       continue;
     }

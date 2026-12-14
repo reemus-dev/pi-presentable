@@ -1,7 +1,6 @@
 import type {Theme, ThemeColor} from "@earendil-works/pi-coding-agent";
 import {
   type Component,
-  mixColors,
   replaceControlCharacters,
   sliceByColumn,
   stripTerminalSequences,
@@ -11,6 +10,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {type Activity, groupTitle} from "./conversation.js";
+import {surfaces} from "./surfaces.js";
 
 export type Call = Activity & {
   card: Component;
@@ -122,8 +122,7 @@ export function activity(
   if (!head) throw new Error("An activity group needs a call");
   const headers = new Map<number, Component>();
   const open = expandAll || !state.closedGroups.has(head.card);
-  const {toolPendingBg, selectedBg} = theme.colors;
-  const hoverBg = mixColors(toolPendingBg, selectedBg, 0.16, "srgb");
+  const {expanded: expandedBg, hover: hoverBg} = surfaces(theme);
   const caret = (expanded: boolean, hovered: boolean) =>
     theme.fg(hovered ? "accent" : "muted", expanded ? "▾ " : "▸ ");
 
@@ -196,8 +195,7 @@ export function activity(
         if (hovered) {
           lines.push(highlight(header));
         } else if (expanded) {
-          const bg = mixColors(toolPendingBg, theme.colors[fg], 0.035, "srgb");
-          lines.push(theme.style(pad(header, width), {bg}));
+          lines.push(theme.style(pad(header, width), {bg: expandedBg}));
         } else {
           lines.push(header);
         }

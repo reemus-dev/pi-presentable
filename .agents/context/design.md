@@ -24,10 +24,11 @@ margins. Preserve indentation. Keep answers in place as streaming ends. When the
 provider gives no phase, start in the reading column. A tool call can establish
 that the prose was progress.
 
-Use the active Pi theme for all colors. Derive shades when Pi has no matching
-token. Give replies a subtle cool tint. Let the padded reply and the next user
-panel meet directly, without a stripe of terminal background between them. Keep
-progress and tool activity on the terminal background.
+Keep progress and tool activity on the terminal background. Give messages one
+small step in lightness from that background, lighter in dark themes and darker
+in light themes. Give code one more step from its parent, keeping the same hue.
+Keep saturation low. Use the active Pi theme for tints, not text or link colors
+as backgrounds. Let the padded reply and the next user panel meet directly.
 
 ## Tool activity
 

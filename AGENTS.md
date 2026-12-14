@@ -20,8 +20,10 @@ review cases.
 - `src/conversation.ts` holds grouping and classification rules independent of
   Pi.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
-  writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks. Keep
-  actions usable without hover or special fonts. Never expose hidden thinking.
+  writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
+  `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
+  Keep actions usable without hover or special fonts. Never expose hidden
+  thinking.
 
 ## Development
 

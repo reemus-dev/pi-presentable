@@ -1,0 +1,73 @@
+import {Type} from "typebox";
+import {Compile} from "typebox/compile";
+import type {Theme} from "@earendil-works/pi-coding-agent";
+import {
+  colorToOkhsl,
+  type OkhslChannels,
+  okhslColor,
+  rgbColor,
+} from "@earendil-works/pi-tui";
+
+const Channel = Type.Number({minimum: 0, maximum: 255});
+const Report = Compile(
+  Type.Object({
+    terminal: Type.Object({
+      background: Type.Object({r: Channel, g: Channel, b: Channel}),
+    }),
+  }),
+);
+
+function baseColor(theme: Theme) {
+  const dark = theme.appearance === "dark";
+  // [UNTIL] Pi exposes the terminal background. Read the report Pi already
+  // used to resolve theme.colors rather than querying the terminal again.
+  const report: unknown = theme["resolvedColors"];
+  if (Report.Check(report)) {
+    const {r, g, b} = report.terminal.background;
+    const base = colorToOkhsl(rgbColor(r, g, b));
+    // A forced light preview can run in a dark terminal, or vice versa.
+    const terminalDark = base.l < 0.5;
+    if (terminalDark === dark) return base;
+  }
+  const {h, s, l} = colorToOkhsl(theme.colors.toolPendingBg);
+  return {h, s, l: dark ? l * 0.6 : 1 - (1 - l) * 0.6};
+}
+
+function derive(theme: Theme) {
+  const base = baseColor(theme);
+  // Use perceptual lightness steps. The 256-color gray ramp is coarser.
+  const step = theme.getColorMode() === "truecolor" ? 0.018 : 0.04;
+  const direction = theme.appearance === "dark" ? 1 : -1;
+  const panel = base.l + direction * step;
+  const inset = panel + direction * step;
+  function message({h, s}: OkhslChannels, limit: number) {
+    const saturation = Math.min(s, limit);
+    return {
+      bg: okhslColor(h, saturation, panel),
+      codeBg: okhslColor(h, saturation, inset),
+    };
+  }
+  const reply = message(base, 0.03);
+  const {userMessageBg, selectedBg} = theme.colors;
+  const {h, s} = colorToOkhsl(selectedBg);
+  return {
+    reply,
+    pending: reply,
+    progress: {bg: undefined, codeBg: reply.bg},
+    user: message(colorToOkhsl(userMessageBg), 0.1),
+    expanded: reply.bg,
+    hover: okhslColor(h, Math.min(s, 0.1), inset),
+  };
+}
+
+// Pi replaces the resolved colors on theme changes and terminal reports.
+const cache = new WeakMap<Theme["colors"], ReturnType<typeof derive>>();
+
+export function surfaces(theme: Theme) {
+  const colors = theme.colors;
+  const cached = cache.get(colors);
+  if (cached) return cached;
+  const result = derive(theme);
+  cache.set(colors, result);
+  return result;
+}
