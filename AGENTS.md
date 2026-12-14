@@ -18,7 +18,10 @@ review cases.
   grouping them. Leave unsupported content native, including images and tools
   with unfamiliar renderers.
 - `src/conversation.ts` holds grouping and classification rules independent of
-  Pi.
+  Pi. `src/navigation.ts` handles inspection and anchors the reader to the
+  measured rows. Apply scroll corrections after Pi updates its viewport bounds.
+  Guard input by the current editor's identity, not the focus at startup. Pi can
+  mount the widget while a reload dialog has focus.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
   writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
   `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
@@ -47,7 +50,9 @@ reopens the same session. A second `/quit` exits and prints the session path.
 Before supporting a new Pi version, compare live and reopened output at 54, 80
 and 130+ columns. Check that the slow first call stays first, the failure stays
 visible when folded and the native policy review separates the two surrounding
-groups. Check the draft, native prompt, reload and return to native rendering.
+groups. Inspect with `F4` and a draft in place. Check paging away and returning
+with `Enter`, the native prompt, `↓ Latest`, reload and return to native
+rendering.
 
 Use only synthetic fixtures. Get approval before adding automated tests,
 installing into a daily Pi profile or using a live provider.

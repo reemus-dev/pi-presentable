@@ -13,6 +13,8 @@ import type {Role} from "./conversation.js";
 import {surfaces} from "./surfaces.js";
 
 export type Prose = {
+  owner: Component;
+  part: number;
   markdown: Markdown;
   role: Role;
   padding: number;
@@ -37,7 +39,13 @@ const Native = Compile(Renderer);
 // array on setText and invalidation, even when only streaming state changed.
 const layouts = new WeakMap<
   readonly string[],
-  {block: Prose; width: number; colors: Theme["colors"]; lines: string[]}
+  {
+    block: Prose;
+    width: number;
+    colors: Theme["colors"];
+    lines: string[];
+    focused: boolean;
+  }
 >();
 
 function fill(theme: Theme, line: string, width: number, bg: Color) {
@@ -108,6 +116,7 @@ function layout(
   prose: number,
   native: readonly string[],
   parsed: unknown,
+  focused: boolean,
 ) {
   const {role, first, last} = block;
   const renderer: unknown = block.markdown;
@@ -123,7 +132,11 @@ function layout(
   const progress = role === "progress";
   const user = role === "user";
   const {bg, codeBg} = surfaces(theme)[role];
-  const marker = theme.style(MARKERS[role], {fg: "accent", bold: user});
+  const marker = theme.style(MARKERS[role], {
+    fg: "accent",
+    bold: user,
+    inverse: focused,
+  });
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
   for (const token of parsed.tokens) {
@@ -182,7 +195,11 @@ function markPrompt(lines: string[], {role, first, last}: Prose) {
   }
 }
 
-export function message(block: Prose, theme: Theme): Component {
+export function message(
+  block: Prose,
+  theme: Theme,
+  focused: boolean,
+): Component {
   const {markdown, role, padding} = block;
   return {
     invalidate() {
@@ -204,6 +221,7 @@ export function message(block: Prose, theme: Theme): Component {
       const cached = layouts.get(native);
       if (
         cached?.width === width &&
+        cached.focused === focused &&
         cached.block.role === role &&
         cached.block.first === block.first &&
         cached.block.last === block.last &&
@@ -223,9 +241,9 @@ export function message(block: Prose, theme: Theme): Component {
         ref = markdown["cachedTokens"];
       }
       const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
-      const lines = layout(block, theme, width, prose, native, parsed);
+      const lines = layout(block, theme, width, prose, native, parsed, focused);
       markPrompt(lines, block);
-      layouts.set(native, {block, width, colors: theme.colors, lines});
+      layouts.set(native, {block, width, colors: theme.colors, lines, focused});
       return lines;
     },
   };

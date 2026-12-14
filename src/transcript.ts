@@ -21,16 +21,13 @@ import {
   Spacer,
   Text,
   type TUI,
+  TuiAltScreen,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
-import {
-  describeCall,
-  groupAdjacent,
-  proseRole,
-  type Role,
-} from "./conversation.js";
-import {message} from "./messages.js";
+import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
+import {message, type Prose} from "./messages.js";
+import {navigation, type Stop} from "./navigation.js";
 import {activity, ActivityState, type Call} from "./presentation.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
@@ -99,7 +96,7 @@ const Card = Compile(
   }),
 );
 
-type Item = {call: Call} | {other: Component; role?: Role};
+type Item = {call: Call} | {other: Component | Prose};
 
 // A renderer extension may override a built-in without replacing the tool.
 // Pi shares these render functions across definitions. No tool is run here.
@@ -289,10 +286,10 @@ function assistantItems(
   const items: Item[] = [];
   // Pi decides which thinking runs are visible. Never recreate a hidden run.
   // Interleaved thinking can be ambiguous, so leave that whole message native.
-  const first = content.findIndex((part) => part.type !== "thinking");
+  const startOfText = content.findIndex((part) => part.type !== "thinking");
   if (
-    first >= 0 &&
-    content.slice(first).some((part) => part.type === "thinking")
+    startOfText >= 0 &&
+    content.slice(startOfText).some((part) => part.type === "thinking")
   ) {
     return;
   }
@@ -312,8 +309,10 @@ function assistantItems(
   const hasCalls = content.some((part) => part.type === "toolCall");
   const ids = new Set<string>();
   let index = 0;
+  let previous: Prose | undefined;
   for (const part of content) {
     if (part.type === "toolCall") {
+      previous = undefined;
       const item = callItem(part, siblings[start + ids.size], builtins, theme);
       if (!item || ids.has(part.id)) {
         return;
@@ -326,19 +325,18 @@ function assistantItems(
         return;
       }
       const role = proseRole(part.textSignature, hasCalls, fields.isStreaming);
-      items.push({
+      const first = previous?.role !== role;
+      if (previous) previous.last = first;
+      previous = {
+        owner: assistant,
+        part: index,
+        markdown,
         role,
-        other: message(
-          {
-            markdown,
-            role,
-            padding: fields.outputPad,
-            first: index === 0,
-            last: index === prose.length - 1,
-          },
-          theme,
-        ),
-      });
+        padding: fields.outputPad,
+        first,
+        last: true,
+      };
+      items.push({other: previous});
       index++;
     }
   }
@@ -380,28 +378,129 @@ function project(
       if (
         children[index - 1] instanceof Spacer &&
         before &&
-        "role" in before &&
-        before.role === "reply"
+        "other" in before &&
+        !("render" in before.other) &&
+        before.other.role === "reply"
       ) {
         items.pop();
       }
       items.push({
-        other: message(
-          {
-            markdown: child.children[0],
-            role: "user",
-            padding: fields.outputPad,
-            first: true,
-            last: true,
-          },
-          theme,
-        ),
+        other: {
+          owner: child,
+          part: 0,
+          markdown: child.children[0],
+          role: "user",
+          padding: fields.outputPad,
+          first: true,
+          last: true,
+        },
       });
     } else {
       items.push({other: child});
     }
   }
   return groupAdjacent(items);
+}
+
+const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
+
+function renderChat(
+  view: Container,
+  groups: ReturnType<typeof project>,
+  state: ActivityState,
+  all: boolean,
+  theme: Theme,
+  width: number,
+  focus: Stop | undefined,
+) {
+  const headerRows = new Map<number, Map<number, Component>>();
+  view.children = groups.map((group, index) => {
+    if ("other" in group) {
+      const block = group.other;
+      if ("render" in block) return block;
+      const focused =
+        focus?.kind === "message" &&
+        focus.card === block.owner &&
+        focus.part === block.part;
+      return message(block, theme, focused);
+    }
+    const headers = new Map<number, Component>();
+    headerRows.set(index, headers);
+    return activity(
+      group.calls,
+      state,
+      all,
+      theme,
+      headers,
+      focus?.kind === "message" ? undefined : focus,
+    );
+  });
+  const rows = view.render(width);
+  const stops: Stop[] = [];
+  // Use the heights Pi measured, including native cards we don't project.
+  const layout: unknown = view["childLines"];
+  if (!Layout.Check(layout) || layout.parts.length !== groups.length)
+    return {rows, stops};
+  const {parts} = layout;
+  let top = 0;
+  for (const [index, group] of groups.entries()) {
+    const part = parts[index];
+    if (!Array.isArray(part)) return {rows, stops: []};
+    const height = part.length;
+    if ("other" in group) {
+      const block = group.other;
+      if (!("render" in block) && block.first && height > 0) {
+        const offset =
+          block.role === "reply" || block.role === "pending" ? 2 : 1;
+        stops.push({
+          kind: "message",
+          role: block.role,
+          card: block.owner,
+          part: block.part,
+          row: top + Math.min(offset, height - 1),
+        });
+      }
+    } else {
+      const parent = group.calls[0]?.card;
+      if (parent) {
+        stops.push({kind: "group", card: parent, row: top + 1});
+        for (const [offset, card] of headerRows.get(index) ?? []) {
+          stops.push({kind: "call", card, parent, row: top + offset});
+        }
+      }
+    }
+    top += height;
+  }
+  return {rows, stops};
+}
+
+const hiddenIndicator = () => "";
+
+// [UNTIL] Pi lets a widget replace the floating Latest label. Pi's stable
+// TUI proxy binds methods (including valueOf) to the current renderer. Only
+// touch that instance, never an unrelated renderer installed before disposal.
+function dockLatest(tui: TuiAltScreen) {
+  const renderer = tui.valueOf();
+  if (
+    !(renderer instanceof TuiAltScreen) ||
+    !Object.hasOwn(renderer, "scrollToEndIndicator")
+  )
+    return;
+  const original: unknown = renderer["scrollToEndIndicator"];
+  if (
+    typeof original !== "function" ||
+    !Reflect.set(renderer, "scrollToEndIndicator", hiddenIndicator)
+  )
+    return;
+  return {
+    active: () =>
+      tui.valueOf() === renderer &&
+      renderer["scrollToEndIndicator"] === hiddenIndicator,
+    restore() {
+      if (renderer["scrollToEndIndicator"] === hiddenIndicator)
+        Reflect.set(renderer, "scrollToEndIndicator", original);
+    },
+  };
 }
 
 type Host = {
@@ -416,6 +515,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   const document = tui.children[0];
   if (
     tui.mode !== "fullscreen" ||
+    !(tui instanceof TuiAltScreen) ||
     !(document instanceof Container) ||
     document.children.length !== 3
   ) {
@@ -425,10 +525,31 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   if (!(chat instanceof Container) || chat.constructor !== Container) {
     return;
   }
-  const root = "layoutRoot" in tui ? tui.layoutRoot : undefined;
+  const root: unknown = tui["layoutRoot"];
   const viewport = root instanceof Container ? root.children[0] : undefined;
-  let clickedHeight: number | undefined;
+  if (
+    !(viewport instanceof ScrollView) ||
+    viewport.children[0] !== document ||
+    viewport.updateLayout !== ScrollView.prototype.updateLayout ||
+    Object.hasOwn(viewport, "updateLayout")
+  )
+    return;
   const state = new ActivityState();
+  const latest = dockLatest(tui);
+  const nav = navigation(tui, viewport, state, expandAll, latest?.active);
+  let frame: ReturnType<typeof renderChat> | undefined;
+  const update: ScrollView["updateLayout"] = (height, rows, request) => {
+    const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
+    ScrollView.prototype.updateLayout.call(viewport, height, rows, request);
+    // Chat is the final child, after the header and loaded resources.
+    if (frame) {
+      const prefix = height - frame.rows.length;
+      for (const stop of frame.stops) stop.row += prefix;
+    }
+    nav.layout(frame?.stops, height, scrollTop, isFollowingEnd, viewportHeight);
+    frame = undefined;
+  };
+  viewport.updateLayout = update;
   const clearHover = () => {
     if (!state.hover) return;
     state.hover = undefined;
@@ -461,6 +582,9 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   const restore = () => {
     current = chat;
+    latest?.restore();
+    if (viewport.updateLayout === update)
+      Reflect.deleteProperty(viewport, "updateLayout");
     if (root instanceof Container && root.handleMouse === leave) {
       Reflect.deleteProperty(root, "handleMouse");
     }
@@ -483,9 +607,6 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         (event.type === "click" && state.hover?.kind === "guide")
       )
         clearHover();
-      if (current === view && result?.handled && event.type === "click") {
-        clickedHeight = event.height;
-      }
       return result;
     },
     render(width) {
@@ -495,32 +616,17 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
           releaseCards();
         }
         current = chat;
-        return chat.render(width);
+        const rows = chat.render(width);
+        frame = {rows, stops: []};
+        return rows;
       }
       try {
         const all = expandAll();
         if (all) state.hover = undefined;
         const groups = project(chat.children, builtins(), theme);
-        view.children = groups.map((group) =>
-          "other" in group
-            ? group.other
-            : activity(group.calls, state, all, theme),
-        );
-        const rows = view.render(width);
-        // Let short expansions follow. Pin longer ones before Pi updates the
-        // viewport so the beginning of the result stays under the pointer.
-        if (
-          clickedHeight !== undefined &&
-          rows.length > clickedHeight + 2 &&
-          viewport instanceof ScrollView &&
-          viewport.isFollowingEnd &&
-          rows.length > viewport.viewportHeight
-        ) {
-          viewport.scrollTo(viewport.scrollTop, {disableFollow: true});
-        }
-        clickedHeight = undefined;
+        frame = renderChat(view, groups, state, all, theme, width, nav.focus);
         current = view;
-        return rows;
+        return frame.rows;
       } catch {
         restore();
         queueMicrotask(failed);
@@ -529,5 +635,10 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     },
   };
   document.children[2] = wrapper;
-  return restore;
+  return {
+    input: nav.input,
+    handleMouse: nav.handleMouse,
+    render: (width: number) => nav.hints(width, theme),
+    restore,
+  };
 }

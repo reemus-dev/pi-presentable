@@ -16,7 +16,7 @@ export default function presentable(pi: ExtensionAPI) {
     ctx.ui.setWidget(
       key,
       (tui, theme) => {
-        const restore = mount({
+        const view = mount({
           tui,
           theme,
           builtins: () =>
@@ -28,19 +28,22 @@ export default function presentable(pi: ExtensionAPI) {
             ),
           expandAll: () => ctx.ui.getToolsExpanded(),
           failed() {
-            enabled = false;
+            ctx.ui.setWidget(key, undefined);
             ctx.ui.notify(
               "Presentable disabled. Restored Pi's transcript.",
               "warning",
             );
           },
         });
-        enabled = restore !== undefined;
+        enabled = view !== undefined;
+        const unsubscribe = view && ctx.ui.onTerminalInput(view.input);
         return {
-          render: () => [],
+          render: view?.render ?? (() => []),
+          handleMouse: view?.handleMouse,
           invalidate() {},
           dispose() {
-            restore?.();
+            unsubscribe?.();
+            view?.restore();
             enabled = false;
           },
         };

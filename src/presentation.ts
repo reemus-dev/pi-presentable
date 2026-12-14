@@ -103,13 +103,21 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
   return parts.join("  ");
 }
 
-type Hover = {kind: "group" | "call" | "guide"; card: Component};
+export type Header = {kind: "group" | "call"; card: Component};
+type Hover = Header | {kind: "guide"; card: Component};
 
 export class ActivityState {
   hover: Hover | undefined;
   readonly closedGroups = new WeakSet<Component>();
   readonly openCalls = new WeakSet<Component>();
   readonly expandedHere = new WeakSet<Component>();
+  changed: Header | undefined;
+
+  toggle(header: Header) {
+    const set = header.kind === "group" ? this.closedGroups : this.openCalls;
+    if (!set.delete(header.card)) set.add(header.card);
+    this.changed = header;
+  }
 }
 
 export function activity(
@@ -117,14 +125,30 @@ export function activity(
   state: ActivityState,
   expandAll: boolean,
   theme: Theme,
+  headers: Map<number, Component>,
+  focus: Header | undefined,
 ): Component {
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
-  const headers = new Map<number, Component>();
   const open = expandAll || !state.closedGroups.has(head.card);
   const {expanded: expandedBg, hover: hoverBg} = surfaces(theme);
   const caret = (expanded: boolean, hovered: boolean) =>
     theme.fg(hovered ? "accent" : "muted", expanded ? "▾ " : "▸ ");
+
+  function paint(
+    row: string,
+    width: number,
+    focused: boolean,
+    hovered: boolean,
+    expanded = false,
+  ) {
+    if (focused) {
+      const bar = theme.fg("accent", "▎");
+      return theme.bg("selectedBg", bar + pad(row, width).slice(1));
+    }
+    if (!hovered && !expanded) return row;
+    return theme.style(pad(row, width), {bg: hovered ? hoverBg : expandedBg});
+  }
 
   function appendResult(
     lines: string[],
@@ -170,9 +194,8 @@ export function activity(
           ? title + theme.fg("muted", count)
           : title;
       const summaryRow = pad(truncateToWidth(label, room), room) + " " + right;
-      const highlight = (row: string) =>
-        theme.style(pad(row, width), {bg: hoverBg});
-      const lines = ["", overGroup ? highlight(summaryRow) : summaryRow];
+      const groupFocus = focus?.kind === "group" && focus.card === head.card;
+      const lines = ["", paint(summaryRow, width, groupFocus, overGroup)];
       if (!open) return lines;
       for (const call of calls) {
         const expanded = expandAll || state.openCalls.has(call.card);
@@ -192,13 +215,8 @@ export function activity(
         );
         const header =
           pad(truncateToWidth(prefix + target, left), left) + " " + end;
-        if (hovered) {
-          lines.push(highlight(header));
-        } else if (expanded) {
-          lines.push(theme.style(pad(header, width), {bg: expandedBg}));
-        } else {
-          lines.push(header);
-        }
+        const focused = focus?.kind === "call" && focus.card === call.card;
+        lines.push(paint(header, width, focused, hovered, expanded));
         if (!expanded) continue;
         appendResult(lines, call, width - 8, raw === target ? undefined : raw);
       }
@@ -224,8 +242,7 @@ export function activity(
         return {handled: true, render: changed};
       }
       if (event.button !== "left") return;
-      const set = group ? state.closedGroups : state.openCalls;
-      if (!set.delete(card)) set.add(card);
+      state.toggle({kind: group ? "group" : "call", card});
       return {handled: true, render: true};
     },
   };
