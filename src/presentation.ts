@@ -1,7 +1,7 @@
-import type {Theme} from "@earendil-works/pi-coding-agent";
+import type {Theme, ThemeColor} from "@earendil-works/pi-coding-agent";
 import {
   type Component,
-  parseColor,
+  mixColors,
   replaceControlCharacters,
   stripTerminalSequences,
   truncateToWidth,
@@ -20,29 +20,14 @@ export type Call = Activity & {
   ) => readonly string[];
 };
 
-function tool(
-  icon: string,
-  dark: string,
-  tint: string,
-  light: string,
-  pale: string,
-) {
-  return {
-    icon,
-    dark: {fg: parseColor(dark), bg: parseColor(tint)},
-    light: {fg: parseColor(light), bg: parseColor(pale)},
-  };
-}
-
 const TOOLS = {
-  Read: tool("≡", "#8dcaff", "#19232d", "#175c99", "#e4effa"),
-  List: tool("≡", "#8dcaff", "#19232d", "#175c99", "#e4effa"),
-  Search: tool("◎", "#be9feb", "#251f2d", "#674097", "#f2eafd"),
-  Edit: tool("±", "#97e79b", "#19271d", "#226b34", "#e4f4e9"),
-  Write: tool("↧", "#6ceef1", "#162628", "#03666f", "#dff4f5"),
-  Bash: tool(">", "#82ddd4", "#172725", "#12685d", "#e0f3ef"),
-};
-const TITLES = {dark: parseColor("#ffa483"), light: parseColor("#a3431e")};
+  Read: {icon: "≡", fg: "mdLink"},
+  List: {icon: "≡", fg: "mdLink"},
+  Search: {icon: "◎", fg: "syntaxType"},
+  Edit: {icon: "±", fg: "toolDiffAdded"},
+  Write: {icon: "↧", fg: "syntaxVariable"},
+  Bash: {icon: ">", fg: "bashMode"},
+} satisfies Record<Activity["verb"], {icon: string; fg: ThemeColor}>;
 
 function pad(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
@@ -82,7 +67,10 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
   return parts.join("  ");
 }
 
-export class Folds {
+type Hover = {kind: "group" | "call" | "guide"; card: Component};
+
+export class ActivityState {
+  hover: Hover | undefined;
   readonly closedGroups = new WeakSet<Component>();
   readonly openCalls = new WeakSet<Component>();
   readonly expandedHere = new WeakSet<Component>();
@@ -90,89 +78,119 @@ export class Folds {
 
 export function activity(
   calls: Call[],
-  folds: Folds,
+  state: ActivityState,
   expandAll: boolean,
   theme: Theme,
 ): Component {
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
   const headers = new Map<number, Component>();
-  const open = expandAll || !folds.closedGroups.has(head.card);
-  const caret = (expanded: boolean) =>
-    theme.fg("muted", expanded ? "▾ " : "▸ ");
+  const open = expandAll || !state.closedGroups.has(head.card);
+  const caret = (expanded: boolean, hovered: boolean) =>
+    theme.fg(hovered ? "accent" : "muted", expanded ? "▾ " : "▸ ");
+
+  function appendResult(
+    lines: string[],
+    call: Call,
+    width: number,
+    fullTarget: string | undefined,
+  ) {
+    const guide =
+      state.hover?.kind === "guide" && state.hover.card === call.card
+        ? theme.style("    │ ", {fg: "accent", bg: "selectedBg"})
+        : theme.fg("dim", "    │ ");
+    if (fullTarget !== undefined) {
+      for (const part of fullTarget.split("\n")) {
+        for (const row of wrapTextWithAnsi(
+          replaceControlCharacters(part),
+          width,
+        )) {
+          lines.push(guide + row);
+        }
+      }
+    }
+    const result = call.detail(width, state.expandedHere);
+    if (result.length === 0) {
+      const waiting = call.state === "queued" || call.state === "running";
+      lines.push(guide + theme.fg("muted", waiting ? "Waiting…" : "No output"));
+    }
+    for (const row of result) lines.push(guide + row);
+  }
+
   return {
     invalidate() {},
     render(width) {
       headers.clear();
       const right = truncateToWidth(summary(calls, open, theme), width - 9);
       const room = width - 3 - visibleWidth(right);
+      const hover = state.hover;
+      const overGroup = hover?.kind === "group" && hover.card === head.card;
       const title =
-        " " +
-        caret(open) +
-        theme.style(groupTitle(calls), {fg: TITLES[theme.appearance]});
+        " " + caret(open, overGroup) + theme.fg("accent", groupTitle(calls));
       const count = `  ·  ${calls.length} ${calls.length === 1 ? "call" : "calls"}`;
       const label =
         visibleWidth(title + count) <= room
           ? title + theme.fg("muted", count)
           : title;
-      const lines = ["", pad(truncateToWidth(label, room), room) + " " + right];
+      const summaryRow = pad(truncateToWidth(label, room), room) + " " + right;
+      const highlight = (row: string) =>
+        theme.bg("selectedBg", pad(row, width));
+      const lines = ["", overGroup ? highlight(summaryRow) : summaryRow];
       if (!open) return lines;
-      const guide = theme.fg("dim", "    │ ");
       for (const call of calls) {
-        const expanded = expandAll || folds.openCalls.has(call.card);
+        const expanded = expandAll || state.openCalls.has(call.card);
         headers.set(lines.length, call.card);
-        const style = TOOLS[call.verb];
-        const {fg, bg} = style[theme.appearance];
+        const hovered = hover?.card === call.card && hover.kind !== "group";
+        const {icon, fg} = TOOLS[call.verb];
         const end = truncateToWidth(status(call, theme), width - 10);
         const left = width - 3 - visibleWidth(end);
         const verb =
-          left >= 20 ? `${style.icon} ${call.verb.padEnd(8)}` : `${call.verb} `;
-        const prefix = "  " + caret(expanded) + theme.style(verb, {fg});
+          left >= 20 ? `${icon} ${call.verb.padEnd(8)}` : `${call.verb} `;
+        const prefix = "  " + caret(expanded, hovered) + theme.fg(fg, verb);
         const raw = stripTerminalSequences(call.target);
         const target = replaceControlCharacters(raw).replaceAll(/\s+/gu, " ");
         const full = prefix + target;
         const header = pad(truncateToWidth(full, left), left) + " " + end;
-        if (!expanded) {
-          lines.push(header);
-          continue;
-        }
-        lines.push(theme.style(pad(header, width), {bg}));
-        if (visibleWidth(full) > left || raw !== target) {
-          for (const part of raw.split("\n")) {
-            for (const row of wrapTextWithAnsi(
-              replaceControlCharacters(part),
-              width - 8,
-            )) {
-              lines.push(guide + row);
-            }
-          }
-        }
-        const result = call.detail(width - 8, folds.expandedHere);
-        if (result.length === 0) {
-          const waiting = call.state === "queued" || call.state === "running";
-          lines.push(
-            guide + theme.fg("muted", waiting ? "Waiting…" : "No output"),
+        if (hovered) {
+          lines.push(highlight(header));
+        } else if (expanded) {
+          const bg = mixColors(
+            theme.colors.toolPendingBg,
+            theme.colors[fg],
+            0.08,
+            "srgb",
           );
+          lines.push(theme.style(pad(header, width), {bg}));
+        } else {
+          lines.push(header);
         }
-        for (const row of result) {
-          lines.push(guide + row);
-        }
+        if (!expanded) continue;
+        const clipped = visibleWidth(full) > left || raw !== target;
+        appendResult(lines, call, width - 8, clipped ? raw : undefined);
       }
       return lines;
     },
     handleMouse(event: TuiMouseEvent) {
-      if (event.type !== "click" || event.button !== "left" || expandAll)
+      if (expandAll || (event.type !== "move" && event.type !== "click"))
         return;
       const group = event.y === 1;
       let card = group ? head.card : headers.get(event.y);
+      let kind: Hover["kind"] = group ? "group" : "call";
       if (!card && event.x < 6) {
+        kind = "guide";
         for (const [y, item] of headers) {
           if (y > event.y) break;
           card = item;
         }
       }
       if (!card) return;
-      const set = group ? folds.closedGroups : folds.openCalls;
+      if (event.type === "move") {
+        const changed = state.hover?.card !== card || state.hover.kind !== kind;
+        if (changed) state.hover = {kind, card};
+        return {handled: true, render: changed};
+      }
+      if (event.button !== "left") return;
+      const set = group ? state.closedGroups : state.openCalls;
       if (!set.delete(card)) set.add(card);
       return {handled: true, render: true};
     },

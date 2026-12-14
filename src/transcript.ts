@@ -21,11 +21,12 @@ import {
   Spacer,
   Text,
   type TUI,
+  type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
 import {message} from "./messages.js";
-import {activity, type Call, Folds} from "./presentation.js";
+import {activity, ActivityState, type Call} from "./presentation.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
 // same document for both renderers and keeps writing to its original chat.
@@ -161,7 +162,7 @@ type Change = Pick<Call, "changes" | "detail">;
 // every streaming frame, including edits far above the viewport.
 const changes = new WeakMap<
   Component,
-  {source: string; path: string; theme: Theme; change: Change}
+  {source: string; path: string; colors: Theme["colors"]; change: Change}
 >();
 
 function changeDetail(
@@ -174,7 +175,7 @@ function changeDetail(
   if (
     cached?.source === source &&
     cached.path === path &&
-    cached.theme === theme
+    cached.colors === theme.colors
   )
     return cached.change;
   const edit = card["toolName"] === "edit" ? parseEdit(source) : undefined;
@@ -193,7 +194,7 @@ function changeDetail(
       return rows;
     },
   };
-  changes.set(card, {source, path, theme, change});
+  changes.set(card, {source, path, colors: theme.colors, change});
   return change;
 }
 
@@ -410,13 +411,30 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   const root = "layoutRoot" in tui ? tui.layoutRoot : undefined;
   const viewport = root instanceof Container ? root.children[0] : undefined;
   let clickedHeight: number | undefined;
-  const folds = new Folds();
+  const state = new ActivityState();
+  const clearHover = () => {
+    if (!state.hover) return;
+    state.hover = undefined;
+    tui.requestRender();
+  };
+  // Pi sends moves only to the layout beneath the pointer, with no leave
+  // event. Observe unhandled moves over the editor and footer at the root.
+  const leave = (event: TuiMouseEvent): undefined => {
+    if (event.type === "move") clearHover();
+  };
+  if (
+    root instanceof Container &&
+    root.handleMouse === Container.prototype.handleMouse &&
+    !Object.hasOwn(root, "handleMouse")
+  ) {
+    root.handleMouse = leave;
+  }
   const view = new Container();
   let current = chat;
   const releaseCards = () => {
     for (const child of chat.children) {
       if (
-        folds.expandedHere.delete(child) &&
+        state.expandedHere.delete(child) &&
         child instanceof ToolExecutionComponent &&
         !expandAll()
       ) {
@@ -426,6 +444,9 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   const restore = () => {
     current = chat;
+    if (root instanceof Container && root.handleMouse === leave) {
+      Reflect.deleteProperty(root, "handleMouse");
+    }
     if (document.children[2] === wrapper) {
       document.children[2] = chat;
     }
@@ -438,6 +459,13 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     },
     handleMouse(event) {
       const result = current.handleMouse(event);
+      if (
+        (event.type === "move" && !result?.handled) ||
+        event.type === "wheel" ||
+        event.type === "drag" ||
+        (event.type === "click" && state.hover?.kind === "guide")
+      )
+        clearHover();
       if (current === view && result?.handled && event.type === "click") {
         clickedHeight = event.height;
       }
@@ -446,6 +474,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     render(width) {
       if (tui.mode !== "fullscreen" || width < 18) {
         if (current === view) {
+          state.hover = undefined;
           releaseCards();
         }
         current = chat;
@@ -453,11 +482,12 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       }
       try {
         const all = expandAll();
+        if (all) state.hover = undefined;
         const groups = project(chat.children, builtins(), theme);
         view.children = groups.map((group) =>
           "other" in group
             ? group.other
-            : activity(group.calls, folds, all, theme),
+            : activity(group.calls, state, all, theme),
         );
         const rows = view.render(width);
         // Let short expansions follow. Pin longer ones before Pi updates the

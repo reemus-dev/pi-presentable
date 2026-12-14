@@ -37,9 +37,10 @@ Run `mise run demo` in a terminal for the dense design review. It seeds a
 synthetic history and streams real Read, Edit and Write calls in a temporary
 workspace. The Bash result is historical, not a command the demo runs. Use
 `mise run demo -- --compat` for the interrupted turn and unfamiliar policy
-review card. Add `--light` after `--` for either scenario. `/quit` reopens the
-same session. A second `/quit` exits and prints the session path. `/presentable`
-toggles the presentation without replacing the session.
+review card. For either scenario, add `--light` or `--theme <file.json>` after
+`--` to preview a theme without loading the rest of a Pi profile. `/quit`
+reopens the same session. A second `/quit` exits and prints the session path.
+`/presentable` toggles the presentation without replacing the session.
 
 Before supporting a new Pi version, compare live and reopened output at 54, 80
 and 130+ columns. Check that the slow first call stays first, the failure stays

@@ -4,7 +4,7 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {
-  parseColor,
+  mixColors,
   replaceControlCharacters,
   sliceByColumn,
   stripTerminalSequences,
@@ -17,11 +17,6 @@ type Line = {
   next: string;
   sign: string;
   text: string;
-};
-
-const SHADES = {
-  dark: {add: parseColor("#15291e"), remove: parseColor("#311c20")},
-  light: {add: parseColor("#e0f4e6"), remove: parseColor("#fce5e5")},
 };
 
 function clean(text: string) {
@@ -104,7 +99,9 @@ export function renderEdit(
   );
   const both = width >= 2 * digits + 18;
   const gutter = both ? digits * 2 + 4 : digits + 3;
-  const shades = SHADES[theme.appearance];
+  const {toolPendingBg, toolSuccessBg, toolErrorBg} = theme.colors;
+  const add = mixColors(toolPendingBg, toolSuccessBg, 0.8, "srgb");
+  const remove = mixColors(toolPendingBg, toolErrorBg, 0.8, "srgb");
   const language = getLanguageFromPath(path);
   const rows: string[] = [];
   for (const [index, line] of lines.entries()) {
@@ -115,7 +112,7 @@ export function renderEdit(
     const added = sign === "+";
     const changed = sign !== " ";
     const color = added ? "toolDiffAdded" : "toolDiffRemoved";
-    const bg = added ? shades.add : shades.remove;
+    const bg = added ? add : remove;
     const marker = changed ? theme.fg(color, sign) : " ";
     const prefix = `${theme.fg("dim", numbers)} ${marker} `;
     let content = highlightCode(text, language)[0] ?? text;

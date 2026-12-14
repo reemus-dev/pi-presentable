@@ -6,7 +6,8 @@ import {
   type Color,
   type Component,
   type Markdown,
-  parseColor,
+  mixColors,
+  rgbColor,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
@@ -22,24 +23,19 @@ export type Prose = {
 
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
-const COLORS = {
-  dark: {
-    accent: parseColor("#fc7d54"),
-    soft: parseColor("#ffa483"),
-    user: parseColor("#191614"),
-    reply: parseColor("#141515"),
-    code: parseColor("#090b0b"),
-    rule: parseColor("#4b4744"),
-  },
-  light: {
-    accent: parseColor("#aa390c"),
-    soft: parseColor("#994421"),
-    user: parseColor("#fff5e9"),
-    reply: parseColor("#f2f7fa"),
-    code: parseColor("#e2ebef"),
-    rule: parseColor("#a3adb1"),
-  },
-};
+
+// Pi has no separate reply or code-panel background. Soften its message
+// and neutral tool fills toward the theme's dark or light end.
+function panelColor(theme: Theme, user: boolean) {
+  const base = user ? theme.colors.userMessageBg : theme.colors.toolPendingBg;
+  const edge = theme.appearance === "dark" ? 0 : 255;
+  return mixColors(
+    base,
+    rgbColor(edge, edge, edge),
+    user ? 0.35 : 0.55,
+    "srgb",
+  );
+}
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*
 // its transform, reference resolution, streaming fixes and comment removal.
@@ -73,7 +69,7 @@ function table(rows: string[], theme: Theme) {
   if (!rows[0]?.startsWith("┌") || !rows.at(-1)?.endsWith("┘")) {
     return rows;
   }
-  const fg = COLORS[theme.appearance].rule;
+  const fg = theme.colors.borderMuted;
   const wrapped = rows.some(
     (row, index) => row.startsWith("│") && rows[index - 1]?.startsWith("│"),
   );
@@ -106,9 +102,9 @@ function renderBlock(
       (max, row) => Math.max(max, visibleWidth(row) + 2),
       prose,
     );
-    return code.map((row) =>
-      fill(theme, " " + row, size, COLORS[theme.appearance].code),
-    );
+    const {toolPendingBg, text} = theme.colors;
+    const bg = mixColors(toolPendingBg, text, 0.035, "srgb");
+    return code.map((row) => fill(theme, " " + row, size, bg));
   }
   if (token.type === "table") {
     return table(renderer.renderToken(token, wide), theme).flatMap((row) =>
@@ -141,30 +137,30 @@ function layout(
   }
   const progress = role === "progress";
   const user = role === "user";
-  const colors = COLORS[theme.appearance];
-  const margin = Math.floor((width - prose - 4) / 2);
-  const wide = progress ? prose : Math.min(120, width - margin - 4);
-  const marker = theme.style(MARKERS[role], {
-    fg: role === "reply" ? colors.accent : colors.soft,
-    bold: user,
-  });
-  const gutter = " ".repeat(margin + 1);
+  const bg = panelColor(theme, user);
+  const marker = theme.style(MARKERS[role], {fg: "accent", bold: user});
   const panel = (line: string) =>
-    progress
-      ? line
-      : fill(theme, line, width, user ? colors.user : colors.reply);
+    progress ? line : fill(theme, line, width, bg);
   const lines: string[] = [];
   for (const token of parsed.tokens) {
     if (token.type === "space") {
       continue;
     }
-    const rows = renderBlock(renderer, token, theme, prose, wide);
+    const rows = renderBlock(renderer, token, theme, prose, width - 4);
     if (rows.length === 0) {
       continue;
     }
     if (lines.length > 0) {
       lines.push(panel(""));
     }
+    // The marker hangs outside the reading column. Only a block that needs
+    // the extra space moves its left edge, and all its rows move together.
+    const size =
+      token.type === "table" || token.type === "code"
+        ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
+        : prose;
+    const left = progress ? 3 : Math.max(2, Math.floor((width - size) / 2));
+    const gutter = " ".repeat(left - 2);
     for (const row of rows) {
       const prefix =
         gutter + (first && lines.length === 0 ? marker : " ") + " ";

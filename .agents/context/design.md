@@ -12,21 +12,21 @@ one chronological transcript with one scroll position.
 
 | Content       | Marker and alignment                                      | Background                               |
 | ------------- | --------------------------------------------------------- | ---------------------------------------- |
-| User          | `❯` once, centered reading column                         | Subtle warm tint, edge to edge           |
+| User          | `❯` once, centered reading column                         | Subtle user tint, edge to edge           |
 | Progress      | `○` once, aligned with group chevrons, wraps at pane edge | Terminal background                      |
 | Tool activity | Full width, one leading cell for focus                    | Plain until expanded, hovered or focused |
-| Final reply   | `●` once, same column as the user                         | Subtle cool tint, edge to edge           |
+| Final reply   | `●` once, same column as the user                         | Subtle reply tint, edge to edge          |
 
 Center the column, not each line. Wrap prose at 88 columns or sooner. Align
-headings, lists, tables and code to the same left edge. Let tables and code use
-space to the right. Preserve indentation. Keep answers in place as streaming
-ends. When the provider gives no phase, start in the reading column. A tool call
-can establish that the prose was progress.
+headings, lists, tables and code to the same left edge. When a table or code
+block needs more space, center that block independently so it grows into both
+margins. Preserve indentation. Keep answers in place as streaming ends. When the
+provider gives no phase, start in the reading column. A tool call can establish
+that the prose was progress.
 
-In the dark reference, the terminal is `#101010`, user messages `#191614`,
-replies `#141515` and code fences `#090b0b`. Keep message fills barely visible
-and make code easier to distinguish. Respect light themes and leave the terminal
-background alone.
+Use the active Pi theme for all colors. Derive shades from its colors when Pi
+has no matching token. Keep message fills subtle, distinguish code from prose
+and leave the terminal background alone.
 
 ## Tool activity
 
@@ -52,9 +52,10 @@ background alone.
   weight for titles and verbs. Align targets. Keep counts beside titles and
   right-align status and change counts. On narrow screens, prioritize failures,
   filenames and change counts over incidental metadata.
-- Tint the expanded header. Indent the result beneath a subtle guide that stops
-  before the next header. Avoid repeating the title. Preserve diff syntax, old
-  and new line numbers, wrapped continuations and intraline highlighting.
+- Tint the expanded header. Use the theme's selection background on hover for
+  clickable headers and guides. Indent the result beneath a subtle guide that
+  stops before the next header. Avoid repeating the title. Preserve diff syntax,
+  old and new line numbers, wrapped continuations and intraline highlighting.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
   larger than the glyphs. Name the action in the footer without displacing the
   user's footer. Keep controls out of selection and search. Never shift text to

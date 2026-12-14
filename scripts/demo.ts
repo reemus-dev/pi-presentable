@@ -1,7 +1,16 @@
 import {spawnSync} from "node:child_process";
-import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
+import {parseArgs} from "node:util";
+import {Type} from "typebox";
+import {Value} from "typebox/value";
 import {
   fauxAssistantMessage,
   fauxText,
@@ -15,7 +24,26 @@ if (!process.stdin.isTTY || !process.stdout.isTTY) {
   throw new Error("Run the demo in an interactive terminal.");
 }
 
-const compat = process.argv.includes("--compat");
+const {
+  values: {compat, light, theme},
+} = parseArgs({
+  options: {
+    compat: {type: "boolean"},
+    light: {type: "boolean"},
+    theme: {type: "string"},
+  },
+});
+if (light && theme) throw new Error("Choose --light or --theme <file>.");
+
+function readThemeName(path: string) {
+  const data: unknown = JSON.parse(readFileSync(path, "utf8").trimStart());
+  if (!Value.Check(Type.Object({name: Type.String({minLength: 1})}), data)) {
+    throw new TypeError(`Expected a named Pi theme in ${path}`);
+  }
+  return data.name;
+}
+
+const themeName = light ? "light" : "dark";
 const project = resolve(import.meta.dirname, "..");
 const home = realpathSync(mkdtempSync(join(tmpdir(), "pi-presentable-")));
 const agent = join(home, "agent");
@@ -25,7 +53,7 @@ writeFileSync(
   join(agent, "settings.json"),
   JSON.stringify({
     tuiMode: "fullscreen",
-    theme: process.argv.includes("--light") ? "light" : "dark",
+    theme: theme ? readThemeName(theme) : themeName,
     quietStartup: true,
     fullscreenCopyOnSelect: false,
     hideThinkingBlock: false,
@@ -117,8 +145,8 @@ return send(request)`,
     fauxAssistantMessage(`**The gateway timed out while inventory was draining.** It never retries. The client retries 503, but this was a 504. The second click started a new request.
 
 \`\`\`text
-12:01  r012  GET /catalog → inventory-2 → 504
-12:02  r013  GET /catalog → inventory-3 → 200
+12:01  r012  GET /catalog  upstream=inventory-2  attempts=1  status=504  reason="upstream timed out during drain"
+12:02  r013  GET /catalog  upstream=inventory-3  attempts=1  status=200  reason="ok"
 \`\`\`
 
 Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel waits for another click.`),
@@ -247,7 +275,7 @@ function run(...prompt: string[]) {
       "--no-mcp",
       "--no-context-files",
       "--no-prompt-templates",
-      "--no-themes",
+      ...(theme ? ["--theme", resolve(theme)] : ["--no-themes"]),
       "--no-approve",
       "--tools",
       // Keep the stock Bash renderer registered for history but inactive.
