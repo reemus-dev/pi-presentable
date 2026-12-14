@@ -389,6 +389,15 @@ function assistantItems(
   return {items, consumed: ids.size};
 }
 
+function isPanel(item: Item | undefined) {
+  return (
+    item &&
+    "other" in item &&
+    !("render" in item.other) &&
+    item.other.role !== "progress"
+  );
+}
+
 function project(
   children: readonly Component[],
   builtins: ReadonlySet<string>,
@@ -402,11 +411,19 @@ function project(
     }
     if (child instanceof AssistantMessageComponent) {
       const batch = assistantItems(child, children, index + 1, builtins, theme);
-      if (batch) {
-        items.push(...batch.items);
-        index += batch.consumed;
+      if (!batch) {
+        items.push({other: child});
         continue;
       }
+      // Padded panels meet directly. Only work needs a gap before a reply.
+      for (const item of batch.items) {
+        if (isPanel(item) && items.length > 0 && !isPanel(items.at(-1))) {
+          items.push({other: new Spacer(1)});
+        }
+        items.push(item);
+      }
+      index += batch.consumed;
+      continue;
     }
     const fields: unknown = child;
     if (
@@ -415,16 +432,8 @@ function project(
       child.children.length === 1 &&
       child.children[0] instanceof Markdown
     ) {
-      // Both panels have their own padding. Pi's extra spacer would show
-      // a stripe of terminal background between the reply and the next turn.
-      const before = items.at(-2);
-      if (
-        children[index - 1] instanceof Spacer &&
-        before &&
-        "other" in before &&
-        !("render" in before.other) &&
-        before.other.role === "reply"
-      ) {
+      // Pi inserts its own spacer before user messages.
+      if (children[index - 1] instanceof Spacer && isPanel(items.at(-2))) {
         items.pop();
       }
       items.push({
@@ -456,10 +465,7 @@ function addMessage(
   const {role, owner: card, part} = block;
   const {marker, end, actions} = meta;
   if (block.first) {
-    const above = Math.min(
-      role === "reply" || role === "pending" ? 2 : 1,
-      height - 1,
-    );
+    const above = meta.spans[0]?.at ?? 0;
     const below = height - above - 1;
     const copy =
       actions.length > 0

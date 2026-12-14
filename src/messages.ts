@@ -332,14 +332,10 @@ function padded(
 ) {
   if (lines.length === 0) return lines;
   if (first) {
-    const shift = role === "reply" || role === "pending" ? 2 : 1;
-    for (const span of spans) span.at += shift;
+    lines.unshift(panel(""));
+    for (const span of spans) span.at++;
   }
-  if (role !== "progress") {
-    if (first) lines.unshift(panel(""));
-    if (last) lines.push(panel(""));
-  }
-  if (first && role !== "user") lines.unshift("");
+  if (last && role !== "progress") lines.push(panel(""));
   return lines;
 }
 
