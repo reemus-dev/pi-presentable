@@ -1,0 +1,42 @@
+# pi-presentable
+
+A conversation view for fullscreen Pi. Pi owns the transcript, editor, prompts,
+selection and scroll position. Change presentation only. Never modify messages,
+execute a tool or persist presentation state to make the view work.
+
+## Where to work
+
+- `src/index.ts` registers the extension. Use a named widget for the TUI and
+  disposal so the user keeps their own footer.
+- `src/transcript.ts` contains the Pi version check and private layout contract.
+  Both live and restored assistant components carry the ordered content. Pi
+  already matches results to tool cards by ID. Verify the adjacent cards before
+  grouping them. Leave unsupported content native, including images and tools
+  with unfamiliar renderers.
+- `src/conversation.ts` holds grouping and classification rules independent of
+  Pi.
+- `src/presentation.ts` renders within the native viewport. Keep actions usable
+  without hover or special fonts. Never expose hidden thinking.
+
+## Development
+
+Use `mise install`, then `mise run install`. `.mise.toml` is the authority for
+commands and tool versions. Run `mise run check` for types, lint and formatting.
+`mise run fix` applies safe lint fixes and formats files. npm installs exact
+versions published at least 3 days ago, set in `.npmrc`.
+
+Pi loads the TypeScript directly. Keep its runtime modules as host-provided
+peers, with exact versions for development.
+
+Run `mise run demo` or `mise run demo -- --light` in a terminal. The launcher
+uses a temporary home, real Read calls and a scripted provider. `/quit` reopens
+that session. A second `/quit` exits and prints the session path. `/presentable`
+toggles the presentation without replacing the session.
+
+Before supporting a new Pi version, compare live and reopened output at 54, 80
+and 130+ columns. Check that the slow first call stays first, the failure stays
+visible when folded and the native policy review separates the two surrounding
+groups. Check the draft, native prompt, reload and return to native rendering.
+
+Use only synthetic fixtures. Get approval before adding automated tests,
+installing into a daily Pi profile or using a live provider.
