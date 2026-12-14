@@ -330,10 +330,24 @@ export function nativeCall(
   displayName?: string,
 ): Call | undefined {
   const tool = plain(name)?.trim() ?? "";
-  const label = readable(plain(displayName ?? "")?.trim() || tool || "Tool");
-  const names = [tool, label];
-  const compact = toolParts(card);
-  if (!compact || compact.some((part) => part instanceof Image)) return;
+  const rawLabel = plain(displayName ?? "")?.trim() || tool || "Tool";
+  const label = readable(rawLabel);
+  const names = [tool, rawLabel, label];
+  // Pi mounts its compact fallback Text directly, without caching a call
+  // component. Leave a failed custom renderer's fallback entirely to Pi.
+  const definition: unknown = card["toolDefinition"];
+  const customCall =
+    definition !== null &&
+    typeof definition === "object" &&
+    "renderCall" in definition &&
+    definition.renderCall !== undefined;
+  function currentParts() {
+    if (customCall && card["callRendererComponent"] === undefined) return;
+    const parts = toolParts(card);
+    if (!parts?.some((part) => part instanceof Image)) return parts;
+  }
+  const compact = currentParts();
+  if (!compact) return;
   return {
     card,
     state,
@@ -357,10 +371,11 @@ export function nativeCall(
           card["argsPending"] === true
         )
           card.setExpanded(false);
-        if (card["callRendererComponent"] === undefined)
+        if (card["expanded"] === true || definition === undefined)
           return {target: "", actions: []};
       }
-      const parts = toolParts(card) ?? compact;
+      const parts = currentParts();
+      if (!parts) return {target: "", actions: []};
       const body = compose(parts, names, open, state);
       if (!open || !body.detail) return body;
       const render = body.detail;
@@ -372,12 +387,9 @@ export function nativeCall(
         owned.delete(card);
         if (typeof result === "object" && result !== null)
           compactOnly.set(card, result);
-        const fallback = compose(
-          toolParts(card) ?? compact,
-          names,
-          true,
-          state,
-        );
+        const restored = currentParts();
+        if (!restored) return detail;
+        const fallback = compose(restored, names, true, state);
         return (
           fallback.detail?.(width, owned) ?? {
             rows: [fallback.target],

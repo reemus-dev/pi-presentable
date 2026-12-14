@@ -47,9 +47,10 @@ order.
   images and other visible content end a group. Keep nested work under its
   parent. Add calls as they arrive and update them in place, even if parallel
   calls finish out of order. Infer useful labels from the work itself.
-- Open groups one level by default, including history. A summary alone hides too
-  much. Show one header per call with its result closed. Keep failures and
-  running work visible even when the reader folds the group.
+- Show a single call on its own row. Add a group header when a second call
+  arrives. Open groups one level by default, including history. Show one header
+  per call with its result closed. Keep failures, cancellations and running work
+  visible even when the reader folds the group.
 - Separate groups and messages with space. Put sibling calls on adjacent rows.
   Use `▸` and `▾`, a compact icon and a matching colored verb. Use regular
   weight for titles and verbs. Align targets. Keep counts beside titles and
@@ -89,21 +90,20 @@ terminals that do not forward a key.
 | `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                              |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                               |
 
-Show the beginning of an expanded result, not its tail. Keep the header in view
-where possible. A small expansion that fits should not interrupt following. Pi
-retains a numeric offset, so resizing or expanding content above the reader can
-move the inspected item. Preserve the item and its screen position across
-reflow. New output must not pull a reader away from older work.
+Show the beginning of an expanded result, not its tail. Keep following if the
+header stays visible. Otherwise keep the header in view. Preserve the inspected
+item and its screen position across reflow. New output must not pull a reader
+away from older work. Submitting a prompt resumes following.
 
 `Alt+I` also enters or leaves inspection. Use `--presentable-inspect` to change
 that alternate key. Typing a draft or clicking the editor returns to editing.
 While inspecting, `C` and `Tab` belong to the selected row.
 
-Use free space on the editor border for Latest and contextual hints. Reserve no
-extra row. Indicate the direction back to offscreen focus. Never let `Enter`
-silently submit a draft during inspection. Native questions and permissions take
-priority over inspection, previews and shortcuts. Preserve the reader's place
-and draft.
+Use free space on the editor border for Latest and contextual hints. When the
+border is unavailable, keep Pi's floating indicator. Reserve no extra row.
+Indicate the direction back to offscreen focus. Never let `Enter` silently
+submit a draft during inspection. Native questions and permissions take priority
+over inspection, previews and shortcuts. Preserve the reader's place and draft.
 
 ## Copying
 
@@ -139,7 +139,8 @@ transformed source is safe and stock Pi renders it identically.
   and copy actions, not grouping. A custom call can contain the entire script or
   redact sensitive arguments. Preserve both call and result, including their
   interactions. Use the tool label alone when a safe heading is absent. Never
-  infer a custom tool's preview or copy actions from its raw payload.
+  infer a custom tool's preview or copy actions from its raw payload. Pi's
+  compact fallback heading is a valid preview when a tool has no call renderer.
 - Give each fold one owner. Pi wraps both call and result in click-to-toggle
   regions. Bypass those regions, not controls installed by the extension. Lift
   matching plain titles into the header with their useful context. Drop only the
@@ -155,7 +156,9 @@ transformed source is safe and stock Pi renders it identically.
   creation or reconstruct a historical change from today's files or screen rows.
 - Keep private Pi access version-checked and reversible. Pi can switch renderers
   before disposal. Restore only what the extension owns without assuming the old
-  renderer is still active. On uncertainty prefer native content and input.
+  renderer is still active. Warn once on an unsupported version. On uncertainty
+  prefer native content and input. Never replay a failed inspection key as an
+  editor action.
 
 ## Review cases
 

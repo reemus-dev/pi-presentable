@@ -77,6 +77,7 @@ function projectSelection(
   renderer: TuiAltScreen,
   host: ReturnType<typeof Screen.Parse>,
   view: ScrollView,
+  fail: () => void,
 ) {
   const key = "getActiveSelectionText";
   if (
@@ -87,16 +88,26 @@ function projectSelection(
   const native = host.getActiveSelectionText.bind(host);
   let frame: SelectionFrame | undefined;
   function text() {
-    const bounds = host.getSelectionBounds();
-    if (!frame || !Selection.Check(bounds) || bounds.start.scrollView !== view)
-      return native();
-    const value = selectedText(
-      frame,
-      bounds.start.row,
-      bounds.end.row,
-      (line, row) => host.getSelectionColumns(line, row, bounds),
-    );
-    return value ?? native();
+    try {
+      const bounds = host.getSelectionBounds();
+      if (
+        !frame ||
+        !Selection.Check(bounds) ||
+        bounds.start.scrollView !== view
+      )
+        return native();
+      const value = selectedText(
+        frame,
+        bounds.start.row,
+        bounds.end.row,
+        (line, row) => host.getSelectionColumns(line, row, bounds),
+      );
+      return value ?? native();
+    } catch {
+      fail();
+      // An uncertain selection must not fall through to copying the last reply.
+      return "";
+    }
   }
   if (!Reflect.set(renderer, key, text)) return;
   return {
@@ -114,10 +125,10 @@ function projectSelection(
     },
     restore() {
       if (renderer[key] === text) {
+        Reflect.deleteProperty(renderer, key);
         const anchor = host.selectionAnchor;
         if (Anchor.Check(anchor) && anchor.scrollView === view)
           renderer.resetTextSelection();
-        Reflect.deleteProperty(renderer, key);
       }
     },
   };
@@ -177,7 +188,12 @@ type Paint = (
   selection: unknown,
 ) => Labels | undefined;
 
-function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
+function attach(
+  tui: TuiAltScreen,
+  view: ScrollView,
+  paint: Paint,
+  fail: () => void,
+) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
   // that instance, even if Pi switches renderers before widget disposal.
   const renderer = tui.valueOf();
@@ -205,20 +221,27 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
   ) {
     if (!active() || layout.primaryScrollView !== view)
       return fallback(screen, layout, width);
-    const labels = paint(screen, width, selection());
-    const editor = layout.root?.children?.[1]?.children?.[3];
-    editorRows =
-      EditorBox.Check(editor) && editor.component === tui.children[4]
-        ? editor.rect
-        : undefined;
-    const rect =
-      labels && paintBorder(screen, width, editor, tui.children[4], labels);
-    Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
-    return screen;
+    try {
+      const labels = paint(screen, width, selection());
+      const editor = layout.root?.children?.[1]?.children?.[3];
+      editorRows =
+        EditorBox.Check(editor) && editor.component === tui.children[4]
+          ? editor.rect
+          : undefined;
+      const rect =
+        labels && paintBorder(screen, width, editor, tui.children[4], labels);
+      // Prompts, overlays and clipped editors can leave no usable border.
+      if (!rect) return fallback(screen, layout, width);
+      Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
+      return screen;
+    } catch {
+      fail();
+      return fallback(screen, layout, width);
+    }
   }
   if (!Reflect.set(renderer, key, composite)) return;
   Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
-  const projection = projectSelection(renderer, host, view);
+  const projection = projectSelection(renderer, host, view, fail);
   return {
     renderer,
     update: (frame: SelectionFrame) => projection?.update(frame),
@@ -237,24 +260,29 @@ function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
         );
     },
     restore() {
-      projection?.restore();
       if (renderer[key] === composite) {
         Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
         Reflect.deleteProperty(renderer, key);
       }
+      projection?.restore();
     },
   };
 }
 
 // A mode switch retains the widget and viewport but replaces the renderer.
-export function decorate(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
-  let current = attach(tui, view, paint);
+export function decorate(
+  tui: TuiAltScreen,
+  view: ScrollView,
+  paint: Paint,
+  fail: () => void,
+) {
+  let current = attach(tui, view, paint, fail);
   return {
     sync() {
       if (current?.renderer === tui.valueOf()) return;
       current?.restore();
       current =
-        tui.mode === "fullscreen" ? attach(tui, view, paint) : undefined;
+        tui.mode === "fullscreen" ? attach(tui, view, paint, fail) : undefined;
     },
     active: () => current?.active() ?? false,
     inEditor: (row: number) => current?.active() && current.inEditor(row),

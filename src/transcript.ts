@@ -30,7 +30,7 @@ import {
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
-import {toolActions} from "./copy.js";
+import {blockText, toolActions} from "./copy.js";
 import {
   message,
   type MessageLayout,
@@ -70,6 +70,9 @@ const Assistant = Compile(
         Type.Literal("pending"),
         Type.Literal("stop"),
         Type.Literal("toolUse"),
+        Type.Literal("length"),
+        Type.Literal("aborted"),
+        Type.Literal("error"),
       ]),
       content: Type.Array(
         Type.Union([
@@ -301,14 +304,28 @@ function presentCall(
   if (!label || !builtin || !stockRenderer(sibling, fields)) {
     return generic();
   }
+  const header = {...label, card: sibling, durationMs, state} as const;
+  const isChange = part.name === "edit" || part.name === "write";
+  if (isChange && fields.result?.isError) {
+    // Pi suppresses an Edit result that repeats the preview error. Both
+    // stock renderers display the recorded error, never a completed change.
+    const error = fields.result.content.map(blockText).join("\n");
+    return {
+      call: {
+        ...header,
+        actions: [],
+        detail(width) {
+          const text = new Text(theme.fg("error", error), 0, 0);
+          return {rows: text.render(width), gutter: 0, source: error};
+        },
+      },
+    };
+  }
   const actions =
     !fields.isPartial && fields.result ? toolActions(part, fields.result) : [];
   const call: Call = {
-    ...label,
-    card: sibling,
-    durationMs,
+    ...header,
     actions,
-    state,
     detail(width, expandedHere) {
       const output = actions.find(
         (action) => action.label === "output" || action.label === "excerpt",
@@ -321,8 +338,7 @@ function presentCall(
       };
     },
   };
-  if (part.name === "edit" || part.name === "write") {
-    if (fields.result?.isError) return generic();
+  if (isChange) {
     const source = changeSource(sibling, part, fields);
     if (source === undefined) {
       if (!fields.isPartial) return generic();
@@ -335,13 +351,7 @@ function presentCall(
   return {call};
 }
 
-function assistantItems(
-  assistant: AssistantMessageComponent,
-  siblings: readonly Component[],
-  start: number,
-  builtins: ReadonlySet<string>,
-  theme: Theme,
-) {
+function assistantContent(assistant: AssistantMessageComponent) {
   const fields: unknown = assistant;
   const body = assistant.children[0];
   if (
@@ -351,41 +361,64 @@ function assistantItems(
   ) {
     return;
   }
-  const {content} = fields.lastMessage;
+  const {content, stopReason} = fields.lastMessage;
+  const interrupted = stopReason === "aborted" || stopReason === "error";
+  const hasCalls = content.some((part) => part.type === "toolCall");
+  const visible = body.children.filter((child) => !(child instanceof Spacer));
+  // Pi puts length warnings after partial content. Aborts and errors with
+  // calls instead carry the interruption on the tool cards themselves.
+  const trailing = stopReason === "length" || (interrupted && !hasCalls);
+  const warning = trailing ? visible.pop() : undefined;
+  if (trailing && !(warning instanceof Text)) return;
+  const thinkingVisible = visible.some((child) => child instanceof MouseRegion);
+  return {
+    fields,
+    visible,
+    warning,
+    thinkingVisible,
+    progress: hasCalls || trailing,
+  };
+}
+
+function assistantItems(
+  assistant: AssistantMessageComponent,
+  siblings: readonly Component[],
+  start: number,
+  builtins: ReadonlySet<string>,
+  theme: Theme,
+) {
+  const parts = assistantContent(assistant);
+  if (!parts) return;
+  const {fields, visible, warning, thinkingVisible, progress} = parts;
+  const {content, stopReason} = fields.lastMessage;
   const items: Item[] = [];
-  // Pi decides which thinking runs are visible. Never recreate a hidden run.
-  // Interleaved thinking can be ambiguous, so leave that whole message native.
-  const startOfText = content.findIndex((part) => part.type !== "thinking");
-  if (
-    startOfText >= 0 &&
-    content.slice(startOfText).some((part) => part.type === "thinking")
-  ) {
-    return;
-  }
-  const prose: Markdown[] = [];
-  for (const child of body.children) {
-    if (child instanceof MouseRegion) {
-      // Align Pi's visible text or collapsed label with the progress below it.
-      const thinking = new Box(
-        Math.max(0, PROGRESS_INDENT - fields.outputPad),
-        0,
-      );
-      thinking.addChild(child);
-      items.push({other: new Spacer(1)}, {other: thinking});
-    } else if (child instanceof Markdown) {
-      prose.push(child);
-    } else if (!(child instanceof Spacer)) {
-      return;
-    }
-  }
+  let cursor = 0;
+  let inThinking = false;
   // Both live and replay put the cards after the assistant. Pi has already
   // joined results by ID. Read the content order, verifying each adjacent card
   // before consuming it. A mismatch leaves the entire native sequence in place.
-  const hasCalls = content.some((part) => part.type === "toolCall");
   const ids = new Set<string>();
   let index = 0;
   let previous: Prose | undefined;
   for (const part of content) {
+    // Pi emits at most one region per contiguous thinking run. Only reuse
+    // those regions. A partial or ambiguous match stays entirely native.
+    if (part.type === "thinking") {
+      if (!inThinking && thinkingVisible) {
+        const region = visible[cursor++];
+        if (!(region instanceof MouseRegion)) return;
+        const thinking = new Box(
+          Math.max(0, PROGRESS_INDENT - fields.outputPad),
+          0,
+        );
+        thinking.addChild(region);
+        items.push({other: new Spacer(1)}, {other: thinking});
+        previous = undefined;
+      }
+      inThinking = true;
+      continue;
+    }
+    inThinking = false;
     if (part.type === "toolCall") {
       previous = undefined;
       const item = callItem(part, siblings[start + ids.size], builtins, theme);
@@ -393,13 +426,17 @@ function assistantItems(
         return;
       }
       ids.add(part.id);
+      if (
+        stopReason === "aborted" &&
+        "call" in item &&
+        item.call.state === "failed"
+      )
+        item.call.state = "cancelled";
       items.push(item);
-    } else if (part.type === "text" && part.text.trim()) {
-      const markdown = prose[index];
-      if (!markdown) {
-        return;
-      }
-      const role = proseRole(part.textSignature, hasCalls, fields.isStreaming);
+    } else if (part.text.trim()) {
+      const markdown = visible[cursor++];
+      if (!(markdown instanceof Markdown)) return;
+      const role = proseRole(part.textSignature, progress, fields.isStreaming);
       const first = previous?.role !== role;
       if (previous) previous.last = first;
       previous = {
@@ -416,9 +453,8 @@ function assistantItems(
       index++;
     }
   }
-  if (index !== prose.length) {
-    return;
-  }
+  if (cursor !== visible.length) return;
+  if (warning) items.push({other: new Spacer(1)}, {other: warning});
   return {items, consumed: ids.size};
 }
 
@@ -605,7 +641,7 @@ function renderChat(
       const meta = activities.get(index);
       if (parent && meta) {
         for (const span of meta.spans) spans.push({...span, at: top + span.at});
-        if (group.calls[0]?.verb !== "Notice")
+        if (group.calls.length > 1)
           stops.push({kind: "group", card: parent, row: top + 1});
         for (const [offset, header] of meta.headers) {
           stops.push({kind: "call", ...header, row: top + offset});
@@ -648,24 +684,45 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     Object.hasOwn(viewport, "updateLayout")
   )
     return;
+  let disposed = false;
+  function fail() {
+    if (disposed) return;
+    queueMicrotask(failed);
+    restore();
+  }
   const state = new ActivityState();
-  const dock = decorate(tui, viewport, (screen, width, selection) => {
-    selectedMarkers(screen, width, viewport, nav.stops, selection);
-    return nav.paint(screen, width, theme, selection !== undefined);
-  });
+  const dock = decorate(
+    tui,
+    viewport,
+    (screen, width, selection) => {
+      selectedMarkers(screen, width, viewport, nav.stops, selection);
+      return nav.paint(screen, width, theme, selection !== undefined);
+    },
+    fail,
+  );
   const nav = navigation(tui, viewport, state, expandAll, dock);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
     ScrollView.prototype.updateLayout.call(viewport, height, rows, request);
-    // Chat is the final child, after the header and loaded resources.
-    if (frame) {
-      const prefix = height - frame.rows.length;
-      for (const stop of frame.stops) stop.row += prefix;
-      dock.update({...frame, top: prefix});
+    try {
+      // Chat is the final child, after the header and loaded resources.
+      if (frame) {
+        const prefix = height - frame.rows.length;
+        for (const stop of frame.stops) stop.row += prefix;
+        dock.update({...frame, top: prefix});
+      }
+      nav.layout(
+        frame?.stops,
+        height,
+        scrollTop,
+        isFollowingEnd,
+        viewportHeight,
+      );
+      frame = undefined;
+    } catch {
+      fail();
     }
-    nav.layout(frame?.stops, height, scrollTop, isFollowingEnd, viewportHeight);
-    frame = undefined;
   };
   viewport.updateLayout = update;
   const clearHover = () => {
@@ -676,13 +733,17 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   // Pi sends moves only to the layout beneath the pointer, with no leave
   // event. Observe unhandled moves over the editor and footer at the root.
   const leave = (event: TuiMouseEvent): undefined => {
-    if (event.type === "move") clearHover();
-    if (
-      event.type === "press" &&
-      event.button === "left" &&
-      dock.inEditor(event.screenY)
-    )
-      nav.edit();
+    try {
+      if (event.type === "move") clearHover();
+      if (
+        event.type === "press" &&
+        event.button === "left" &&
+        dock.inEditor(event.screenY)
+      )
+        nav.edit();
+    } catch {
+      fail();
+    }
   };
   if (
     root instanceof Container &&
@@ -716,9 +777,10 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     if (editor instanceof CustomEditor) tui.setFocus(editor);
   };
   const restore = () => {
-    releaseFocus([]);
+    if (disposed) return;
+    disposed = true;
+    frame = undefined;
     current = chat;
-    dock.restore();
     if (viewport.updateLayout === update)
       Reflect.deleteProperty(viewport, "updateLayout");
     if (root instanceof Container && root.handleMouse === leave) {
@@ -727,6 +789,8 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     if (document.children[2] === wrapper) {
       document.children[2] = chat;
     }
+    dock.restore();
+    releaseFocus([]);
     releaseCards();
   };
   const wrapper: Component = {
@@ -735,39 +799,45 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       chat.invalidate();
     },
     handleMouse(event) {
-      const pointer = nav.pointer(event);
-      if (event.type === "click" && pointer?.handled) return pointer;
-      const result = current.handleMouse(event);
-      if (event.type === "move") {
-        if (pointer?.render) tui.requestRender();
-        if (!result && state.hover) {
-          state.hover = undefined;
-          tui.requestRender();
+      try {
+        const pointer = nav.pointer(event);
+        if (event.type === "click" && pointer?.handled) return pointer;
+        const result = current.handleMouse(event);
+        if (event.type === "move") {
+          if (pointer?.render) tui.requestRender();
+          if (!result && state.hover) {
+            state.hover = undefined;
+            tui.requestRender();
+          }
+          return result ?? pointer;
         }
-        return result ?? pointer;
+        if (
+          event.type === "wheel" ||
+          event.type === "drag" ||
+          (event.type === "click" && state.hover?.kind === "guide")
+        )
+          clearHover();
+        return result;
+      } catch {
+        fail();
+        return {handled: true};
       }
-      if (
-        event.type === "wheel" ||
-        event.type === "drag" ||
-        (event.type === "click" && state.hover?.kind === "guide")
-      )
-        clearHover();
-      return result;
     },
     render(width) {
-      dock.sync();
-      if (tui.mode !== "fullscreen" || width < 18) {
-        if (current === view) {
-          state.hover = undefined;
-          releaseFocus([]);
-          releaseCards();
-        }
-        current = chat;
-        const rows = chat.render(width);
-        frame = {rows, stops: [], spans: [], width};
-        return rows;
-      }
+      if (disposed) return chat.render(width);
       try {
+        dock.sync();
+        if (tui.mode !== "fullscreen" || width < 18) {
+          if (current === view) {
+            state.hover = undefined;
+            releaseFocus([]);
+            releaseCards();
+          }
+          current = chat;
+          const rows = chat.render(width);
+          frame = {rows, stops: [], spans: [], width};
+          return rows;
+        }
         const all = expandAll();
         if (all) state.hover = undefined;
         const groups = project(chat.children, builtins(), theme);
@@ -776,12 +846,31 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         current = view;
         return frame.rows;
       } catch {
-        restore();
-        queueMicrotask(failed);
+        fail();
         return chat.render(width);
       }
     },
   };
   document.children[2] = wrapper;
-  return {input: nav.input, restore};
+  return {
+    input(data: string, alternate?: string) {
+      if (disposed) return;
+      try {
+        return nav.input(data, alternate);
+      } catch {
+        // Do not let a failed inspection keystroke submit the user's draft.
+        fail();
+        return {consume: true};
+      }
+    },
+    submitted() {
+      if (disposed) return;
+      try {
+        nav.submitted();
+      } catch {
+        fail();
+      }
+    },
+    restore,
+  };
 }

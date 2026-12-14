@@ -294,13 +294,8 @@ export function navigation(
       preview,
       Math.max(0, (next?.row ?? height) - row - 1),
     );
-    if (
-      changed &&
-      view.isFollowingEnd &&
-      visible(stop) &&
-      view.scrollTop - top <= 2
-    )
-      return;
+    // Follow any expansion that fits, but never skip its header to show the tail.
+    if (changed && view.isFollowingEnd && visible(stop)) return;
     const first = stop.kind === "message" ? row - 1 : row;
     view.scrollTo(Math.max(row + below - room, Math.min(top, first)));
   }
@@ -402,6 +397,9 @@ export function navigation(
     input,
     edit,
     layout,
+    submitted() {
+      if (!inspecting && tui.mode === "fullscreen") view.scrollToEnd();
+    },
     clearPointer: controls.clear,
     pointer(event: TuiMouseEvent) {
       const editor = draftEditor(tui);

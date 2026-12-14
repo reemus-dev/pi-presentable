@@ -64,7 +64,13 @@ function labelColumn(calls: Call[], width: number) {
   }, 8);
 }
 
-function compactTarget(verb: Activity["verb"], text: string, width: number) {
+function compactTarget(
+  verb: Activity["verb"],
+  text: string,
+  room: number,
+  buttons: number,
+) {
+  const width = room - buttons >= 8 ? room - buttons : room;
   const size = visibleWidth(text);
   if (size <= width) return text;
   if (width <= 1) return width === 1 ? "…" : "";
@@ -85,11 +91,11 @@ function compactTarget(verb: Activity["verb"], text: string, width: number) {
     text.lastIndexOf("\\", last),
   );
   const prefix = separator >= 0 && width >= 10 ? "…" + text[separator] : "";
-  const room = width - prefix.length - 1;
-  const right = Math.floor(room / 2);
+  const available = width - prefix.length - 1;
+  const right = Math.floor(available / 2);
   return (
     prefix +
-    sliceByColumn(text.slice(separator + 1), 0, room - right, true) +
+    sliceByColumn(text.slice(separator + 1), 0, available - right, true) +
     "…" +
     sliceByColumn(text, size - right, right, true)
   );
@@ -125,6 +131,8 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
       (call) => call.state === "running" || call.state === "queued",
     ).length;
     if (active) parts.push(theme.fg("warning", `◌ ${active} active`));
+    const cancelled = calls.filter((call) => call.state === "cancelled").length;
+    if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
     const total = {added: 0, removed: 0};
     for (const call of calls) {
       if (call.changes) {
@@ -153,7 +161,13 @@ export type ActivityLayout = {
 };
 type Hover = Header | {kind: "guide"; card: Component};
 
+type FoldedRow = {
+  inputs: readonly unknown[];
+  row: {header: string; left: number; glyph: string; full?: string};
+};
+
 export class ActivityState {
+  readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Hover | undefined;
   readonly closedGroups = new WeakSet<Component>();
   readonly openCalls = new WeakSet<Component>();
@@ -188,7 +202,7 @@ export function activity(
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
   const group =
-    head.verb === "Notice"
+    calls.length === 1
       ? undefined
       : ({kind: "group", card: head.card} as const);
   const open = expandAll || !state.closedGroups.has(head.card);
@@ -269,7 +283,7 @@ export function activity(
     const right = truncateToWidth(summary(calls, open, theme), width - 9);
     const room = width - 3 - visibleWidth(right);
     const hovered = state.hover?.kind === "group" && state.hover.card === card;
-    const count = `  ·  ${calls.length} ${calls.length === 1 ? "call" : "calls"}`;
+    const count = `  ·  ${calls.length} calls`;
     const suffix =
       room >= visibleWidth(count) + 9 ? theme.fg("muted", count) : "";
     const title =
@@ -290,32 +304,47 @@ export function activity(
     indent: number,
     expanded: boolean,
     labelWidth: number,
+    hovered: boolean,
   ) {
-    const {card, verb} = call;
-    const hovered = state.hover?.card === card && state.hover.kind !== "group";
+    const {card, verb, label = verb} = call;
     const {icon, fg} = TOOLS[verb];
-    const end = truncateToWidth(
-      status(call, theme, width),
-      Math.max(0, width - indent - 9),
-    );
+    const space =
+      buttonWidth(body.actions) || (expanded && "view" in call ? 5 : 0);
+    const right = status(call, theme, width);
+    // Cache only the painted string and geometry. Always obtain the current
+    // renderer's preview and actions, even when a card keeps its identity.
+    const inputs = [
+      width,
+      indent,
+      labelWidth,
+      theme.colors,
+      verb,
+      label,
+      body.target,
+      space,
+      right,
+    ];
+    const cacheable = !expanded && !hovered;
+    const cached = cacheable ? state.foldedRows.get(card) : undefined;
+    if (cached && inputs.every((value, i) => value === cached.inputs[i]))
+      return cached.row;
+    const end = truncateToWidth(right, Math.max(0, width - indent - 9));
     const left = width - 3 - visibleWidth(end);
     const glyph = icon && left - indent >= 18 ? icon + " " : "";
-    const name = call.label ?? verb;
     const prefix =
       " ".repeat(indent) +
       caret(expanded, hovered) +
       theme.fg(
         fg,
-        glyph + pad(name + " ", left - indent >= 18 ? labelWidth : 0),
+        glyph + pad(label + " ", left - indent >= 18 ? labelWidth : 0),
       );
     const raw = stripTerminalSequences(body.target);
     const room = left - visibleWidth(prefix);
-    const space =
-      buttonWidth(body.actions) || (expanded && "view" in call ? 5 : 0);
     const target = compactTarget(
       verb,
       replaceControlCharacters(raw).replaceAll(/\s+/gu, " "),
-      room - (room - space >= 8 ? space : 0),
+      room,
+      space,
     );
     // For an extension heading that needs a second line, show the full
     // subtitle beneath the label instead of printing its first half twice.
@@ -324,13 +353,14 @@ export function activity(
     const subtitle = expanded && (overflow || rawPreview) ? "" : target;
     const header =
       pad(truncateToWidth(prefix + subtitle, left), left) + " " + end;
-    return {
+    const row = {
       header,
-      hovered,
       left,
       glyph,
       full: call.nested || raw === target ? undefined : raw,
     };
+    if (cacheable) state.foldedRows.set(card, {inputs, row});
+    return row;
   }
 
   function appendCall(
@@ -345,13 +375,15 @@ export function activity(
     const expanded = expandAll || state.openCalls.has(card);
     const body =
       "view" in call ? call.view(expanded, state.expandedHere) : call;
-    const {header, hovered, left, glyph, full} = callRow(
+    const hovered = state.hover?.card === card && state.hover.kind !== "group";
+    const {header, left, glyph, full} = callRow(
       call,
       body,
       width,
       indent,
       expanded,
       labelWidth,
+      hovered,
     );
     const row = lines.length;
     spans.push({

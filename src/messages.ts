@@ -100,6 +100,27 @@ function table(rows: string[], theme: Theme) {
     );
 }
 
+// Pi drops its rendered blocks on invalidate() and leaves the map empty for
+// reference links. Also require the same parsed token: Pi reuses those only
+// for stable blocks after transforms, not a changing final fence.
+const streamingBlocks = new WeakMap<
+  object,
+  {
+    token: Block;
+    width: number;
+    codeBg: Color;
+    rendered: ReturnType<typeof renderBlock>;
+  }
+>();
+
+function renderedBlocks(
+  markdown: Markdown,
+): ReadonlyMap<string, unknown> | undefined {
+  const ref: unknown = markdown["blocks"];
+  const blocks: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
+  return blocks instanceof Map ? blocks : undefined;
+}
+
 function renderBlock(
   renderer: Type.Static<typeof Renderer>,
   token: Type.Static<typeof Token>,
@@ -422,9 +443,21 @@ function layout(
   meta.end = progress ? width - 2 : Math.floor((width + prose) / 2);
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
-  for (const token of parsed.tokens) {
-    if (token.type === "space") continue;
-    const {rows, source} = renderBlock(
+  const nativeBlocks = renderedBlocks(block.markdown);
+  const render = (token: Block) => {
+    const key = nativeBlocks?.get(token.raw);
+    const nativeBlock =
+      typeof key === "object" && key !== null ? key : undefined;
+    const cached = nativeBlock && streamingBlocks.get(nativeBlock);
+    // The surface identity tracks both the resolved theme and the role's
+    // inset. Rebuild placement and copy metadata even on the final frame.
+    if (
+      cached?.token === token &&
+      cached.width === width &&
+      cached.codeBg === codeBg
+    )
+      return cached.rendered;
+    const rendered = renderBlock(
       renderer,
       token,
       theme,
@@ -432,6 +465,14 @@ function layout(
       prose,
       width - 4,
     );
+    if (block.streaming && nativeBlock) {
+      streamingBlocks.set(nativeBlock, {token, width, codeBg, rendered});
+    }
+    return rendered;
+  };
+  for (const token of parsed.tokens) {
+    if (token.type === "space") continue;
+    const {rows, source} = render(token);
     if (rows.length === 0) {
       continue;
     }

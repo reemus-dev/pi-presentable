@@ -9,20 +9,29 @@ import {mount, SUPPORTED_PI} from "./transcript.js";
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
+  let view: ReturnType<typeof mount>;
+  let warned = false;
   pi.registerFlag("presentable-inspect", {
     type: "string",
     description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
   });
 
   function enable(ctx: ExtensionContext) {
-    if (ctx.mode !== "tui" || VERSION !== SUPPORTED_PI) {
+    if (ctx.mode !== "tui") return;
+    if (VERSION !== SUPPORTED_PI) {
+      if (!warned) {
+        warned = true;
+        ctx.ui.notify(
+          `Presentable supports Pi ${SUPPORTED_PI}. Using native rendering on Pi ${VERSION}.`,
+          "warning",
+        );
+      }
       return;
     }
     identifyCodemode(pi);
     ctx.ui.setWidget(
       key,
       (tui, theme) => {
-        let view: ReturnType<typeof mount>;
         let unsubscribe: (() => void) | undefined;
         enabled = true;
 
@@ -51,11 +60,10 @@ export default function presentable(pi: ExtensionAPI) {
           });
           enabled = view !== undefined;
           if (view) {
-            const {input} = view;
             const flag = pi.getFlag("presentable-inspect");
             const alternate = typeof flag === "string" ? flag : undefined;
             unsubscribe = ctx.ui.onTerminalInput((data) =>
-              input(data, alternate),
+              view?.input(data, alternate),
             );
           }
         }
@@ -67,6 +75,7 @@ export default function presentable(pi: ExtensionAPI) {
           dispose() {
             unsubscribe?.();
             view?.restore();
+            view = undefined;
             enabled = false;
           },
         };
@@ -75,6 +84,10 @@ export default function presentable(pi: ExtensionAPI) {
     );
   }
 
+  // Pi resolves editor shortcuts, completion and slash commands before input.
+  pi.on("input", (event) => {
+    if (event.source === "interactive") view?.submitted();
+  });
   pi.on("session_start", (_event, ctx) => enable(ctx));
   pi.registerCommand("presentable", {
     description: "Toggle conversation presentation for this session",
