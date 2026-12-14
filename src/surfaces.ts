@@ -35,13 +35,17 @@ function baseColor(theme: Theme) {
 
 function derive(theme: Theme) {
   const base = baseColor(theme);
-  // Use perceptual lightness steps. The 256-color gray ramp is coarser.
-  const step = theme.getColorMode() === "truecolor" ? 0.018 : 0.04;
+  // Insets need more separation than the broad message panels. In 256
+  // colors, both steps need to clear the coarser gray ramp.
+  const truecolor = theme.getColorMode() === "truecolor";
   const direction = theme.appearance === "dark" ? 1 : -1;
-  const panel = base.l + direction * step;
-  const inset = panel + direction * step;
+  const panel = base.l + direction * (truecolor ? 0.018 : 0.04);
+  const inset = panel + direction * (truecolor ? 0.032 : 0.05);
+  // A slight tint can snap to a saturated palette entry in 256 colors.
+  const tint = (s: number, limit: number) =>
+    truecolor ? Math.min(s, limit) : 0;
   function message({h, s}: OkhslChannels, limit: number) {
-    const saturation = Math.min(s, limit);
+    const saturation = tint(s, limit);
     return {
       bg: okhslColor(h, saturation, panel),
       codeBg: okhslColor(h, saturation, inset),
@@ -56,7 +60,7 @@ function derive(theme: Theme) {
     progress: {bg: undefined, codeBg: reply.bg},
     user: message(colorToOkhsl(userMessageBg), 0.1),
     expanded: reply.bg,
-    hover: okhslColor(h, Math.min(s, 0.1), inset),
+    hover: okhslColor(h, tint(s, 0.1), inset),
   };
 }
 
