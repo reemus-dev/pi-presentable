@@ -6,10 +6,12 @@ import {
   type Color,
   type Component,
   type Markdown,
+  stripTerminalSequences,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
+import type {CopyAction} from "./copy.js";
 import {surfaces} from "./surfaces.js";
 
 export type Prose = {
@@ -18,19 +20,30 @@ export type Prose = {
   markdown: Markdown;
   role: Role;
   padding: number;
+  streaming: boolean;
   first: boolean;
   last: boolean;
 };
 
-export type MessageLayout = {marker?: number};
+export type MessageLayout = {
+  marker?: number;
+  end: number;
+  actions: CopyAction[];
+};
 
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*
 // its transform, reference resolution, streaming fixes and comment removal.
-const Token = Type.Object({type: Type.String()});
-const Parsed = Compile(Type.Object({tokens: Type.Array(Token)}));
+const Token = Type.Object({
+  type: Type.String(),
+  text: Type.Optional(Type.String()),
+  raw: Type.String(),
+});
+const Parsed = Compile(
+  Type.Object({tokens: Type.Array(Token), source: Type.String()}),
+);
 const Renderer = Type.Object({
   theme: Type.Object({codeBlockIndent: Type.Optional(Type.String())}),
   renderToken: Type.Function([Token, Type.Number()], Type.Array(Type.String())),
@@ -112,6 +125,79 @@ function renderBlock(
     .flatMap((row) => wrapTextWithAnsi(row, prose));
 }
 
+// Pi caches transformed Markdown with expanded tabs. Restore original tabs
+// only when that input still matches. The cache source precedes comment removal.
+function messageSource(markdown: Markdown, source: string) {
+  const input: unknown = markdown["text"];
+  return typeof input === "string" && input.replaceAll("\t", "   ") === source
+    ? input
+    : source;
+}
+
+function canCopyMarkdown(source: string, tokens: Type.Static<typeof Token>[]) {
+  // Definitions can be invisible even without HTML (e.g. [//]: # (note)).
+  const links: unknown = Reflect.get(tokens, "links");
+  return (
+    !source.includes("<!--") &&
+    stripTerminalSequences(source) === source &&
+    !tokens.some(({type}) => type === "def") &&
+    (links === undefined ||
+      (typeof links === "object" &&
+        links !== null &&
+        Object.keys(links).length === 0))
+  );
+}
+
+// Match the parser's rows in order, not by searching for code that might
+// occur twice. Only remove indentation Pi also removed, never part of a tab.
+function restoreCode(text: string, lines: string[], first: number) {
+  const result = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    const input = lines[first + index];
+    if (input === undefined) return;
+    const expanded = input.replaceAll("\t", "   ");
+    const indent = expanded.length - line.length;
+    if (!expanded.endsWith(line) || !input.startsWith(" ".repeat(indent)))
+      return;
+    result.push(input.slice(indent));
+  }
+  return result.join("\n");
+}
+
+function sources(
+  block: Prose,
+  parsed: ReturnType<typeof Parsed.Parse>,
+  meta: MessageLayout,
+) {
+  const code = new Map<Type.Static<typeof Token>, string>();
+  if (block.streaming) return code;
+  const source = messageSource(block.markdown, parsed.source);
+  const {tokens} = parsed;
+  if (canCopyMarkdown(source, tokens))
+    meta.actions.push({label: "Markdown", text: source});
+  const lines = source.includes("\t") ? source.split(/\r\n?|\n/gu) : undefined;
+  if (
+    lines &&
+    tokens.map(({raw}) => raw).join("") !==
+      parsed.source.replaceAll(/\r\n?/gu, "\n")
+  )
+    return code;
+  let row = 0;
+  for (const token of tokens) {
+    if (
+      token.type === "code" &&
+      token.text &&
+      stripTerminalSequences(token.text) === token.text
+    ) {
+      const first = row + (/^ {0,3}(?:`{3}|~{3})/u.test(token.raw) ? 1 : 0);
+      const text = lines ? restoreCode(token.text, lines, first) : token.text;
+      if (text) code.set(token, text);
+    }
+    if (lines) row += token.raw.split("\n").length - 1;
+  }
+  return code;
+}
+
 function layout(
   block: Prose,
   theme: Theme,
@@ -141,12 +227,12 @@ function layout(
     bold: user,
     inverse: focused,
   });
+  const code = sources(block, parsed, meta);
+  meta.end = progress ? width - 2 : Math.floor((width + prose) / 2);
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
   for (const token of parsed.tokens) {
-    if (token.type === "space") {
-      continue;
-    }
+    if (token.type === "space") continue;
     const rows = renderBlock(renderer, token, theme, codeBg, prose, width - 4);
     if (rows.length === 0) {
       continue;
@@ -154,6 +240,8 @@ function layout(
     if (lines.length > 0) {
       lines.push(panel(""));
     }
+    const text = code.get(token);
+    if (text) meta.actions.push({label: "code", text, offset: lines.length});
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -168,9 +256,6 @@ function layout(
       lines.push(panel(gutter + (leading ? marker : " ") + " " + row));
     }
   }
-  if (lines.length === 0) {
-    return lines;
-  }
   return padded(lines, block, panel);
 }
 
@@ -179,6 +264,7 @@ function padded(
   {role, first, last}: Prose,
   panel: (line: string) => string,
 ) {
+  if (lines.length === 0) return lines;
   if (role !== "progress") {
     if (first) lines.unshift(panel(""));
     if (last) lines.push(panel(""));
@@ -230,6 +316,7 @@ export function message(
         cached?.width === width &&
         cached.focused === focused &&
         cached.block.role === role &&
+        cached.block.streaming === block.streaming &&
         cached.block.first === block.first &&
         cached.block.last === block.last &&
         cached.colors === theme.colors

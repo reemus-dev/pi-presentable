@@ -54,6 +54,7 @@ export function selectedMarkers(
 const Screen = Compile(
   Type.Object({
     getSelectionBounds: Type.Function([], Type.Unknown()),
+    copyTextToClipboard: Type.Function([Type.String()], Type.Unknown()),
     compositeScrollToEndIndicator: Type.Function(
       [Type.Array(Type.String()), Type.Unknown(), Type.Number()],
       Type.Array(Type.String()),
@@ -64,11 +65,9 @@ const Screen = Compile(
 // [UNTIL] Pi exposes a viewport decoration pass. The primary scroll view is
 // the first full-width child at (0, 0). Use the floating Latest pass after
 // search and before overlays and selection. Latest itself lives in the dock.
-export function decorate(
-  tui: TuiAltScreen,
-  view: ScrollView,
-  paint: (screen: string[], width: number, selection: unknown) => void,
-) {
+type Paint = (screen: string[], width: number, selection: unknown) => void;
+
+function attach(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
   // that instance, even if Pi switches renderers before widget disposal.
   const renderer = tui.valueOf();
@@ -98,9 +97,32 @@ export function decorate(
   if (!Reflect.set(renderer, key, composite)) return;
   Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
   return {
+    renderer,
     active,
+    copy(text: string) {
+      if (active())
+        void Promise.resolve(host.copyTextToClipboard(text)).catch(() =>
+          tui.flash("Copy failed"),
+        );
+    },
     restore() {
       if (renderer[key] === composite) Reflect.deleteProperty(renderer, key);
     },
+  };
+}
+
+// A mode switch retains the widget and viewport but replaces the renderer.
+export function decorate(tui: TuiAltScreen, view: ScrollView, paint: Paint) {
+  let current = attach(tui, view, paint);
+  return {
+    sync() {
+      if (current?.renderer === tui.valueOf()) return;
+      current?.restore();
+      current =
+        tui.mode === "fullscreen" ? attach(tui, view, paint) : undefined;
+    },
+    active: () => current?.active() ?? false,
+    copy: (text: string) => current?.copy(text),
+    restore: () => current?.restore(),
   };
 }

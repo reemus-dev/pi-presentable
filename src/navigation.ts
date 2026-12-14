@@ -13,13 +13,19 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
+import {type CopyArea, copyControls} from "./copy.js";
 import type {ActivityState, Header} from "./presentation.js";
 
 // A group's first card also owns the first call. Keep their stops distinct.
 type Target =
   | Header
   | {kind: "message"; card: Component; part: number; role: Role};
-export type Stop = Target & {row: number; parent?: Component; marker?: number};
+export type Stop = Target & {
+  row: number;
+  parent?: Component;
+  marker?: number;
+  copy?: CopyArea;
+};
 
 function locate(stops: Stop[], target: Target) {
   return stops.find(
@@ -59,7 +65,19 @@ function available(data: string, key: "f4" | "ctrl+alt+up" | "ctrl+alt+down") {
   if (!matchesKey(data, key)) return false;
   return !Object.values(getKeybindings().getResolvedBindings())
     .flat()
-    .includes(key);
+    .some((binding) => binding && matchesKey(data, binding));
+}
+
+function inspectionHint(
+  focus: Stop,
+  action: string,
+  cycle: boolean,
+  room: number,
+) {
+  const hint = ` C copy ${action}${cycle ? "  Tab next" : ""}  Esc edit`;
+  const enter = focus.kind === "message" ? "top" : "toggle";
+  const prefix = ` ↑↓ move  Enter ${enter} `;
+  return visibleWidth(prefix + hint) <= room ? prefix + hint : hint;
 }
 
 export function navigation(
@@ -67,8 +85,10 @@ export function navigation(
   view: ScrollView,
   state: ActivityState,
   expandAll: () => boolean,
-  dockLatest: (() => boolean) | undefined,
+  dock: {active: () => boolean; copy: (text: string) => void},
 ) {
+  const controls = copyControls(tui, view, dock.copy);
+  let choice = 0;
   let stops: Stop[] = [];
   let focus: Stop | undefined;
   let inspecting = false;
@@ -77,14 +97,20 @@ export function navigation(
   let reveal = false;
   let direction = "";
 
-  function visible(stop: Stop) {
-    return (
-      stop.row >= view.scrollTop &&
-      stop.row < view.scrollTop + view.viewportHeight
-    );
+  function readingRow(stop: Stop) {
+    const offset =
+      stop === focus ? stop.copy?.actions[choice]?.offset : undefined;
+    return stop.row + (offset ?? 0);
   }
 
-  function select(stop?: Stop) {
+  function visible(stop: Stop) {
+    const row = readingRow(stop);
+    return row >= view.scrollTop && row < view.scrollTop + view.viewportHeight;
+  }
+
+  function select(stop?: Stop, action = 0) {
+    controls.clear();
+    choice = action;
     focus = stop;
     inspecting = !!stop;
     pinned = inspecting;
@@ -116,11 +142,14 @@ export function navigation(
 
   function act(stop: Stop, key: "left" | "right" | "enter") {
     if (!reveal && !visible(stop)) {
-      select(stop);
+      select(stop, choice);
       return;
     }
     if (stop.kind === "message") {
-      if (key === "enter") view.scrollTo(stop.row - 1);
+      if (key === "enter") {
+        select(stop);
+        view.scrollTo(stop.row - 1);
+      }
       return;
     }
     const all = expandAll();
@@ -142,8 +171,27 @@ export function navigation(
     }
   }
 
+  function copyKey(data: string) {
+    const cycle = matchesKey(data, "tab");
+    if (!cycle && !matchesKey(data, "c") && !matchesKey(data, "shift+c"))
+      return false;
+    if (isKeyRepeat(data)) return true;
+    const actions = focus?.copy?.actions;
+    const action = actions?.[choice];
+    if (!focus || !dock.active() || !actions || !action) {
+      tui.flash("No copy action on this row");
+    } else if (!reveal && !visible(focus)) select(focus, choice);
+    else if (cycle) select(focus, (choice + 1) % actions.length);
+    else {
+      if (controls.clear()) tui.requestRender();
+      dock.copy(action.text);
+    }
+    return true;
+  }
+
   function inspect(data: string) {
     if (!inspecting) return false;
+    if (copyKey(data)) return true;
     if (matchesKey(data, "escape")) select();
     else if (!focus) return false;
     else if (matchesKey(data, "up")) move(false);
@@ -166,9 +214,9 @@ export function navigation(
       inspecting &&
       (matchesKey(data, "enter") ||
         getKeybindings().matches(data, "tui.input.submit"));
-    if (editor.isShowingAutocomplete())
+    if (editor.isShowingAutocomplete() || tui.hasOverlay())
       return submit ? {consume: true} : undefined;
-    if (!inspecting && (stops.length === 0 || tui.hasOverlay())) return;
+    if (!inspecting && stops.length === 0) return;
     if (available(data, "f4")) {
       if (!isKeyRepeat(data)) {
         const nearest =
@@ -186,10 +234,12 @@ export function navigation(
   function show(stop: Stop, height: number, top: number, changed: boolean) {
     const next = stops[stops.indexOf(stop) + 1];
     const room = Math.max(0, view.viewportHeight - 2);
-    const preview = stop.kind === "message" ? room : Math.floor(room / 3);
+    const row = readingRow(stop);
+    const preview =
+      stop.kind === "message" ? Math.max(0, room - 1) : Math.floor(room / 3);
     const below = Math.min(
       preview,
-      Math.max(0, (next?.row ?? height) - stop.row - 1),
+      Math.max(0, (next?.row ?? height) - row - 1),
     );
     if (
       changed &&
@@ -198,14 +248,14 @@ export function navigation(
       view.scrollTop - top <= 2
     )
       return;
-    const first = stop.kind === "message" ? stop.row - 1 : stop.row;
-    view.scrollTo(Math.max(stop.row + below - room, Math.min(top, first)));
+    const first = stop.kind === "message" ? row - 1 : row;
+    view.scrollTo(Math.max(row + below - room, Math.min(top, first)));
   }
 
   function updateDirection() {
     let arrow = "";
     if (focus && !visible(focus))
-      arrow = focus.row < view.scrollTop ? "↑" : "↓";
+      arrow = readingRow(focus) < view.scrollTop ? "↑" : "↓";
     if (direction !== arrow) {
       direction = arrow;
       tui.requestRender();
@@ -217,9 +267,11 @@ export function navigation(
     const target = focus && locate(stops, focus);
     if (target) {
       focus = target;
+      if (!target.copy?.actions[choice]) choice = 0;
       return;
     }
     const previous = focus;
+    choice = 0;
     focus =
       (previous && parentOf(stops, previous)) ??
       stops.find(visible) ??
@@ -228,20 +280,21 @@ export function navigation(
   }
 
   function anchorAt(top: number, height: number) {
-    const onScreen = (stop: Stop) => stop.row >= top && stop.row < top + height;
+    const onScreen = (stop: Stop) =>
+      readingRow(stop) >= top && readingRow(stop) < top + height;
     if (focus && onScreen(focus)) return focus;
     return stops.find(onScreen) ?? stops.findLast((stop) => stop.row <= top);
   }
 
-  function restorePosition(anchor: Stop, top: number) {
+  function restorePosition(anchor: Stop, previousRow: number, top: number) {
     const item = locate(stops, anchor) ?? parentOf(stops, anchor);
     if (!item) return;
     const offset = Math.min(
-      anchor.row - top,
+      previousRow - top,
       Math.max(0, view.viewportHeight - 2),
     );
     const next = stops[stops.indexOf(item) + 1];
-    const target = item.row - offset;
+    const target = readingRow(item) - offset;
     view.scrollTo(next && target >= next.row ? item.row : target);
   }
 
@@ -257,6 +310,7 @@ export function navigation(
     if (!following && wasFollowing && !reveal) pinned = false;
     if (next) {
       const anchor = anchorAt(top, oldHeight);
+      const previousRow = anchor ? readingRow(anchor) : top;
       const hold = !wasFollowing || (pinned && anchor === focus);
       stops = next;
       reconcile();
@@ -265,20 +319,25 @@ export function navigation(
       const target = change ? locate(stops, change) : undefined;
       if (target) show(target, height, top, true);
       else if (focus && reveal) show(focus, height, top, false);
-      else if (anchor && hold) restorePosition(anchor, top);
+      else if (anchor && hold) restorePosition(anchor, previousRow, top);
       reveal = false;
     }
     if (following !== view.isFollowingEnd) {
       following = view.isFollowingEnd;
-      if (dockLatest?.()) tui.requestRender();
+      if (dock.active()) tui.requestRender();
     }
     updateDirection();
   }
 
-  function instructions() {
-    if (!inspecting) return "";
+  function instructions(room: number) {
+    if (!inspecting)
+      return dock.active() && stops.length > 0 ? " F4 inspect" : "";
     if (direction) return ` Esc edit  ${direction} Enter return`;
     if (!focus) return " Esc edit";
+    const actions = focus.copy?.actions;
+    const action = actions?.[choice];
+    if (actions && action && dock.active())
+      return inspectionHint(focus, action.label, actions.length > 1, room);
     const keys = " Esc edit  ↑↓ move";
     if (focus.kind === "message") return keys + "  Enter top";
     return expandAll() ? keys : keys + "  ←→ fold  Enter toggle";
@@ -287,10 +346,12 @@ export function navigation(
   const latest = " ↓ Latest ";
   function hints(width: number, theme: Theme) {
     if (!draftEditor(tui)) return [];
-    const end = !following && dockLatest?.() ? latest : "";
-    const keys = instructions();
-    if (!keys && !end) return [];
+    const end = !following && dock.active() ? latest : "";
     const room = Math.max(0, width - visibleWidth(end));
+    const keys =
+      controls.hint(direction ? undefined : focus, choice) ??
+      instructions(room);
+    if (!keys && !end) return [];
     const left = truncateToWidth(keys, room, "…", true);
     return [
       theme.fg("muted", left) + theme.fg("accent", truncateToWidth(end, width)),
@@ -300,7 +361,7 @@ export function navigation(
   function handleMouse(event: TuiMouseEvent) {
     if (
       following ||
-      !dockLatest?.() ||
+      !dock.active() ||
       event.button !== "left" ||
       event.x < event.width - visibleWidth(latest)
     )
@@ -317,6 +378,22 @@ export function navigation(
     handleMouse,
     layout,
     hints,
+    clearPointer: controls.clear,
+    pointer(event: TuiMouseEvent) {
+      if (!dock.active() || !draftEditor(tui) || tui.hasOverlay()) return;
+      return controls.mouse(event, stops);
+    },
+    paint(screen: string[], width: number, theme: Theme, selected: boolean) {
+      const hidden = selected || !draftEditor(tui) || tui.hasOverlay();
+      controls.paint(
+        screen,
+        width,
+        theme,
+        hidden ? undefined : stops,
+        focus,
+        choice,
+      );
+    },
     get focus() {
       return focus;
     },

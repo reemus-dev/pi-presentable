@@ -10,10 +10,12 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {type Activity, groupTitle} from "./conversation.js";
+import {buttonWidth, type CopyAction, type CopyArea} from "./copy.js";
 import {surfaces} from "./surfaces.js";
 
 export type Call = Activity & {
   card: Component;
+  actions: CopyAction[];
   changes?: {added: number; removed: number};
   detail: (
     width: number,
@@ -104,6 +106,7 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
 }
 
 export type Header = {kind: "group" | "call"; card: Component};
+export type CallRow = {card: Component; copy?: CopyArea};
 type Hover = Header | {kind: "guide"; card: Component};
 
 export class ActivityState {
@@ -125,7 +128,7 @@ export function activity(
   state: ActivityState,
   expandAll: boolean,
   theme: Theme,
-  headers: Map<number, Component>,
+  headers: Map<number, CallRow>,
   focus: Header | undefined,
 ): Component {
   const head = calls[0];
@@ -199,7 +202,6 @@ export function activity(
       if (!open) return lines;
       for (const call of calls) {
         const expanded = expandAll || state.openCalls.has(call.card);
-        headers.set(lines.length, call.card);
         const hovered = hover?.card === call.card && hover.kind !== "group";
         const {icon, fg} = TOOLS[call.verb];
         const end = truncateToWidth(status(call, theme), width - 10);
@@ -207,11 +209,19 @@ export function activity(
         const verb =
           left >= 20 ? `${icon} ${call.verb.padEnd(8)}` : `${call.verb} `;
         const prefix = "  " + caret(expanded, hovered) + theme.fg(fg, verb);
+        const {card, actions} = call;
+        const space = buttonWidth(actions);
+        const roomForActions = left - visibleWidth(prefix) - space >= 12;
+        const copy =
+          actions.length > 0
+            ? {actions, end: left, above: 0, below: 0}
+            : undefined;
+        headers.set(lines.length, {card, copy});
         const raw = stripTerminalSequences(call.target);
         const target = compactTarget(
           call.verb,
           replaceControlCharacters(raw).replaceAll(/\s+/gu, " "),
-          left - visibleWidth(prefix),
+          left - visibleWidth(prefix) - (roomForActions ? space : 0),
         );
         const header =
           pad(truncateToWidth(prefix + target, left), left) + " " + end;
@@ -226,13 +236,13 @@ export function activity(
       if (expandAll || (event.type !== "move" && event.type !== "click"))
         return;
       const group = event.y === 1;
-      let card = group ? head.card : headers.get(event.y);
+      let card = group ? head.card : headers.get(event.y)?.card;
       let kind: Hover["kind"] = group ? "group" : "call";
       if (!card && event.x < 6) {
         kind = "guide";
         for (const [y, item] of headers) {
           if (y > event.y) break;
-          card = item;
+          card = item.card;
         }
       }
       if (!card) return;

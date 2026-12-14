@@ -2,6 +2,7 @@ import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {
   AssistantMessageComponent,
+  createBashToolDefinition,
   createEditToolDefinition,
   createFindToolDefinition,
   createGrepToolDefinition,
@@ -26,9 +27,15 @@ import {
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
+import {toolActions} from "./copy.js";
 import {message, type MessageLayout, type Prose} from "./messages.js";
 import {navigation, type Stop} from "./navigation.js";
-import {activity, ActivityState, type Call} from "./presentation.js";
+import {
+  activity,
+  ActivityState,
+  type Call,
+  type CallRow,
+} from "./presentation.js";
 import {decorate, selectedMarkers} from "./screen.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
@@ -101,6 +108,7 @@ type Item = {call: Call} | {other: Component | Prose};
 
 // A renderer extension may override a built-in without replacing the tool.
 // Pi shares these render functions across definitions. No tool is run here.
+const BASH = createBashToolDefinition(".");
 const RENDERERS = [
   createReadToolDefinition("."),
   createEditToolDefinition("."),
@@ -116,13 +124,20 @@ function stockRenderer(
 ) {
   const {toolName: name, toolDefinition: definition} = fields;
   if (!definition) return false;
-  // Pi creates fresh shell closures. Require the full built-in definition
-  // and its standard call and result slots, not just a renderer resolver.
+  // Pi creates fresh shell closures. Compare both implementations from the
+  // same host build. An override can return stock-looking Text and Container
+  // while redacting arguments or output that we must not offer to copy.
   if (name === "bash") {
     const result: unknown = card["resultRendererComponent"];
     return (
       definition.name === name &&
       !definition.renderShell &&
+      typeof definition.renderCall === "function" &&
+      typeof definition.renderResult === "function" &&
+      Function.prototype.toString.call(definition.renderCall) ===
+        String(BASH.renderCall) &&
+      Function.prototype.toString.call(definition.renderResult) ===
+        String(BASH.renderResult) &&
       card["callRendererComponent"] instanceof Text &&
       (result === undefined || result instanceof Container)
     );
@@ -250,6 +265,10 @@ function callItem(
   const call: Call = {
     ...label,
     card: sibling,
+    actions:
+      !fields.isPartial && fields.result
+        ? toolActions(part, fields.result)
+        : [],
     state,
     detail: (width, expandedHere) => detail(sibling, width, expandedHere),
   };
@@ -334,6 +353,7 @@ function assistantItems(
         markdown,
         role,
         padding: fields.outputPad,
+        streaming: fields.isStreaming,
         first,
         last: true,
       };
@@ -392,6 +412,7 @@ function project(
           markdown: child.children[0],
           role: "user",
           padding: fields.outputPad,
+          streaming: false,
           first: true,
           last: true,
         },
@@ -401,6 +422,58 @@ function project(
     }
   }
   return groupAdjacent(items);
+}
+
+function addMessage(
+  stops: Stop[],
+  block: Prose,
+  meta: MessageLayout,
+  top: number,
+  height: number,
+) {
+  const {role, owner: card, part} = block;
+  const {marker, end, actions} = meta;
+  if (block.first) {
+    const above = Math.min(
+      role === "reply" || role === "pending" ? 2 : 1,
+      height - 1,
+    );
+    const below = height - above - 1;
+    const copy =
+      actions.length > 0
+        ? {actions: [...actions], end, above, below}
+        : undefined;
+    stops.push({
+      kind: "message",
+      role,
+      card,
+      part,
+      marker,
+      row: top + above,
+      copy,
+    });
+    return;
+  }
+  // Adjacent text parts share a single marker and inspection stop. Never
+  // collect another part across a tool call or a change of role.
+  const stop = stops.at(-1);
+  if (stop?.kind !== "message" || stop.card !== card || !stop.copy) return;
+  const head = stop.copy.actions[0];
+  const next = actions[0];
+  if (head?.label === "Markdown" && next?.label === "Markdown") {
+    stop.copy.actions[0] = {
+      label: "Markdown",
+      text: head.text + "\n\n" + next.text,
+    };
+  } else if (head?.label === "Markdown") stop.copy.actions.shift();
+  for (const action of actions) {
+    if (action.label === "code")
+      stop.copy.actions.push({
+        ...action,
+        offset: top - stop.row + (action.offset ?? 0),
+      });
+  }
+  stop.copy.below += height;
 }
 
 const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
@@ -414,7 +487,7 @@ function renderChat(
   width: number,
   focus: Stop | undefined,
 ) {
-  const headerRows = new Map<number, Map<number, Component>>();
+  const headerRows = new Map<number, Map<number, CallRow>>();
   const messages = new Map<number, MessageLayout>();
   view.children = groups.map((group, index) => {
     if ("other" in group) {
@@ -424,11 +497,11 @@ function renderChat(
         focus?.kind === "message" &&
         focus.card === block.owner &&
         focus.part === block.part;
-      const meta: MessageLayout = {};
+      const meta: MessageLayout = {end: 0, actions: []};
       messages.set(index, meta);
       return message(block, theme, focused, meta);
     }
-    const headers = new Map<number, Component>();
+    const headers = new Map<number, CallRow>();
     headerRows.set(index, headers);
     return activity(
       group.calls,
@@ -453,24 +526,15 @@ function renderChat(
     const height = part.length;
     if ("other" in group) {
       const block = group.other;
-      if (!("render" in block) && block.first && height > 0) {
-        const offset =
-          block.role === "reply" || block.role === "pending" ? 2 : 1;
-        stops.push({
-          kind: "message",
-          role: block.role,
-          card: block.owner,
-          part: block.part,
-          marker: messages.get(index)?.marker,
-          row: top + Math.min(offset, height - 1),
-        });
-      }
+      const meta = messages.get(index);
+      if (!("render" in block) && meta && height > 0)
+        addMessage(stops, block, meta, top, height);
     } else {
       const parent = group.calls[0]?.card;
       if (parent) {
         stops.push({kind: "group", card: parent, row: top + 1});
-        for (const [offset, card] of headerRows.get(index) ?? []) {
-          stops.push({kind: "call", card, parent, row: top + offset});
+        for (const [offset, header] of headerRows.get(index) ?? []) {
+          stops.push({kind: "call", ...header, parent, row: top + offset});
         }
       }
     }
@@ -511,10 +575,11 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   )
     return;
   const state = new ActivityState();
-  const latest = decorate(tui, viewport, (screen, width, selection) => {
+  const dock = decorate(tui, viewport, (screen, width, selection) => {
     selectedMarkers(screen, width, viewport, nav.stops, selection);
+    nav.paint(screen, width, theme, selection !== undefined);
   });
-  const nav = navigation(tui, viewport, state, expandAll, latest?.active);
+  const nav = navigation(tui, viewport, state, expandAll, dock);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
@@ -529,7 +594,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   viewport.updateLayout = update;
   const clearHover = () => {
-    if (!state.hover) return;
+    if (!nav.clearPointer() && !state.hover) return;
     state.hover = undefined;
     tui.requestRender();
   };
@@ -560,7 +625,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   const restore = () => {
     current = chat;
-    latest?.restore();
+    dock.restore();
     if (viewport.updateLayout === update)
       Reflect.deleteProperty(viewport, "updateLayout");
     if (root instanceof Container && root.handleMouse === leave) {
@@ -577,9 +642,18 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       chat.invalidate();
     },
     handleMouse(event) {
+      const pointer = nav.pointer(event);
+      if (event.type === "click" && pointer?.handled) return pointer;
       const result = current.handleMouse(event);
+      if (event.type === "move") {
+        if (pointer?.render) tui.requestRender();
+        if (!result && state.hover) {
+          state.hover = undefined;
+          tui.requestRender();
+        }
+        return result ?? pointer;
+      }
       if (
-        (event.type === "move" && !result?.handled) ||
         event.type === "wheel" ||
         event.type === "drag" ||
         (event.type === "click" && state.hover?.kind === "guide")
@@ -588,6 +662,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       return result;
     },
     render(width) {
+      dock.sync();
       if (tui.mode !== "fullscreen" || width < 18) {
         if (current === view) {
           state.hover = undefined;

@@ -25,6 +25,8 @@ review cases.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
   writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
   `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
+- `src/copy.ts` handles explicit copy actions. Paint buttons in the viewport
+  pass in `src/screen.ts`, not in document rows that Pi searches and selects.
   Keep actions usable without hover or special fonts. Never expose hidden
   thinking.
 
