@@ -17,45 +17,14 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import {type Body, type Call, workTotals} from "./activity.js";
 import {type Activity, groupTitle} from "./conversation.js";
 import {buttonWidth, type CopyAction, type CopyArea} from "./copy.js";
+import {Folds, type Header} from "./folds.js";
 import {readingInset} from "./messages.js";
-import type {Stop} from "./navigation.js";
 import type {Span} from "./selection.js";
+import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
-
-export type Body = {
-  target: string;
-  actions: CopyAction[];
-  detail?: (
-    width: number,
-    expandedHere: WeakSet<Component>,
-  ) => {
-    rows: readonly string[];
-    gutter: number;
-    source?: string;
-    content?: Container;
-    action?: CopyAction;
-  };
-};
-
-export type Call = Activity & {
-  card: Component;
-  owner?: Component;
-  failure?: string;
-  timeout?: number;
-  startedAt?: number;
-  tail?: string[];
-  changes?: {added: number; removed: number};
-  durationMs?: number;
-  nested?: boolean;
-  note?: string;
-  nestedFailures?: number;
-  milestone?: boolean;
-  attachment?: boolean;
-  checks?: "turn_end" | "agent_before_settle";
-  children?: () => Call[];
-} & (Body | {view: (open: boolean, expandedHere: WeakSet<Component>) => Body});
 
 const TOOLS = {
   Read: {icon: "≡", fg: "mdLink"},
@@ -163,13 +132,15 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
 }
 
 function fileSummary(
-  files: Map<string, Call | undefined>,
+  files: ReadonlyMap<string, Activity["changes"]>,
   theme: Theme,
   room: number,
 ) {
-  const labels = [...files].slice(0, 3).map(([path, call]) => {
-    const name = path.split(/[/\\]/u).at(-1) ?? path;
-    return call?.changes ? name + " " + stats(call.changes, theme) : name;
+  const labels = [...files].slice(0, 3).map(([path, changes]) => {
+    const name = replaceControlCharacters(
+      stripTerminalSequences(path.split(/[/\\]/u).at(-1) ?? path),
+    );
+    return changes ? name + " " + stats(changes, theme) : name;
   });
   const names =
     labels.join(", ") + (files.size > 3 ? ` +${files.size - 3} more` : "");
@@ -180,35 +151,20 @@ function fileSummary(
 
 function workDetails(calls: Call[], theme: Theme, room: number) {
   const parts: string[] = [];
-  const files = new Map<string, Call | undefined>();
-  let ms = 0;
-  let timed = true;
-  for (const call of calls) {
-    if (call.verb === "Notice") continue;
-    if (call.durationMs === undefined) timed = false;
-    else ms += call.durationMs;
-    if (call.state !== "done" || call.nested || !("target" in call)) continue;
-    if (call.verb === "Edit" || call.verb === "Write") {
-      const path = plain(call.target);
-      if (path && path !== "…")
-        files.set(path, files.has(path) ? undefined : call);
-    }
-  }
+  const {files, toolTime} = workTotals(calls);
   if (files.size > 0 && room >= 6) {
     parts.push(fileSummary(files, theme, room));
   }
   // Concurrent durations are effort, not elapsed time. Omit partial sums.
-  const time = `${duration(ms)} tool time`;
-  if (
-    timed &&
-    ms >= 1000 &&
-    visibleWidth(parts.join("")) + 2 + time.length <= room
-  )
-    parts.push(theme.fg("dim", time));
+  if (toolTime !== undefined && toolTime >= 1000) {
+    const time = `${duration(toolTime)} tool time`;
+    if (visibleWidth(parts.join("")) + 2 + time.length <= room)
+      parts.push(theme.fg("dim", time));
+  }
   return parts;
 }
 
-function summary(calls: Call[], showTotals: boolean, theme: Theme) {
+function summary(calls: Activity[], showTotals: boolean, theme: Theme) {
   const parts = [];
   const failed = calls.filter(
     (call) => call.state === "failed" && !call.checks,
@@ -272,7 +228,7 @@ function workRows(
 }
 
 function groupTotals(
-  calls: Call[],
+  calls: Activity[],
   theme: Theme,
   width: number,
   open: boolean,
@@ -290,17 +246,14 @@ function groupTotals(
   return truncateToWidth(totals.join("  "), Math.max(0, width - 20), "…");
 }
 
-export type Header = {kind: "work" | "group" | "call"; card: Component};
 export type ActivityLayout = {
-  headerRow?: number;
-  stepCopy?: CopyArea;
+  heading?: {row: number; height: number; copy?: CopyArea};
   headers: Map<
     number,
     {
       card: Component;
       copy?: CopyArea;
-      parent?: Component;
-      parentKind?: Header["kind"];
+      parentIndex?: number;
       marker: number;
       bodyRows: number;
       expandable: boolean;
@@ -316,35 +269,26 @@ function headerKind(kind: Hover["kind"]) {
 
 type FoldedRow = {
   inputs: readonly unknown[];
-  row: {header: string; left: number; glyph: string; full?: string};
+  row: {
+    header: string;
+    left: number;
+    glyph: string;
+    full?: string;
+    expandable: boolean;
+  };
 };
 
 export class ActivityState {
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Hover | undefined;
-  conversation = true;
   prompt = false;
-  readonly seenWork = new WeakSet<Component>();
-  readonly openWork = new WeakSet<Component>();
-  readonly closedGroups = new WeakSet<Component>();
-  readonly openCalls = new WeakSet<Component>();
+  readonly folds = new Folds();
   readonly expandedHere = new WeakSet<Component>();
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
 
-  private folds(kind: Header["kind"]) {
-    if (kind === "work") return this.openWork;
-    return kind === "group" ? this.closedGroups : this.openCalls;
-  }
-
-  isOpen({kind, card}: Header) {
-    return this.folds(kind).has(card) !== (kind === "group");
-  }
-
   toggle(header: Header) {
-    if (header.kind === "work") this.seenWork.add(header.card);
-    const set = this.folds(header.kind);
-    if (!set.delete(header.card)) set.add(header.card);
+    this.folds.toggle(header);
     this.changed = header;
   }
 }
@@ -423,9 +367,9 @@ function highlightGuide(
   width: number,
 ) {
   const column = stop.marker;
-  if (column === undefined || stop.bodyRows === undefined) return;
+  if (column === undefined) return;
   const at = stop.row + 1 - top;
-  const end = Math.min(height, at + stop.bodyRows);
+  const end = Math.min(height, stop.lastRow + 1 - top);
   const bar = theme.fg("accent", "│");
   for (let y = Math.max(0, at); y < end; y++) {
     const line = screen[y];
@@ -468,7 +412,6 @@ export function paintHover(
     screen[y] = compositeTuiLine(line, caret, stop.marker, 1, width);
     return;
   }
-  const next = stops[index + 1];
   let start = stop.row - top;
   let end = start + 1;
   const band = kind === "work";
@@ -476,12 +419,7 @@ export function paintHover(
     start--;
     end++;
   }
-  if (
-    kind === "group" &&
-    next?.parent === stop.card &&
-    next.parentKind === "group"
-  )
-    end = next.row - top;
+  if (kind === "group") end = stop.lastRow + 1 - top;
   const {hover: bg, expanded, work} = surfaces(theme);
   const expandedAnsi = backgroundAnsi(
     band ? work : expanded,
@@ -558,10 +496,12 @@ function callRow(
     room,
     space + reserve,
   );
-  const full = raw === target ? undefined : raw;
+  const full =
+    raw === target || (call.nested && call.verb === "Tool") ? undefined : raw;
+  const expandable = hasBody || !!full;
   const caret = expanded ? "▾ " : "▸ ";
   const prefix =
-    " " + (hasBody || full ? theme.fg("muted", caret) : "  ") + verbLabel;
+    " " + (expandable ? theme.fg("muted", caret) : "  ") + verbLabel;
   const subtitle = preview(call, expanded, raw, target);
   const available = room - visibleWidth(subtitle) - space - 2;
   const reason =
@@ -580,7 +520,8 @@ function callRow(
     header,
     left,
     glyph,
-    full: call.nested && call.verb === "Tool" ? undefined : full,
+    full,
+    expandable,
   };
   if (cacheable) state.foldedRows.set(card, {inputs, row});
   return row;
@@ -685,7 +626,7 @@ function attachmentPreview(
   return {
     invalidate() {},
     render(width) {
-      const expanded = expandAll || state.openCalls.has(card);
+      const expanded = expandAll || state.folds.isOpen({kind: "call", card});
       const body =
         "view" in call ? call.view(expanded, state.expandedHere) : call;
       const detail = expanded
@@ -727,7 +668,7 @@ function attachmentPreview(
         expandable: true,
         bodyRows: lines.length - 1,
         copy: detail?.action
-          ? {actions: [detail.action], end: width - 2, above: 0, below: 0}
+          ? {actions: [detail.action], end: width - 2, above: 0}
           : undefined,
       });
       lines.push(fill(theme, "", width, bg));
@@ -770,10 +711,9 @@ export function activity(
   if (work) group = {kind: "work", card: work};
   else if (heading || tools.length > 1)
     group = {kind: "group", card: head.card};
-  const open = expandAll || !group || state.isOpen(group);
+  const open = expandAll || !group || state.folds.isOpen(group);
   const results: ResultArea[] = [];
   let width = 0;
-  let groupEnd = 0;
 
   function paint(
     row: string,
@@ -796,7 +736,6 @@ export function activity(
 
   function appendGroup(lines: string[], header: Header) {
     const {card, kind} = header;
-    layout.headerRow = lines.length;
     const focused = focus?.kind === kind && focus.card === card;
     const count = `${tools.length} ${tools.length === 1 ? "call" : "calls"}`;
     const span = {
@@ -807,8 +746,8 @@ export function activity(
     };
     if (work) {
       lines.push(...workRows(theme, width, calls, count, open, focused));
-      layout.headerRow = 1;
-      spans.push({...span, at: layout.headerRow, height: 1, rule: true});
+      layout.heading = {row: 1, height: 1};
+      spans.push({...span, at: 1, height: 1, rule: true});
       return;
     }
     const arrow = theme.fg("muted", open ? "▾ " : "▸ ");
@@ -821,9 +760,10 @@ export function activity(
     );
     const end = width - 3 - visibleWidth(right);
     let room = Math.max(1, end - 3);
+    let copy: CopyArea | undefined;
     if (heading) {
       const actions: CopyAction[] = [{label: "displayed text", text: heading}];
-      layout.stepCopy = {actions, end, above: 0, below: 0};
+      copy = {actions, end, above: 0};
       room = Math.max(1, room - buttonWidth(actions));
     }
     const suffix =
@@ -841,7 +781,7 @@ export function activity(
         i === 0 ? pad(" " + arrow + label, end) + " " + right : "   " + label;
       lines.push(paint(text, 0, focused));
     }
-    if (layout.stepCopy) layout.stepCopy.below = rows.length - 1;
+    layout.heading = {row: span.at, height: rows.length, copy};
     spans.push({
       ...span,
       height: rows.length,
@@ -904,13 +844,13 @@ export function activity(
     call: Call,
     labelWidth: number,
     indent: number,
-    parent?: Header,
+    parentIndex?: number,
   ) {
     const {card} = call;
-    const requested = expandAll || state.openCalls.has(card);
+    const requested = expandAll || state.folds.isOpen({kind: "call", card});
     const body =
       "view" in call ? call.view(requested, state.expandedHere) : call;
-    const {header, left, glyph, full} = callRow(
+    const {header, left, glyph, full, expandable} = callRow(
       theme,
       state,
       call,
@@ -920,7 +860,6 @@ export function activity(
       labelWidth,
       requested,
     );
-    const expandable = !!full || hasDetail(call);
     const expanded = requested && expandable;
     const row = lines.length;
     spans.push({
@@ -947,33 +886,30 @@ export function activity(
       if (extra) actions.push(extra);
     }
     const copy =
-      actions.length > 0 ? {actions, end: left, above: 0, below: 0} : undefined;
+      actions.length > 0 ? {actions, end: left, above: 0} : undefined;
     const metadata = {
       card,
       expandable,
       copy,
       marker: indent,
       bodyRows: lines.length - row - 1,
-      parent: parent?.card,
-      parentKind: parent?.kind,
+      parentIndex,
     };
+    const index = headers.size;
     headers.set(row, metadata);
     if (expanded && call.children) {
       const children = call.children();
       const column = labelColumn(children, width);
       for (const child of children)
-        appendCall(lines, child, column, indent + 2, {
-          kind: "call",
-          card,
-        });
+        appendCall(lines, child, column, indent + 2, index);
     }
   }
 
   function hit({x, y}: TuiMouseEvent): Hover | undefined {
     if (x < 0 || x >= width) return;
     if (work) return group;
-    if (layout.headerRow !== undefined && y >= layout.headerRow && y < groupEnd)
-      return group;
+    const band = layout.heading;
+    if (band && y >= band.row && y < band.row + band.height) return group;
     const row = headers.get(y);
     if (row?.expandable) return {card: row.card, kind: "call"};
     for (const [at, {card, marker: column, bodyRows}] of headers) {
@@ -982,7 +918,7 @@ export function activity(
         y <= at + bodyRows &&
         x >= column - 1 &&
         x <= column &&
-        state.openCalls.has(card)
+        state.folds.isOpen({kind: "call", card})
       )
         return {kind: "guide", card};
     }
@@ -995,18 +931,16 @@ export function activity(
       headers.clear();
       spans.length = 0;
       results.length = 0;
-      layout.headerRow = undefined;
-      layout.stepCopy = undefined;
+      layout.heading = undefined;
       const lines: string[] = work ? [] : [""];
       if (group) {
         appendGroup(lines, group);
-        groupEnd = lines.length;
         if (work) return lines;
       }
       if (open) {
         const column = labelColumn(calls, width);
         for (const call of calls)
-          appendCall(lines, call, column, group ? 3 : 1, group);
+          appendCall(lines, call, column, group ? 3 : 1);
       }
       return lines;
     },

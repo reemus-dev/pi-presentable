@@ -11,10 +11,10 @@ import {
   replaceControlCharacters,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import type {Call} from "./activity.js";
 import {describeCall} from "./conversation.js";
 import {blockText, type CopyAction, outputText} from "./copy.js";
 import {failureLine, observedStart} from "./native.js";
-import type {Call} from "./presentation.js";
 
 // Pi exports the extension factory but not the renderer pair. Capture its
 // definition without registering a tool or listener in the live session.

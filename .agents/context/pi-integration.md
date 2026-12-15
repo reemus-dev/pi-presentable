@@ -7,8 +7,8 @@ native behavior when the extension declines a change or unloads.
 ## 1. Present adjacent items together
 
 **Pi 1.10.0:** `registerToolRenderer` handles one tool at a time. A widget can
-access the TUI, but `src/transcript.ts` has to locate the chat by child index
-and inspect `lastMessage` and `toolCallId` to recover call order.
+access the TUI, but `src/transcript.ts` has to locate the chat by child index.
+`src/projection.ts` reads `lastMessage` and `toolCallId` to recover call order.
 `src/native.ts` unwraps mouse regions to preserve custom controls without a
 second fold toggle.
 

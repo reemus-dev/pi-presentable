@@ -44,6 +44,11 @@ export type BuiltinLabel = {
 export type Activity = {
   verb: BuiltinLabel["verb"] | "Tool" | "Notice" | "Codemode" | "Section";
   label?: string;
+  changes?: {added: number; removed: number};
+  durationMs?: number;
+  nestedFailures?: number;
+  milestone?: boolean;
+  checks?: "turn_end" | "agent_before_settle";
   state: "queued" | "running" | "failed" | "done" | "cancelled" | "not run";
 };
 
@@ -90,25 +95,4 @@ export function describeCall(
 export function groupTitle(calls: readonly Activity[]): string {
   const names = [...new Set(calls.map((call) => call.label ?? call.verb))];
   return names.length > 2 ? "Tools" : names.join(" + ");
-}
-
-// Only calls are transparent to their neighbours. A native card, even one we
-// don't know how to measure or interpret, always ends the current run.
-export function groupAdjacent<Call, Other>(
-  items: readonly ({call: Call} | {other: Other})[],
-) {
-  const groups: ({calls: Call[]} | {other: Other})[] = [];
-  for (const item of items) {
-    if ("other" in item) {
-      groups.push(item);
-      continue;
-    }
-    const last = groups.at(-1);
-    if (last && "calls" in last) {
-      last.calls.push(item.call);
-    } else {
-      groups.push({calls: [item.call]});
-    }
-  }
-  return groups;
 }

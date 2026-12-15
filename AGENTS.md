@@ -12,17 +12,18 @@ review cases.
 
 - `src/index.ts` registers the extension. Use a named widget for the TUI and
   disposal so the user keeps their own footer.
-- `src/transcript.ts` contains the Pi version check and private layout contract.
-  Both live and restored assistant components carry the ordered content. Pi
-  already matches results to tool cards by ID. Verify the adjacent cards before
-  grouping them. Group verified text calls regardless of tool name or renderer.
-  `src/native.ts` composes Pi's call, result and notice components.
+- `src/transcript.ts` mounts and restores the version-checked Pi layout.
+  `src/projection.ts` verifies adjacent cards against ordered assistant content
+  in live and restored sessions. Pi already matches results by ID. Group
+  verified text calls regardless of renderer. `src/stock.ts` recognizes stock
+  renderers. `src/native.ts` composes Pi's call, result and notice components.
   `src/codemode.ts` projects nested calls for the stock renderer only. Leave
   images and ambiguous matches native.
 - `src/conversation.ts` classifies activity independently of Pi.
-  `src/history.ts` groups steps and exchanges. `src/frame.ts` measures rows and
-  reuses settled activity. Keep live results and custom renderers out of the
-  settled cache.
+  `src/history.ts` groups steps and exchanges. `src/folds.ts` owns fold choices.
+  `src/frame.ts` measures rows and reuses settled activity. Keep live results
+  and custom renderers out of the settled cache. Use `src/stops.ts` for measured
+  ownership and ancestry. Native rows can belong to no stop.
 - `src/orientation.ts` handles search and the return marker. `src/navigation.ts`
   handles inspection and anchors the reader to measured rows. Apply scroll
   corrections after Pi updates its viewport bounds. Guard input by the current

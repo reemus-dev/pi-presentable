@@ -7,64 +7,76 @@ import {
   type ScrollView,
   Spacer,
 } from "@earendil-works/pi-tui";
+import type {Call} from "./activity.js";
 import {type Group, requestOwner} from "./history.js";
 import {message, type MessageLayout, type Prose} from "./messages.js";
-import type {Stop} from "./navigation.js";
 import {
   activity,
   type ActivityLayout,
   type ActivityState,
-  type Call,
 } from "./presentation.js";
 import type {SelectionFrame} from "./selection.js";
+import type {Stop} from "./stops.js";
 
-function addMessage(
-  stops: Stop[],
-  block: Prose,
-  meta: MessageLayout,
-  top: number,
-  height: number,
-) {
-  const {role, owner: card, part} = block;
-  const {marker, end, actions} = meta;
-  if (block.first) {
-    const above = meta.spans[0]?.at ?? 0;
-    const below = height - above - 1;
-    const copy =
-      actions.length > 0
-        ? {actions: [...actions], end, above, below}
-        : undefined;
-    stops.push({
-      kind: "message",
-      role,
-      card,
-      part,
-      marker,
-      row: top + above,
-      copy,
-    });
-    return;
-  }
-  // Adjacent text parts share a single marker and inspection stop. Never
-  // collect another part across a tool call or a change of role.
-  const stop = stops.at(-1);
-  if (stop?.kind !== "message" || stop.card !== card || !stop.copy) return;
-  const head = stop.copy.actions[0];
-  const next = actions[0];
-  if (head?.label === "Markdown" && next?.label === "Markdown") {
-    stop.copy.actions[0] = {
-      label: "Markdown",
-      text: head.text + "\n\n" + next.text,
-    };
-  } else if (head?.label === "Markdown") stop.copy.actions.shift();
-  for (const action of actions) {
-    if (action.label !== "Markdown")
-      stop.copy.actions.push({
-        ...action,
-        offset: top - stop.row + (action.offset ?? 0),
-      });
-  }
-  stop.copy.below += height;
+// Adjacent parts share one stop. Local actions survive unsafe or invisible
+// parts, but only a complete run can supply whole-message Markdown.
+function messageStops(stops: Stop[]) {
+  let markdown: string | undefined;
+  return (
+    block: Prose,
+    meta: MessageLayout,
+    top: number,
+    height: number,
+    parent?: Stop,
+  ) => {
+    const {role, owner: card, part} = block;
+    const lastRow = top + height - 1;
+    let stop = stops.at(-1);
+    if (!height) {
+      markdown = undefined;
+      return;
+    }
+    if (
+      block.first ||
+      stop?.kind !== "message" ||
+      stop.card !== card ||
+      stop.role !== role ||
+      stop.lastRow + 1 !== top
+    ) {
+      const above = meta.spans[0]?.at ?? 0;
+      stop = {
+        kind: "message",
+        role,
+        card,
+        part,
+        parent,
+        marker: meta.marker,
+        row: top + above,
+        lastRow,
+        copy: {actions: [...meta.local], end: meta.end, above},
+      };
+      stops.push(stop);
+      markdown = block.first ? meta.markdown : undefined;
+    } else {
+      stop.lastRow = lastRow;
+      if (markdown !== undefined)
+        markdown =
+          meta.markdown === undefined
+            ? undefined
+            : markdown + "\n\n" + meta.markdown;
+      for (const action of meta.local)
+        stop.copy?.actions.push({
+          ...action,
+          offset: top - stop.row + (action.offset ?? 0),
+        });
+    }
+    if (!block.last || !stop.copy) return;
+    if (markdown !== undefined) {
+      stop.copy.message = {label: "Markdown", text: markdown};
+      stop.copy.actions.unshift(stop.copy.message);
+    }
+    if (stop.copy.actions.length === 0) stop.copy = undefined;
+  };
 }
 
 const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
@@ -101,14 +113,6 @@ export function nativeAnchor(
     )
       return {card, row};
     row += rows.length;
-  }
-}
-
-function assignParent(stops: Stop[], parent: Component) {
-  for (const stop of stops) {
-    if (stop.parent) continue;
-    stop.parent = parent;
-    stop.parentKind = "work";
   }
 }
 
@@ -160,9 +164,10 @@ function activityView(
         call.state !== "queued" &&
         !("view" in call) &&
         (work !== undefined ||
-          (!state.openCalls.has(call.card) && selected?.card !== call.card)),
+          (!state.folds.isOpen({kind: "call", card: call.card}) &&
+            selected?.card !== call.card)),
     );
-  const open = state.isOpen({kind: work ? "work" : "group", card: key});
+  const open = state.folds.isOpen({kind: work ? "work" : "group", card: key});
   if (reusable) {
     const previous = activitiesByCard.get(key);
     if (
@@ -203,6 +208,47 @@ function activityView(
   return {component, meta};
 }
 
+function addActivity(
+  stops: Stop[],
+  group: Extract<Group, {calls: Call[]}>,
+  meta: ActivityLayout,
+  top: number,
+  parent?: Stop,
+) {
+  const head = group.calls[0]?.card;
+  if (!head) return;
+  let root = parent;
+  if (meta.heading) {
+    const row = top + meta.heading.row;
+    root = {
+      kind: group.work ? "work" : "group",
+      card: group.work ?? head,
+      row,
+      lastRow: row + meta.heading.height - 1,
+      marker: 1,
+      progress: group.step,
+      copy: meta.heading.copy,
+      parent,
+    };
+
+    stops.push(root);
+  }
+  // Cached layouts contain only local indices. Resolve them against
+  // this frame, never against stops from a previous render.
+  const first = stops.length;
+  for (const [offset, {parentIndex, bodyRows, ...header}] of meta.headers) {
+    const row = top + offset;
+    stops.push({
+      kind: "call",
+      ...header,
+      row,
+      lastRow: row + bodyRows,
+      parent: parentIndex === undefined ? root : stops[first + parentIndex],
+    });
+  }
+  return root;
+}
+
 export function renderChat(
   view: Container,
   groups: Group[],
@@ -222,7 +268,7 @@ export function renderChat(
         focus?.kind === "message" &&
         focus.card === block.owner &&
         focus.part === block.part;
-      const meta: MessageLayout = {end: 0, actions: [], spans: []};
+      const meta: MessageLayout = {end: 0, local: [], spans: []};
       messages.set(index, meta);
       return message(block, theme, focused, meta);
     }
@@ -232,6 +278,7 @@ export function renderChat(
   });
   const rows = view.render(width);
   const stops: Stop[] = [];
+  const addMessage = messageStops(stops);
   const spans: SelectionFrame["spans"] = [];
   // Use the heights Pi measured, including native cards we don't project.
   const layout: unknown = view["childLines"];
@@ -239,16 +286,18 @@ export function renderChat(
     return {rows, stops, spans, width};
   const {parts} = layout;
   let top = 0;
+  let work: Stop | undefined;
   for (const [index, group] of groups.entries()) {
     const part = parts[index];
     if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
     const height = part.length;
-    const firstStop = stops.length;
+    const parent =
+      group.parent && work?.card === group.parent ? work : undefined;
     if ("other" in group) {
       const block = group.other;
       const meta = messages.get(index);
-      if (!("render" in block) && meta && height > 0) {
-        addMessage(stops, block, meta, top, height);
+      if (!("render" in block) && meta) {
+        addMessage(block, meta, top, height, parent);
         for (const span of meta.spans)
           spans.push({...span, owner: block.owner, at: top + span.at});
       } else {
@@ -261,28 +310,17 @@ export function renderChat(
             part: 0,
             card,
             row: top + 1,
+            lastRow: top + height - 1,
           });
       }
     } else {
-      const parent = group.calls[0]?.card;
       const meta = activities.get(index);
-      if (parent && meta) {
+      if (meta) {
         for (const span of meta.spans) spans.push({...span, at: top + span.at});
-        if (meta.headerRow !== undefined)
-          stops.push({
-            kind: group.work ? "work" : "group",
-            card: group.work ?? parent,
-            row: top + meta.headerRow,
-            marker: 1,
-            progress: group.step,
-            copy: meta.stepCopy,
-          });
-        for (const [offset, header] of meta.headers) {
-          stops.push({kind: "call", ...header, row: top + offset});
-        }
+        const root = addActivity(stops, group, meta, top, parent);
+        if (group.work) work = root;
       }
     }
-    if (group.parent) assignParent(stops.slice(firstStop), group.parent);
     top += height;
   }
   return {rows, stops, spans, width};

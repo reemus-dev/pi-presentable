@@ -14,8 +14,8 @@ import {
   Spacer,
   Text,
 } from "@earendil-works/pi-tui";
+import type {Call} from "./activity.js";
 import {markdownAction} from "./messages.js";
-import type {Call} from "./presentation.js";
 
 const Summary = Compile(
   Type.Object({

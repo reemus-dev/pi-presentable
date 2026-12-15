@@ -30,7 +30,8 @@ export type Prose = {
 export type MessageLayout = {
   marker?: number;
   end: number;
-  actions: CopyAction[];
+  markdown?: string;
+  local: CopyAction[];
   spans: Span[];
 };
 
@@ -38,7 +39,7 @@ export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
-export function proseWidth(role: Role, width: number) {
+function proseWidth(role: Role, width: number) {
   return role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
 }
 
@@ -72,6 +73,59 @@ const Renderer = Type.Object({
   renderToken: Type.Function([Token, Type.Number()], Type.Array(Type.String())),
 });
 const Native = Compile(Renderer);
+
+function cachedTokens(markdown: Markdown): unknown {
+  const ref: unknown = markdown["cachedTokens"];
+  return ref instanceof WeakRef ? ref.deref() : undefined;
+}
+
+const Paragraph = Compile(
+  Type.Object({
+    tokens: Type.Tuple([
+      Type.Object({
+        type: Type.Literal("paragraph"),
+        tokens: Type.Tuple([
+          Type.Object({type: Type.Literal("text"), raw: Type.String()}),
+        ]),
+      }),
+    ]),
+    source: Type.String(),
+  }),
+);
+const titles = new WeakMap<readonly string[], string>();
+
+// Read the transformed paragraph, not the provider payload. Keep structured,
+// multiline and multipart messages in their own selectable Markdown block.
+export function stepTitle(block: Prose, width: number) {
+  if (block.role !== "progress" || !block.first || !block.last) return;
+  const rows = block.markdown.render(
+    proseWidth(block.role, width) + 2 * block.padding,
+  );
+  const cached = titles.get(rows);
+  if (cached) return cached;
+  const parsed = cachedTokens(block.markdown);
+  if (!Paragraph.Check(parsed)) return;
+  const text = parsed.source.trim();
+  if (
+    !text ||
+    text.length > 160 ||
+    /[\p{Cc}\uFFF9-\uFFFB]/u.test(text) ||
+    text !== parsed.tokens[0].tokens[0].raw.trim()
+  )
+    return;
+  // Soft wrapping can remove a space or split a long identifier.
+  let offset = 0;
+  for (const row of rows) {
+    const part = stripTerminalSequences(row).trim();
+    if (!part) continue;
+    if (!text.startsWith(part, offset)) return;
+    offset += part.length;
+    while (text[offset] === " ") offset++;
+  }
+  if (offset !== text.length) return;
+  titles.set(rows, text);
+  return text;
+}
 
 // Projection creates new message wrappers every frame. Pi replaces its rendered
 // array on setText and invalidation, even when only streaming state changed.
@@ -278,8 +332,7 @@ export function markdownAction(
   const rendered = component.render(width);
   const cached = verified.get(rendered);
   if (cached) return cached;
-  const ref: unknown = component["cachedTokens"];
-  const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
+  const parsed = cachedTokens(component);
   if (!Parsed.Check(parsed)) return;
   const {source, tokens} = parsed;
   if (
@@ -362,7 +415,7 @@ function sources(
     blocks.set(token, part);
     row += count - 1;
   }
-  if (whole) meta.actions.push({label: "Markdown", text: source});
+  if (whole) meta.markdown = source;
   return blocks;
 }
 
@@ -530,13 +583,13 @@ function proseCopy(
   markdown: string | undefined,
   rows: string[],
   source: string | undefined,
-  actions: CopyAction[],
+  {local, markdown: whole}: MessageLayout,
   position: ReturnType<typeof placement>,
 ): Pick<Span, "markdown" | "inline"> {
   if (!markdown || token.type === "code") return {markdown};
   const quote = token.type === "blockquote";
-  if (quote && actions[0]?.text !== markdown)
-    actions.push({
+  if (quote && whole !== markdown)
+    local.push({
       label: "quoted Markdown",
       text: markdown,
       ...position,
@@ -559,7 +612,7 @@ function proseCopy(
     )
       continue;
     urls.add(url);
-    actions.push({label: "URL", text: url, ...position});
+    local.push({label: "URL", text: url, ...position});
   }
   const inline = inlineCode(token, source);
   const onlyCode = inline?.length === 1 && inline[0]?.raw === markdown;
@@ -638,15 +691,8 @@ function layout(
     }
     const {code, markdown, nested} = blocks.get(token) ?? {};
     const position = placement(block, lines.length);
-    if (code) meta.actions.push({label: "code", text: code, ...position});
-    const copy = proseCopy(
-      token,
-      markdown,
-      rows,
-      source,
-      meta.actions,
-      position,
-    );
+    if (code) meta.local.push({label: "code", text: code, ...position});
+    const copy = proseCopy(token, markdown, rows, source, meta, position);
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -662,7 +708,7 @@ function layout(
       renderer.theme.codeBlockIndent,
     );
     for (const command of commands) {
-      meta.actions.push({
+      meta.local.push({
         label: "code",
         text: command.source,
         offset: lines.length + command.at,
@@ -755,16 +801,15 @@ export function message(
       }
       // A resize can change only the wide column. Refresh Pi's weak token
       // cache if it was collected while its prose-width rows stayed valid.
-      let ref: unknown = markdown["cachedTokens"];
-      if (ref instanceof WeakRef && ref.deref() === undefined) {
+      let parsed = cachedTokens(markdown);
+      if (parsed === undefined) {
         markdown.invalidate();
         native = markdown.render(nativeWidth);
         if (native.length === 0) {
           return native;
         }
-        ref = markdown["cachedTokens"];
+        parsed = cachedTokens(markdown);
       }
-      const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
       const lines = layout(
         block,
         theme,

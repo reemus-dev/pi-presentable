@@ -4,15 +4,10 @@ import {
   CustomMessageComponent,
   SkillInvocationMessageComponent,
 } from "@earendil-works/pi-coding-agent";
-import {
-  Box,
-  type Component,
-  Spacer,
-  stripTerminalSequences,
-} from "@earendil-works/pi-tui";
-import {groupAdjacent} from "./conversation.js";
-import {PROGRESS_INDENT, type Prose, proseWidth} from "./messages.js";
-import type {ActivityState, Call} from "./presentation.js";
+import {Box, type Component, Spacer} from "@earendil-works/pi-tui";
+import type {Call} from "./activity.js";
+import type {Folds} from "./folds.js";
+import {PROGRESS_INDENT, type Prose, stepTitle} from "./messages.js";
 
 export type Group = (
   | {other: Component | Prose}
@@ -28,55 +23,6 @@ export class ThinkingBox extends Box {
   constructor(outputPad: number) {
     super(Math.max(0, PROGRESS_INDENT - outputPad), 0);
   }
-}
-
-const Paragraph = Compile(
-  Type.Object({
-    tokens: Type.Tuple([
-      Type.Object({
-        type: Type.Literal("paragraph"),
-        tokens: Type.Tuple([
-          Type.Object({type: Type.Literal("text"), raw: Type.String()}),
-        ]),
-      }),
-    ]),
-    source: Type.String(),
-  }),
-);
-const titles = new WeakMap<readonly string[], string>();
-
-// Read the transformed paragraph, not the provider payload. Keep structured,
-// multiline and multipart messages in their own selectable Markdown block.
-function title(block: Prose, width: number) {
-  if (block.role !== "progress" || !block.first || !block.last) return;
-  const rows = block.markdown.render(
-    proseWidth(block.role, width) + 2 * block.padding,
-  );
-  const cached = titles.get(rows);
-  if (cached) return cached;
-  const ref: unknown = block.markdown["cachedTokens"];
-  const parsed: unknown = ref instanceof WeakRef ? ref.deref() : undefined;
-  if (!Paragraph.Check(parsed)) return;
-  const text = parsed.source.trim();
-  if (
-    !text ||
-    text.length > 160 ||
-    /[\p{Cc}\uFFF9-\uFFFB]/u.test(text) ||
-    text !== parsed.tokens[0].tokens[0].raw.trim()
-  )
-    return;
-  // Soft wrapping can remove a space or split a long identifier.
-  let offset = 0;
-  for (const row of rows) {
-    const part = stripTerminalSequences(row).trim();
-    if (!part) continue;
-    if (!text.startsWith(part, offset)) return;
-    offset += part.length;
-    while (text[offset] === " ") offset++;
-  }
-  if (offset !== text.length) return;
-  titles.set(rows, text);
-  return text;
 }
 
 function prose(group: Group | undefined) {
@@ -110,57 +56,43 @@ export function requestOwner(group: Group | undefined) {
 
 export type Item = {call: Call} | {other: Component | Prose | {notice: Call}};
 
-export function groupReports(items: Item[]) {
+// Only a verified title limits a run to its own assistant message.
+// Notices end the run even when a turn-end report belongs to it.
+function steps(items: Item[], width: number) {
   const groups: Group[] = [];
-  for (const group of groupAdjacent(items)) {
-    if ("calls" in group) {
-      // A sentence can describe only calls in its own assistant message.
-      // Untitled runs may still group across adjacent messages.
-      const prior = groups.at(-1);
-      const owner = group.calls[0]?.owner;
-      const titled =
-        prior &&
-        "other" in prior &&
-        "role" in prior.other &&
-        prior.other.role === "progress" &&
-        prior.other.owner === owner;
-      const split = titled
-        ? group.calls.findIndex((call) => call.owner !== owner)
-        : -1;
-      if (split > 0)
-        groups.push(
-          {calls: group.calls.slice(0, split)},
-          {calls: group.calls.slice(split)},
-        );
-      else groups.push(group);
+  for (const item of items) {
+    const prior = groups.at(-1);
+    const run =
+      prior && "calls" in prior && prior.calls.at(-1)?.verb !== "Notice"
+        ? prior
+        : undefined;
+    if ("call" in item) {
+      const {call} = item;
+      if (run && (!run.step || run.step.owner === call.owner)) {
+        run.calls.push(call);
+        continue;
+      }
+      const block = prose(prior);
+      const title =
+        block && block.owner === call.owner
+          ? stepTitle(block, width)
+          : undefined;
+      if (block && title) {
+        groups.pop();
+        groups.push({
+          calls: [call],
+          step: {title, owner: block.owner, part: block.part},
+        });
+      } else groups.push({calls: [call]});
       continue;
     }
-    if ("render" in group.other || "markdown" in group.other) {
-      groups.push({other: group.other});
-      continue;
-    }
-    const {notice: report} = group.other;
-    const previous = groups.at(-1);
-    if (
-      report.checks === "turn_end" &&
-      previous &&
-      "calls" in previous &&
-      previous.calls.at(-1)?.verb !== "Notice"
-    )
-      previous.calls.push(report);
-    else groups.push({calls: [report]});
+    const {other} = item;
+    if ("render" in other || "markdown" in other) groups.push({other});
+    else if (run && other.notice.checks === "turn_end")
+      run.calls.push(other.notice);
+    else groups.push({calls: [other.notice]});
   }
   return groups;
-}
-
-function joinStep(groups: Group[], group: Group, width: number) {
-  if (!("calls" in group)) return;
-  const block = prose(groups.at(-1));
-  if (!block || group.calls[0]?.owner !== block.owner) return;
-  const step = title(block, width);
-  if (!step) return;
-  groups.pop();
-  group.step = {title: step, owner: block.owner, part: block.part};
 }
 
 // Keep standalone notices in the transcript even when Work is closed.
@@ -180,7 +112,7 @@ function standalone(group: Group | undefined) {
 function collect(
   groups: Group[],
   start: number,
-  state: ActivityState,
+  folds: Folds,
   reading?: Component,
 ) {
   const calls: Call[] = [];
@@ -202,7 +134,10 @@ function collect(
     for (const call of child.calls) {
       if (call.milestone || (call.state !== "done" && call.state !== "failed"))
         return;
-      if (call.card === reading || state.openCalls.has(call.card))
+      if (
+        call.card === reading ||
+        folds.isOpen({kind: "call", card: call.card})
+      )
         inspected = true;
       calls.push(call);
     }
@@ -215,24 +150,18 @@ function foldExchange(
   groups: Group[],
   start: number,
   latest: boolean,
-  state: ActivityState,
+  folds: Folds,
   all: boolean,
   reading?: Component,
 ) {
   const work = requestOwner(groups[start]);
   if (!work) return;
-  const content = collect(groups, start, state, reading);
+  const content = collect(groups, start, folds, reading);
   if (!content) return;
   const {calls, inspected} = content;
-  // Explicit folds win over defaults. A new exchange exists only once Pi
-  // actually renders the next request, never while a follow-up is queued.
-  if (!state.seenWork.has(work)) {
-    if (latest || inspected || reading === work) state.openWork.add(work);
-    else state.openWork.delete(work);
-    if (!latest) state.seenWork.add(work);
-  }
+  const open = folds.settle(work, latest, inspected || reading === work);
   const heading = {work, calls};
-  if (all || state.openWork.has(work)) {
+  if (all || open) {
     // Leading notices, including attachment previews, stay with the request.
     let at = start + 1;
     while (standalone(groups[at])) at++;
@@ -254,12 +183,14 @@ function foldExchange(
 }
 
 export function exchanges(
-  groups: Group[],
+  items: Item[],
   width: number,
-  state: ActivityState,
+  folds: Folds | undefined,
   all: boolean,
   reading?: Component,
 ) {
+  const groups = steps(items, width);
+  if (!folds) return groups;
   const result: Group[] = [];
   const latest = groups.findLastIndex(requestOwner);
   let start = -1;
@@ -267,12 +198,11 @@ export function exchanges(
     const block = prose(group);
     if (requestOwner(group)) start = result.length;
     else if (block && block.role !== "progress") {
-      if (start >= 0 && block.completeReply && state.conversation) {
-        foldExchange(result, start, index > latest, state, all, reading);
+      if (start >= 0 && block.completeReply) {
+        foldExchange(result, start, index > latest, folds, all, reading);
       }
       start = -1;
     }
-    joinStep(result, group, width);
     result.push(group);
   }
   return result;

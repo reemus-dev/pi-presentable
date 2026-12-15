@@ -18,9 +18,10 @@ import {
   Text,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
+import type {Body, Call} from "./activity.js";
 import type {CopyAction} from "./copy.js";
 import {markdownAction, type Prose} from "./messages.js";
-import type {Body, Call} from "./presentation.js";
+import type {CardFields} from "./projection.js";
 import {questionReceipt} from "./questions.js";
 
 // Pi exports CustomMessageComponent but not its session-entry counterpart.
@@ -64,22 +65,6 @@ export function failureLine(error: string, bash = false) {
       ? last
       : text.split("\n", 1)[0];
   if (line) return truncateToWidth(line.replaceAll(/\s+/gu, " "), 160, "…");
-}
-
-export function stockOutcome(
-  state: Call["state"],
-  error: string | undefined,
-  bash: boolean,
-  timeout: unknown,
-): Pick<Call, "state" | "failure" | "timeout"> {
-  const outcome: Pick<Call, "state" | "failure" | "timeout"> = {state};
-  if (bash && typeof timeout === "number") outcome.timeout = timeout;
-  if (state === "failed" && error) {
-    if (bash && /(?:^|\n\n)Command aborted$/u.test(error))
-      outcome.state = "cancelled";
-    else outcome.failure = failureLine(error, bash);
-  }
-  return outcome;
 }
 
 export function expand(
@@ -495,24 +480,16 @@ export function nativeCall(
   card: ToolExecutionComponent,
   name: string,
   state: Call["state"],
-  displayName?: string,
+  definition: CardFields["toolDefinition"],
 ): Call | undefined {
   const tool = plain(name)?.trim() ?? "";
-  const rawLabel = plain(displayName ?? "")?.trim() || tool || "Tool";
+  const rawLabel = plain(definition?.label ?? "")?.trim() || tool || "Tool";
   const label = readable(rawLabel);
   const names = [tool, rawLabel, label];
   // Pi mounts its compact fallback Text directly, without caching a call
   // component. Leave a failed custom renderer's fallback entirely to Pi.
-  const definition: unknown = card["toolDefinition"];
-  const defined = definition !== null && typeof definition === "object";
-  const customCall =
-    defined &&
-    "renderCall" in definition &&
-    definition.renderCall !== undefined;
-  const customResult =
-    defined &&
-    "renderResult" in definition &&
-    definition.renderResult !== undefined;
+  const customCall = definition?.renderCall !== undefined;
+  const customResult = definition?.renderResult !== undefined;
   function currentParts() {
     if (customCall && card["callRendererComponent"] === undefined) return;
     if (

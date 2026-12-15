@@ -8,8 +8,8 @@ import {
   type TuiAltScreen,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import {locate, type Stop} from "./navigation.js";
-import type {ActivityState} from "./presentation.js";
+import type {Folds} from "./folds.js";
+import {locate, ownerAt, type Stop} from "./stops.js";
 
 // Search uses Pi's rendered lines and Pi's own matching, never raw payloads.
 // On exit, keep only the selected result's path open in addition to prior folds.
@@ -23,7 +23,7 @@ const Search = Compile(
 const Match = Compile(
   Type.Object({segments: Type.Array(Type.Object({row: Type.Integer()}))}),
 );
-export function searchSession(tui: TuiAltScreen, state: ActivityState) {
+export function searchSession(tui: TuiAltScreen, folds: Folds) {
   let active: unknown;
   return (stops: Stop[]) => {
     const search: unknown = tui["activeSearch"];
@@ -38,38 +38,32 @@ export function searchSession(tui: TuiAltScreen, state: ActivityState) {
     if (search === undefined && Search.Check(previous)) {
       const match = previous.matches[previous.selectedIndex];
       const row = Match.Check(match) ? match.segments[0]?.row : undefined;
-      if (row !== undefined) revealMatch(stops, state, row);
+      if (row !== undefined) revealMatch(stops, folds, row);
     }
     return searching;
   };
 }
 
-function revealMatch(stops: Stop[], state: ActivityState, row: number) {
-  let stop = stops.findLast((item) => item.row <= row);
-  while (stop) {
-    if (stop.kind === "work") {
-      state.seenWork.add(stop.card);
-      state.openWork.add(stop.card);
-    } else if (stop.kind === "group") state.closedGroups.delete(stop.card);
-    else if (stop.kind === "call" && stop.row < row)
-      state.openCalls.add(stop.card);
-    const {parent, parentKind} = stop;
-    stop =
-      parent &&
-      stops.find((item) => item.card === parent && item.kind === parentKind);
+function revealMatch(stops: Stop[], folds: Folds, row: number) {
+  const owner = ownerAt(stops, row);
+  if (!owner) return;
+  // A call header is visible without its result. Its parents still need to open.
+  if (owner.kind !== "message" && (owner.kind !== "call" || row > owner.row))
+    folds.reveal(owner);
+  for (let parent = owner.parent; parent; parent = parent.parent) {
+    if (parent.kind !== "message") folds.reveal(parent);
   }
 }
 
 export function keepReadingOpen(
   stops: Stop[],
   anchor: Stop | undefined,
-  state: ActivityState,
+  folds: Folds,
 ) {
   if (!anchor) return;
   const request = requestAt(stops, anchor.row);
   if (!request || request === anchor) return;
-  state.openWork.add(request.card);
-  state.seenWork.add(request.card);
+  folds.reveal({kind: "work", card: request.card});
 }
 
 function requestAt(stops: Stop[], row: number) {

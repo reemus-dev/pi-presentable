@@ -8,9 +8,9 @@ import {
   TuiAltScreen,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type {Stop} from "./navigation.js";
 import {observeFocus} from "./orientation.js";
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
+import type {Stop} from "./stops.js";
 
 const Point = Type.Object({
   scrollView: Type.Unknown(),

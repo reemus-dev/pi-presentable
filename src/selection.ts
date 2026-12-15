@@ -228,11 +228,9 @@ function blockPieces(
     span.kind === "table" && visible[0]?.text.startsWith("┌") === true;
   const matched = matchRows(visible, span);
   const rows = matched ?? visible;
-  if (span.markdown && covered(rows, table, span.kind === "code", columns)) {
-    if (span.kind !== "code") return [{text: span.markdown}];
-    if (matched && span.source)
-      return [{text: span.markdown, code: span.source.replace(/\n+$/u, "")}];
-  }
+  if (span.kind === "code") return codePieces(rows, matched && span, columns);
+  if (span.markdown && covered(rows, table, false, columns))
+    return [{text: span.markdown}];
   const parts = fragments(span, rows, visible, table, columns);
   if (!matched || !span.inline || !span.source) return parts;
   return inlinePieces(span.source, span.inline, parts);
@@ -309,18 +307,31 @@ function nestedPieces(
   rows: Row[],
   columns: (i: number) => Columns | undefined,
 ) {
-  const {at, markdown, source} = code;
+  const {at, source} = code;
   if (!code.columns.some((_, i) => columns(at + i))) return;
   const visible = code.columns.map((left, i) => {
     const row = rows[at + i];
     return {left, text: row ? row.text.slice(left - row.left) : ""};
   });
   const body = matchRows(visible, {source, kind: "code"});
-  if (!body) return;
-  if (covered(body, false, true, (i) => columns(at + i)))
-    return [{text: markdown, code: source.replace(/\n+$/u, "")}];
-  return body.flatMap((row, i) => {
-    const range = columns(at + i);
+  if (body) return codePieces(body, code, (i) => columns(at + i));
+}
+
+function codePieces(
+  rows: Row[],
+  verified: Pick<Span, "markdown" | "source"> | undefined,
+  columns: (i: number) => Columns | undefined,
+): Piece[] {
+  if (
+    verified?.markdown &&
+    verified.source &&
+    covered(rows, false, true, columns)
+  )
+    return [
+      {text: verified.markdown, code: verified.source.replace(/\n+$/u, "")},
+    ];
+  return rows.flatMap((row, i) => {
+    const range = columns(i);
     return range ? [{text: fragment(row, range), before: row.before}] : [];
   });
 }

@@ -11,7 +11,7 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type {Stop} from "./navigation.js";
+import {ownerAt, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
 export type CopyAction = {
@@ -34,9 +34,9 @@ export type CopyAction = {
 };
 export type CopyArea = {
   actions: CopyAction[];
+  message?: CopyAction;
   end: number;
   above: number;
-  below: number;
 };
 
 const Details = Compile(
@@ -164,19 +164,11 @@ function contains(hit: Hit, point: Point) {
   );
 }
 
-// Stops are in document order. The next stop can own the padding just
-// above its marker; otherwise the preceding stop owns the content row.
 function target(stops: Stop[], row: number) {
-  let low = 0;
-  let high = stops.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    const stop = stops[mid];
-    if (!stop) return;
-    if (row < stop.row - (stop.copy?.above ?? 0)) high = mid;
-    else if (row > stop.row + (stop.copy?.below ?? 0)) low = mid + 1;
-    else return stop.copy ? stop : undefined;
-  }
+  const stop = ownerAt(stops, row);
+  if (!stop?.copy || stop.copy.actions.length === 0) return;
+  // A tool action belongs to the header, not its expanded result.
+  if (stop.kind !== "call" || row === stop.row) return stop;
 }
 
 function sameAction(hit: Hit, stop: Stop | undefined) {
@@ -260,7 +252,7 @@ export function copyControls(
     return {handled: true, render: true};
   }
 
-  function slotsFor(stop: Stop, actions: CopyAction[]) {
+  function slotsFor(stop: Stop, {actions, message}: CopyArea) {
     const slots = new Map<number, CopyAction[]>();
     // Actions follow their content rows. Skip offscreen blocks even in a
     // single reply with a long list of links or code samples.
@@ -274,8 +266,7 @@ export function copyControls(
     }
     for (let i = low; i < actions.length; i++) {
       const action = actions[i];
-      if (!action) continue;
-      if (stop.kind === "message" && action.label === "Markdown") continue;
+      if (!action || action === message) continue;
       const y =
         (action.offset ?? 0) - start - Number(action.paddingAbove === true);
       if (y < 0) continue;
@@ -295,7 +286,7 @@ export function copyControls(
     choice: number,
   ) {
     if (!stop.copy) return;
-    const {actions, end, above, below} = stop.copy;
+    const {actions, end, above} = stop.copy;
     function paintRow(
       y: number,
       line: string,
@@ -336,13 +327,13 @@ export function copyControls(
       return true;
     }
 
-    const slots = slotsFor(stop, actions);
-    let message =
-      stop.kind === "message" && actions[0]?.label === "Markdown"
-        ? actions[0]
-        : undefined;
+    const slots = slotsFor(stop, stop.copy);
+    let message = stop.copy.message;
     const row = stop.row - view.scrollTop;
-    const bottom = Math.min(view.viewportHeight - 1, row + below);
+    const bottom =
+      stop.kind === "call"
+        ? row
+        : Math.min(view.viewportHeight - 1, stop.lastRow - view.scrollTop);
     const padding =
       stop.kind === "message" && stop.role === "progress" ? 0 : above;
     for (let y = Math.max(0, row - padding); y <= bottom; y++) {
@@ -368,7 +359,7 @@ export function copyControls(
     const row = focus.row - view.scrollTop;
     const bottom = Math.min(
       view.viewportHeight - 1,
-      row + (focus.bodyRows ?? focus.copy?.below ?? 0),
+      focus.lastRow - view.scrollTop,
     );
     const bar = theme.fg("accent", "▎");
     for (let y = Math.max(0, row); y <= bottom; y++) {

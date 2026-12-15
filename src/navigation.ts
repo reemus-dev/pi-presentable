@@ -1,6 +1,5 @@
 import {CustomEditor, type Theme} from "@earendil-works/pi-coding-agent";
 import {
-  type Component,
   Container,
   decodePrintableKey,
   getKeybindings,
@@ -14,43 +13,9 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type {Role} from "./conversation.js";
-import {type CopyArea, copyControls} from "./copy.js";
-import type {ActivityState, Header} from "./presentation.js";
-
-// A group's first card also owns the first call. Keep their stops distinct.
-type Target =
-  | Header
-  | {kind: "message"; card: Component; part: number; role: Role};
-export type Stop = Target & {
-  row: number;
-  parent?: Component;
-  parentKind?: Header["kind"];
-  marker?: number;
-  progress?: {owner: Component; part: number};
-  bodyRows?: number;
-  expandable?: boolean;
-  copy?: CopyArea;
-};
-
-export function locate(stops: Stop[], target: Target) {
-  return stops.find((item) => {
-    // A streaming paragraph can become the title of its first tool group.
-    if (target.kind === "message") {
-      if (item.kind === "group")
-        return (
-          item.progress?.owner === target.card &&
-          item.progress.part === target.part
-        );
-      return (
-        item.kind === "message" &&
-        item.card === target.card &&
-        item.part === target.part
-      );
-    }
-    return item.card === target.card && item.kind === target.kind;
-  });
-}
+import {copyControls} from "./copy.js";
+import type {ActivityState} from "./presentation.js";
+import {locate, type Stop} from "./stops.js";
 
 type Frame = {stops: Stop[]; top: number};
 
@@ -68,14 +33,14 @@ function growingHeader(
     if (
       old.row >= before.top + viewportHeight ||
       old.kind !== "call" ||
-      !state.openCalls.has(old.card)
+      !state.folds.isOpen(old)
     )
       continue;
     const header = locate(after.stops, old);
     if (
       header &&
       header.row < after.top &&
-      (header.bodyRows ?? 0) > (old.bodyRows ?? 0)
+      header.lastRow - header.row > old.lastRow - old.row
     )
       return header;
   }
@@ -93,8 +58,8 @@ function openResult(
     (stop) =>
       stop.kind === "call" &&
       stop.row < bottom &&
-      stop.row + (stop.bodyRows ?? 0) >= top &&
-      state.openCalls.has(stop.card),
+      stop.lastRow >= top &&
+      state.folds.isOpen(stop),
   );
 }
 
@@ -113,19 +78,9 @@ function borderHint(
   };
 }
 
-function isChild(stop: Stop, parent: Stop) {
-  return (
-    stop.parent === parent.card && (stop.parentKind ?? "group") === parent.kind
-  );
-}
-
-function parentOf(stops: Stop[], stop: Stop) {
-  return stops.find((item) => isChild(stop, item));
-}
-
 // A fold can remove several levels at once. Only the old frame still
 // contains the chain up to the nearest surviving header.
-function survivingStop(previous: Stop[], next: Stop[], stop: Stop) {
+function survivingStop(next: Stop[], stop: Stop) {
   let candidate: Stop | undefined = stop;
   while (candidate) {
     const item = locate(next, candidate);
@@ -136,13 +91,13 @@ function survivingStop(previous: Stop[], next: Stop[], stop: Stop) {
         (entry) => entry.kind === "message" && entry.card === card,
       );
     }
-    candidate = parentOf(previous, candidate);
+    candidate = candidate.parent;
   }
 }
 
-function readingOwner(stops: Stop[], stop: Stop | undefined) {
+function readingOwner(stop: Stop | undefined) {
   let item = stop;
-  while (item?.parent) item = parentOf(stops, item);
+  while (item?.parent) item = item.parent;
   return item?.card;
 }
 
@@ -152,16 +107,16 @@ function isTurn(stop: Stop) {
   );
 }
 
+export function currentEditor(tui: TuiAltScreen) {
+  const dock = tui.children[4];
+  const editor = dock instanceof Container ? dock.children[0] : undefined;
+  if (editor instanceof CustomEditor) return editor;
+}
+
 function draftEditor(tui: TuiAltScreen) {
   if (tui.mode !== "fullscreen") return;
-  const dock = tui.children[4];
-  const editor = tui.getFocusedComponent();
-  if (
-    dock instanceof Container &&
-    dock.children[0] === editor &&
-    editor instanceof CustomEditor
-  )
-    return editor;
+  const editor = currentEditor(tui);
+  if (editor === tui.getFocusedComponent()) return editor;
 }
 
 function bound(data: string, prefix = "") {
@@ -311,7 +266,7 @@ export function navigation(
       return;
     }
     const all = expandAll();
-    const open = all || state.isOpen(stop);
+    const open = all || state.folds.isOpen(stop);
     if (
       stop.expandable !== false &&
       !all &&
@@ -323,9 +278,9 @@ export function navigation(
       // new list of visible children, not the one before the fold.
       tui.renderNow();
     } else if (key === "left") {
-      select(parentOf(stops, stop) ?? stop);
+      select(stop.parent ?? stop);
     } else if (key === "right") {
-      select(stops.find((item) => isChild(item, stop)) ?? stop);
+      select(stops.find((item) => item.parent === stop) ?? stop);
     }
   }
 
@@ -411,9 +366,9 @@ export function navigation(
     view.scrollTo(Math.max(row + below - room, Math.min(top, first)));
   }
 
-  function reconcile(previous: Stop[]) {
+  function reconcile() {
     if (!inspecting) return;
-    const target = focus && survivingStop(previous, stops, focus);
+    const target = focus && survivingStop(stops, focus);
     const moved = target?.card !== focus?.card || target?.kind !== focus?.kind;
     focus = target ?? stops.find(visible) ?? stops[0];
     if (moved || !focus?.copy?.actions[choice]) choice = 0;
@@ -431,13 +386,8 @@ export function navigation(
     );
   }
 
-  function restorePosition(
-    previous: Stop[],
-    anchor: Stop,
-    previousRow: number,
-    top: number,
-  ) {
-    const item = survivingStop(previous, stops, anchor);
+  function restorePosition(anchor: Stop, previousRow: number, top: number) {
+    const item = survivingStop(stops, anchor);
     if (!item) return;
     const offset = Math.min(
       previousRow - top,
@@ -466,14 +416,13 @@ export function navigation(
       const hold = !wasFollowing || (pinned && anchor === focus);
       const previous = stops;
       stops = next;
-      reconcile(previous);
+      reconcile();
       const change = state.changed;
       state.changed = undefined;
       const target = change ? locate(stops, change) : undefined;
       if (target) show(target, height, top, true);
       else if (focus && reveal) show(focus, height, top, false);
-      else if (anchor && hold)
-        restorePosition(previous, anchor, previousRow, top);
+      else if (anchor && hold) restorePosition(anchor, previousRow, top);
       else if (wasFollowing && view.scrollTop > top) {
         const header = growingHeader(
           {stops: previous, top},
@@ -543,7 +492,7 @@ export function navigation(
       const result = isFollowingEnd
         ? openResult(stops, scrollTop, viewportHeight, state)
         : anchorAt(scrollTop, viewportHeight);
-      return readingOwner(stops, focus ?? result);
+      return readingOwner(focus ?? result);
     },
     get focus() {
       return focus;
