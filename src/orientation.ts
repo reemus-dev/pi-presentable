@@ -1,9 +1,6 @@
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
-import {
-  SkillInvocationMessageComponent,
-  type Theme,
-} from "@earendil-works/pi-coding-agent";
+import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   compositeTuiLine,
   type ScrollView,
@@ -61,27 +58,6 @@ function revealMatch(stops: Stop[], state: ActivityState, row: number) {
       parent &&
       stops.find((item) => item.card === parent && item.kind === parentKind);
   }
-}
-
-type Rendered = {rows: readonly string[]; top: number; width: number};
-
-export function requestLabel(
-  rendered: Rendered | undefined,
-  stop: Stop | undefined,
-) {
-  if (!stop || !rendered) return "";
-  const index = stop.row - rendered.top;
-  const line = (at: number) =>
-    stripTerminalSequences(rendered.rows[at] ?? "")
-      .replaceAll(/\p{Cc}/gu, "")
-      .trim();
-  const heading = line(index);
-  if (stop.card instanceof SkillInvocationMessageComponent) {
-    // Expanded cards move the visible skill name onto the next line.
-    if (heading === "[skill]") return `${heading} ${line(index + 1)}`;
-    return heading.replace(/ \([^()]* to expand\)$/u, "");
-  }
-  return heading.replace(/^❯\s*/u, "");
 }
 
 export function keepReadingOpen(

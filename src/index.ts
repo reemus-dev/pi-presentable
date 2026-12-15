@@ -1,12 +1,9 @@
 import {
   type ExtensionAPI,
   type ExtensionContext,
-  getSelectListTheme,
   VERSION,
 } from "@earendil-works/pi-coding-agent";
-import {SelectList} from "@earendil-works/pi-tui";
 import {identifyCodemode} from "./codemode.js";
-import {Picker} from "./outline.js";
 import {mount, SUPPORTED_PI} from "./transcript.js";
 
 export default function presentable(pi: ExtensionAPI) {
@@ -105,44 +102,29 @@ export default function presentable(pi: ExtensionAPI) {
     enable(ctx);
   });
 
-  const commands = [
-    {value: "outline", label: "Outline · requests and changes"},
+  const views = [
     {value: "conversation", label: "Conversation · fold completed work"},
     {value: "activity", label: "Activity · keep work open"},
-    {value: "native", label: "Native · use Pi’s transcript"},
+    {value: "native", label: "Native · turn Presentable off"},
   ];
   pi.registerCommand("presentable", {
-    description: "Browse the outline or choose a transcript view",
+    description: "Choose a transcript view",
     getArgumentCompletions(prefix) {
-      return commands.filter(({value}) => value.startsWith(prefix));
+      return views.filter(({value}) => value.startsWith(prefix));
     },
     async handler(args, ctx) {
       if (ctx.mode !== "tui") return;
       let mode = args.trim();
       if (!mode) {
         const active = view?.mode ?? "native";
-        const selected = await ctx.ui.custom<string | null>(
-          (_tui, theme, _keys, done) => {
-            const list = new SelectList(
-              commands
-                .filter(({value}) => value !== "outline" || active !== "native")
-                .map(({value, label}) => ({
-                  value,
-                  label: (value === active ? "✓ " : "  ") + label,
-                })),
-              commands.length,
-              getSelectListTheme(),
-            );
-            list.onSelect = ({value}) => done(value);
-            list.onCancel = () => done(null);
-            return new Picker(
-              list,
-              theme.fg("muted", "  Presentable · Enter choose · Esc close"),
-            );
-          },
+        const options = views.map(({value, label}) =>
+          value === active ? `✓ ${label}` : `  ${label}`,
         );
-        if (!selected) return;
-        mode = selected;
+        const selected = await ctx.ui.select("Presentable", options);
+        if (selected === undefined) return;
+        const choice = views[options.indexOf(selected)];
+        if (!choice) return;
+        mode = choice.value;
       }
       if (mode === "conversation" || mode === "activity") {
         settle = mode === "conversation";
@@ -151,16 +133,8 @@ export default function presentable(pi: ExtensionAPI) {
       } else if (mode === "native") {
         view?.disable();
         ctx.ui.setWidget(key, undefined);
-      } else if (mode === "outline") {
-        if (!view || view.mode === "native") {
-          ctx.ui.notify("Choose Conversation or Activity in fullscreen first.");
-          return;
-        }
-        await view.outline(ctx.ui);
       } else {
-        ctx.ui.notify(
-          "Use /presentable [outline | conversation | activity | native]",
-        );
+        ctx.ui.notify("Use /presentable [conversation | activity | native]");
       }
     },
   });

@@ -19,14 +19,16 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type {CopyAction} from "./copy.js";
-import {markdownAction} from "./messages.js";
+import {markdownAction, type Prose} from "./messages.js";
 import type {Body, Call} from "./presentation.js";
 import {questionReceipt} from "./questions.js";
 
 // Pi exports CustomMessageComponent but not its session-entry counterpart.
+const Metadata = Type.Object({customType: Type.String()});
+const NoticeMetadata = Compile(Metadata);
 const Entry = Compile(
   Type.Object({
-    entry: Type.Object({customType: Type.String()}),
+    entry: Metadata,
     customComponent: Type.Unknown(),
     _expanded: Type.Boolean(),
     setExpanded: Type.Function([Type.Boolean()], Type.Void()),
@@ -395,7 +397,35 @@ function noticeStatus(name: string, metadata: object, summary: string) {
   } as const;
 }
 
-export function notice(component: Component): Call | undefined {
+const PasterPreview = Compile(
+  Type.Object({
+    customType: Type.Literal("paster-preview"),
+    details: Type.Object({
+      placeholders: Type.Array(
+        Type.String({pattern: "^\\[#image [0-9]+\\]$"}),
+        {minItems: 1},
+      ),
+    }),
+  }),
+);
+
+// Queued previews can arrive separately. Match references only on the
+// adjacent request, never search backwards or reconstruct the images.
+function attachedImages(metadata: unknown, prior?: Prose) {
+  if (prior?.role !== "user" || !PasterPreview.Check(metadata)) return;
+  const text: unknown = prior.markdown["text"];
+  const {placeholders} = metadata.details;
+  if (
+    typeof text !== "string" ||
+    !placeholders.every((key) => text.includes(key))
+  )
+    return;
+  return placeholders.length === 1
+    ? "1 attached image"
+    : `${placeholders.length} attached images`;
+}
+
+export function notice(component: Component, prior?: Prose): Call | undefined {
   if (
     !(component instanceof Container) ||
     component.children.length !== 2 ||
@@ -403,29 +433,30 @@ export function notice(component: Component): Call | undefined {
   )
     return;
   const message = component instanceof CustomMessageComponent;
-  // Missing, declining and throwing renderers all mount Pi's default box.
-  if (message && component["customComponent"] !== component.children[1]) return;
   if (!message && !Entry.Check(component)) return;
   const metadata: unknown = message ? component["message"] : component.entry;
+  if (!NoticeMetadata.Check(metadata)) return;
+  const attachment = message ? attachedImages(metadata, prior) : undefined;
+  // Reopened previews can have only Pi's fallback box. Leave other missing,
+  // declining or throwing renderers entirely native.
   if (
-    metadata === null ||
-    typeof metadata !== "object" ||
-    !("customType" in metadata)
+    message &&
+    !attachment &&
+    component["customComponent"] !== component.children[1]
   )
     return;
-  const type = metadata.customType;
-  if (typeof type !== "string") return;
-  const name = plain(type)?.trim();
+  const name = plain(metadata.customType)?.trim();
   if (!name) return;
   const parts = noticeParts(component);
   if (parts.some((part) => part instanceof Image)) return;
   const label = readable(name);
   const names = [name, label];
-  const summary = compose(parts, names, false).target;
+  const summary = attachment ? "" : compose(parts, names, false).target;
   const {failed, ...status} = noticeStatus(name, metadata, summary);
   return {
     card: component,
-    label,
+    label: attachment ?? label,
+    attachment: !!attachment,
     ...status,
     verb: "Notice",
     state: failed ? "failed" : "done",
@@ -438,6 +469,7 @@ export function notice(component: Component): Call | undefined {
         component.setExpanded(false);
       if (open && !component.children[1] && expandedHere.delete(component))
         component.setExpanded(false);
+      if (attachment) return compose(component.children.slice(1), [], open);
       const current = noticeParts(component);
       const report =
         name === "filehooks" ? hookReport(summary, current) : undefined;

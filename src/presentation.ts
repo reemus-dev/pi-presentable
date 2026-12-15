@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {type Activity, groupTitle} from "./conversation.js";
 import {buttonWidth, type CopyAction, type CopyArea} from "./copy.js";
+import {readingInset} from "./messages.js";
 import type {Stop} from "./navigation.js";
 import type {Span} from "./selection.js";
 import {fill, surfaces} from "./surfaces.js";
@@ -51,6 +52,7 @@ export type Call = Activity & {
   note?: string;
   nestedFailures?: number;
   milestone?: boolean;
+  attachment?: boolean;
   checks?: "turn_end" | "agent_before_settle";
   children?: () => Call[];
 } & (Body | {view: (open: boolean, expandedHere: WeakSet<Component>) => Body});
@@ -86,7 +88,7 @@ function plain(text: string) {
     .trim();
 }
 
-export function compactTarget(
+function compactTarget(
   verb: Activity["verb"],
   text: string,
   room: number,
@@ -291,7 +293,6 @@ function groupTotals(
 export type Header = {kind: "work" | "group" | "call"; card: Component};
 export type ActivityLayout = {
   headerRow?: number;
-  headerMarker?: number;
   stepCopy?: CopyArea;
   headers: Map<
     number,
@@ -307,8 +308,11 @@ export type ActivityLayout = {
   >;
   spans: (Span & {owner: Component})[];
 };
-type Guide = {target: Header; column: number; at: number; end: number};
-type Hover = Header | {kind: "guide"; root: Header; guide: Guide};
+type Hover = Header | {kind: "guide" | "attachment"; card: Component};
+
+function headerKind(kind: Hover["kind"]) {
+  return kind === "guide" || kind === "attachment" ? "call" : kind;
+}
 
 type FoldedRow = {
   inputs: readonly unknown[];
@@ -319,7 +323,6 @@ export class ActivityState {
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Hover | undefined;
   conversation = true;
-  discovered = false;
   prompt = false;
   readonly seenWork = new WeakSet<Component>();
   readonly openWork = new WeakSet<Component>();
@@ -339,7 +342,6 @@ export class ActivityState {
   }
 
   toggle(header: Header) {
-    this.discovered = true;
     if (header.kind === "work") this.seenWork.add(header.card);
     const set = this.folds(header.kind);
     if (!set.delete(header.card)) set.add(header.card);
@@ -415,18 +417,17 @@ function preview(call: Call, expanded: boolean, raw: string, target: string) {
 function highlightGuide(
   screen: string[],
   theme: Theme,
-  guide: Guide,
-  origin: number,
+  stop: Stop,
+  top: number,
   height: number,
   width: number,
 ) {
-  const {column, at, end} = guide;
+  const column = stop.marker;
+  if (column === undefined || stop.bodyRows === undefined) return;
+  const at = stop.row + 1 - top;
+  const end = Math.min(height, at + stop.bodyRows);
   const bar = theme.fg("accent", "│");
-  for (
-    let y = Math.max(0, origin + at);
-    y < Math.min(height, origin + end);
-    y++
-  ) {
+  for (let y = Math.max(0, at); y < end; y++) {
     const line = screen[y];
     if (line && stripTerminalSequences(sliceByColumn(line, column, 1)) === "│")
       screen[y] = compositeTuiLine(line, bar, column, 1, width);
@@ -444,22 +445,27 @@ export function paintHover(
   const hover = state.hover;
   if (!hover) return;
   const {scrollTop: top, viewportHeight: height} = viewport;
-  const {card, kind} = hover.kind === "guide" ? hover.root : hover;
+  const {card} = hover;
+  const kind = headerKind(hover.kind);
   const index = stops.findIndex(
     (stop) => stop.card === card && stop.kind === kind,
   );
   const stop = stops[index];
   if (!stop) return;
-  // Guide offsets are local to this activity, whose first row is a gap.
   if (hover.kind === "guide") {
-    highlightGuide(
-      screen,
-      theme,
-      hover.guide,
-      stop.row - top - 1,
-      height,
-      width,
-    );
+    highlightGuide(screen, theme, stop, top, height, width);
+    return;
+  }
+  if (hover.kind === "attachment") {
+    const y = stop.row - top;
+    const line = screen[y];
+    if (!line || y >= height || stop.marker === undefined) return;
+    const arrow = stripTerminalSequences(sliceByColumn(line, stop.marker, 1));
+    const caret = theme.style(arrow, {
+      fg: "accent",
+      bg: surfaces(theme).user.bg,
+    });
+    screen[y] = compositeTuiLine(line, caret, stop.marker, 1, width);
     return;
   }
   const next = stops[index + 1];
@@ -620,11 +626,9 @@ function foldedPreview(
 
 function activityMouse(
   state: ActivityState,
-  root: Header,
   expandAll: boolean,
-  guides: Guide[],
   results: ResultArea[],
-  hitHeader: (event: TuiMouseEvent) => Header | undefined,
+  hit: (event: TuiMouseEvent) => Hover | undefined,
 ): NonNullable<Component["handleMouse"]> {
   function forward(event: TuiMouseEvent, body: ResultArea) {
     if (event.x >= body.left + body.width) return;
@@ -652,27 +656,88 @@ function activityMouse(
       return forward(event, body);
     }
     if (expandAll || (event.type !== "move" && event.type !== "click")) return;
-    const guide = guides.find(
-      ({at, end, column}) =>
-        event.y >= at &&
-        event.y < end &&
-        event.x >= column - 1 &&
-        event.x <= column,
-    );
-    const header = guide?.target ?? hitHeader(event);
-    if (!header) return;
-    const {card, kind} = header;
+    const target = hit(event);
+    if (!target) return;
+    const {card, kind} = target;
     if (event.type === "move") {
-      if (guide) {
-        if (state.hover?.kind !== "guide" || state.hover.guide !== guide)
-          state.hover = {kind: "guide", root, guide};
-      } else if (state.hover?.kind !== kind || state.hover.card !== card)
-        state.hover = {kind, card};
+      if (state.hover?.kind !== kind || state.hover.card !== card)
+        state.hover = target;
       return {handled: true, render: false};
     }
     if (event.button !== "left") return;
-    state.toggle(header);
+    state.toggle({kind: headerKind(kind), card});
     return {handled: true, render: true};
+  };
+}
+
+function attachmentPreview(
+  call: Call,
+  label: string,
+  state: ActivityState,
+  expandAll: boolean,
+  theme: Theme,
+  layout: ActivityLayout,
+  focus?: Header,
+): Component {
+  const {card} = call;
+  const results: ResultArea[] = [];
+  const focused = focus?.kind === "call" && focus.card === card;
+  return {
+    invalidate() {},
+    render(width) {
+      const expanded = expandAll || state.openCalls.has(card);
+      const body =
+        "view" in call ? call.view(expanded, state.expandedHere) : call;
+      const detail = expanded
+        ? body.detail?.(width, state.expandedHere)
+        : undefined;
+      const left = readingInset(width);
+      const bg = surfaces(theme).user.bg;
+      const arrow = theme.style(expanded ? "▾" : "▸", {
+        fg: "muted",
+        inverse: focused,
+      });
+      const text =
+        " ".repeat(left - 2) + arrow + " " + theme.fg("muted", label);
+      const lines = [fill(theme, truncateToWidth(text, width), width, bg)];
+      layout.spans = [{owner: card, at: 0, height: 1, left, kind: "header"}];
+      results.length = 0;
+      if (detail) {
+        // Preserve the renderer's own coordinates and inline image sequences.
+        lines.push(...detail.rows);
+        layout.spans.push({
+          owner: card,
+          at: 1,
+          height: detail.rows.length,
+          left: 0,
+        });
+        if (detail.content)
+          results.push({
+            card,
+            at: 1,
+            end: lines.length,
+            left: 0,
+            width,
+            content: detail.content,
+          });
+      }
+      layout.headers.set(0, {
+        card,
+        marker: left - 2,
+        expandable: true,
+        bodyRows: lines.length - 1,
+        copy: detail?.action
+          ? {actions: [detail.action], end: width - 2, above: 0, below: 0}
+          : undefined,
+      });
+      lines.push(fill(theme, "", width, bg));
+      return lines;
+    },
+    handleMouse: activityMouse(state, expandAll, results, ({x, y}) => {
+      const row = layout.headers.get(y);
+      if (row && x >= row.marker && x < row.marker + 2 + visibleWidth(label))
+        return {card, kind: "attachment"};
+    }),
   };
 }
 
@@ -685,30 +750,30 @@ export function activity(
   focus: Header | undefined,
   work?: Component,
   step?: string,
-  parentWork?: Component,
 ): Component {
   const {headers, spans} = layout;
   const heading = step && plain(step);
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
+  if (head.attachment && head.label)
+    return attachmentPreview(
+      head,
+      head.label,
+      state,
+      expandAll,
+      theme,
+      layout,
+      focus,
+    );
   const tools = calls.filter((call) => call.verb !== "Notice");
   let group: Header | undefined;
   if (work) group = {kind: "work", card: work};
   else if (heading || tools.length > 1)
     group = {kind: "group", card: head.card};
   const open = expandAll || !group || state.isOpen(group);
-  const guides: Guide[] = [];
   const results: ResultArea[] = [];
-  const root = group ?? {kind: "call", card: head.card};
-  const depth = parentWork ? 2 : 0;
   let width = 0;
   let groupEnd = 0;
-
-  function gutter(offset: number) {
-    return offset
-      ? theme.style(" │".repeat(offset / 2), {fg: surfaces(theme).guide})
-      : "";
-  }
 
   function paint(
     row: string,
@@ -716,7 +781,7 @@ export function activity(
     focused: boolean,
     tinted = false,
   ) {
-    const margin = gutter(offset);
+    const margin = " ".repeat(offset);
     const room = width - offset;
     const text = truncateToWidth(row, room);
     if (focused) {
@@ -732,13 +797,12 @@ export function activity(
   function appendGroup(lines: string[], header: Header) {
     const {card, kind} = header;
     layout.headerRow = lines.length;
-    layout.headerMarker = depth + 1;
     const focused = focus?.kind === kind && focus.card === card;
     const count = `${tools.length} ${tools.length === 1 ? "call" : "calls"}`;
     const span = {
       owner: card,
       at: lines.length,
-      left: depth + 3,
+      left: 3,
       kind: "header",
     };
     if (work) {
@@ -755,11 +819,11 @@ export function activity(
       open,
       heading ? count : undefined,
     );
-    const end = width - depth - 3 - visibleWidth(right);
+    const end = width - 3 - visibleWidth(right);
     let room = Math.max(1, end - 3);
     if (heading) {
       const actions: CopyAction[] = [{label: "displayed text", text: heading}];
-      layout.stepCopy = {actions, end: depth + end, above: 0, below: 0};
+      layout.stepCopy = {actions, end, above: 0, below: 0};
       room = Math.max(1, room - buttonWidth(actions));
     }
     const suffix =
@@ -775,7 +839,7 @@ export function activity(
       const label = theme.fg("accent", row);
       const text =
         i === 0 ? pad(" " + arrow + label, end) + " " + right : "   " + label;
-      lines.push(paint(text, depth, focused));
+      lines.push(paint(text, 0, focused));
     }
     if (layout.stepCopy) layout.stepCopy.below = rows.length - 1;
     spans.push({
@@ -803,8 +867,8 @@ export function activity(
       .join("\n");
     const input = target ? targetRows(target, call, room, detail?.rows[0]) : [];
     const guide = expanded
-      ? gutter(indent + 1) + " "
-      : gutter(indent - 1) + "   ";
+      ? " ".repeat(indent) + theme.style("│", {fg: surfaces(theme).guide}) + " "
+      : " ".repeat(left);
     function append(rows: readonly string[], padding: number, source?: string) {
       spans.push({
         owner: call.card,
@@ -903,22 +967,25 @@ export function activity(
           card,
         });
     }
-    if (lines.length > row + 1 && expanded)
-      guides.push({
-        target: {kind: "call", card},
-        column: indent,
-        at: row + 1,
-        end: lines.length,
-      });
   }
 
-  function hitHeader({x, y}: TuiMouseEvent): Header | undefined {
+  function hit({x, y}: TuiMouseEvent): Hover | undefined {
     if (x < 0 || x >= width) return;
     if (work) return group;
     if (layout.headerRow !== undefined && y >= layout.headerRow && y < groupEnd)
       return group;
     const row = headers.get(y);
     if (row?.expandable) return {card: row.card, kind: "call"};
+    for (const [at, {card, marker: column, bodyRows}] of headers) {
+      if (at >= y) break;
+      if (
+        y <= at + bodyRows &&
+        x >= column - 1 &&
+        x <= column &&
+        state.openCalls.has(card)
+      )
+        return {kind: "guide", card};
+    }
   }
 
   return {
@@ -927,10 +994,8 @@ export function activity(
       width = columns;
       headers.clear();
       spans.length = 0;
-      guides.length = 0;
       results.length = 0;
       layout.headerRow = undefined;
-      layout.headerMarker = undefined;
       layout.stepCopy = undefined;
       const lines: string[] = work ? [] : [""];
       if (group) {
@@ -941,31 +1006,10 @@ export function activity(
       if (open) {
         const column = labelColumn(calls, width);
         for (const call of calls)
-          appendCall(lines, call, column, depth + (group ? 3 : 1), group);
+          appendCall(lines, call, column, group ? 3 : 1, group);
       }
-      if (group && open)
-        guides.push({
-          target: group,
-          column: depth + 1,
-          at: groupEnd,
-          end: lines.length,
-        });
-      if (parentWork)
-        guides.push({
-          target: {kind: "work", card: parentWork},
-          column: 1,
-          at: 1,
-          end: lines.length,
-        });
       return lines;
     },
-    handleMouse: activityMouse(
-      state,
-      root,
-      expandAll,
-      guides,
-      results,
-      hitHeader,
-    ),
+    handleMouse: activityMouse(state, expandAll, results, hit),
   };
 }

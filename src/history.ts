@@ -9,11 +9,10 @@ import {
   type Component,
   Spacer,
   stripTerminalSequences,
-  truncateToWidth,
 } from "@earendil-works/pi-tui";
 import {groupAdjacent} from "./conversation.js";
-import {type Prose, proseWidth, readingInset} from "./messages.js";
-import {type ActivityState, type Call, compactTarget} from "./presentation.js";
+import {PROGRESS_INDENT, type Prose, proseWidth} from "./messages.js";
+import type {ActivityState, Call} from "./presentation.js";
 
 export type Group = (
   | {other: Component | Prose}
@@ -26,20 +25,8 @@ export type Group = (
 
 // Only Pi's already-visible regions may travel with folded work.
 export class ThinkingBox extends Box {
-  private width = 0;
-  private readonly outputPad: number;
-
   constructor(outputPad: number) {
-    super(0, 0);
-    this.outputPad = outputPad;
-  }
-
-  override render(width: number) {
-    if (width !== this.width) {
-      this.width = width;
-      this.setPaddingX(Math.max(0, readingInset(width) - this.outputPad));
-    }
-    return super.render(width);
+    super(Math.max(0, PROGRESS_INDENT - outputPad), 0);
   }
 }
 
@@ -178,7 +165,8 @@ function joinStep(groups: Group[], group: Group, width: number) {
 
 // Keep standalone notices in the transcript even when Work is closed.
 // Native warnings and timeline milestones still block the entire fold.
-function standalone(group: Group) {
+function standalone(group: Group | undefined) {
+  if (!group) return false;
   if ("other" in group) return group.other instanceof CustomMessageComponent;
   const [call] = group.calls;
   return (
@@ -245,8 +233,11 @@ function foldExchange(
   }
   const heading = {work, calls};
   if (all || state.openWork.has(work)) {
-    groups.splice(start + 1, 0, heading);
-    for (let i = start + 2; i < groups.length; i++) {
+    // Leading notices, including attachment previews, stay with the request.
+    let at = start + 1;
+    while (standalone(groups[at])) at++;
+    groups.splice(at, 0, heading);
+    for (let i = at + 1; i < groups.length; i++) {
       const child = groups[i];
       if (child && !standalone(child)) child.parent = work;
     }
@@ -285,140 +276,4 @@ export function exchanges(
     result.push(group);
   }
   return result;
-}
-
-export type Destination = {
-  request: Component;
-  number: number;
-  label: string;
-  kind: "message" | "call";
-  calls: Call[];
-};
-
-export function openChanges(
-  item: Destination,
-  groups: Group[],
-  state: ActivityState,
-) {
-  const undo: (() => void)[] = [];
-  function open(set: WeakSet<Component>, card: Component) {
-    if (set.has(card)) return;
-    set.add(card);
-    undo.push(() => {
-      set.delete(card);
-    });
-  }
-
-  open(state.seenWork, item.request);
-  open(state.openWork, item.request);
-  const cards = new Set(item.calls.map((call) => call.card));
-  for (const card of cards) open(state.openCalls, card);
-  for (const group of groups) {
-    if (!("calls" in group)) continue;
-    const head = group.calls[0]?.card;
-    if (
-      head &&
-      group.calls.some((call) => cards.has(call.card)) &&
-      state.closedGroups.delete(head)
-    )
-      undo.push(() => {
-        state.closedGroups.add(head);
-      });
-  }
-  return () => {
-    for (const restore of undo) restore();
-  };
-}
-
-export function destinationLabel(
-  row: Destination,
-  width: number,
-  filtered: boolean,
-) {
-  const count = row.calls.length;
-  if (row.kind === "call") {
-    const first = row.calls[0];
-    const delta = first?.changes;
-    let details = `  ·  ${count} changes`;
-    if (count === 1 && first)
-      details = delta
-        ? `  +${delta.added} −${delta.removed}`
-        : `  ·  ${first.verb}`;
-    const prefix = filtered ? `#${row.number}  ` : "   ↳ ";
-    return (
-      prefix +
-      compactTarget(
-        "Edit",
-        row.label,
-        width - prefix.length - details.length,
-        0,
-      ) +
-      details
-    );
-  }
-  const failed = row.calls.filter((call) => call.state === "failed").length;
-  const details =
-    (count ? `  ·  ${count} call${count === 1 ? "" : "s"}` : "") +
-    (failed ? `  × ${failed} failed` : "");
-  return (
-    truncateToWidth(row.label, Math.max(10, width - details.length), "…") +
-    details
-  );
-}
-
-// Use visible request text so Pi's transformations and redactions also apply.
-export function destinations(
-  groups: Group[],
-  requestLabel: (card: Component) => string,
-) {
-  const requests: {parent: Destination; files: Map<string, Destination>}[] = [];
-  for (const group of groups) {
-    const request = requestOwner(group);
-    if (request) {
-      requests.push({
-        parent: {
-          kind: "message",
-          number: requests.length + 1,
-          label: `#${requests.length + 1}  ${requestLabel(request) || "Request"}`,
-          request,
-          calls: [],
-        },
-        files: new Map(),
-      });
-    }
-    const current = requests.at(-1);
-    if (!current || !("calls" in group)) continue;
-    const {parent, files} = current;
-    for (const call of group.calls) {
-      if (call.verb === "Notice") continue;
-      parent.calls.push(call);
-      if (
-        call.state !== "done" ||
-        !("target" in call) ||
-        (call.verb !== "Edit" && call.verb !== "Write") ||
-        !call.target ||
-        call.target === "…"
-      )
-        continue;
-      let file = files.get(call.target);
-      if (!file) {
-        file = {
-          kind: "call",
-          number: parent.number,
-          label: stripTerminalSequences(call.target).replaceAll(
-            /\p{Cc}/gu,
-            " ",
-          ),
-          request: parent.request,
-          calls: [],
-        };
-        files.set(call.target, file);
-      }
-      file.calls.push(call);
-    }
-  }
-  const rows: Destination[] = [];
-  for (const {parent, files} of requests.toReversed())
-    rows.push(parent, ...files.values());
-  return rows;
 }

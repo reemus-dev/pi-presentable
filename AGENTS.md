@@ -23,11 +23,11 @@ review cases.
   `src/history.ts` groups steps and exchanges. `src/frame.ts` measures rows and
   reuses settled activity. Keep live results and custom renderers out of the
   settled cache.
-- `src/orientation.ts` handles search and the return marker. `src/outline.ts`
-  previews requests and file changes. `src/navigation.ts` handles inspection and
-  anchors the reader to measured rows. Apply scroll corrections after Pi updates
-  its viewport bounds. Guard input by the current editor's identity, not the
-  focus at startup. Pi can mount the widget while a reload dialog has focus.
+- `src/orientation.ts` handles search and the return marker. `src/navigation.ts`
+  handles inspection and anchors the reader to measured rows. Apply scroll
+  corrections after Pi updates its viewport bounds. Guard input by the current
+  editor's identity, not the focus at startup. Pi can mount the widget while a
+  reload dialog has focus.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
   writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
   `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
@@ -56,7 +56,8 @@ review card.
 For either scenario, add `--light` or `--theme <file.json>` after `--` to
 preview a theme without loading the rest of a Pi profile. `/quit` reopens the
 same session. A second `/quit` exits and prints the session path. `/presentable`
-opens the menu. Choose Native to compare with Pi without replacing the session.
+opens the view selector. Choose Native to compare with Pi without replacing the
+session.
 
 Before changing Pi integration, read the
 [hook proposal](.agents/context/pi-integration.md). Before supporting a new Pi

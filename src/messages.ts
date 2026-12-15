@@ -34,21 +34,16 @@ export type MessageLayout = {
   spans: Span[];
 };
 
+export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
 export function proseWidth(role: Role, width: number) {
-  return paneProgress(role, width)
-    ? width - 4
-    : Math.min(PROSE_WIDTH, width - 4);
+  return role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
 }
 
-export function readingInset(width: number) {
-  return Math.max(3, Math.floor((width - PROSE_WIDTH) / 2));
-}
-
-function paneProgress(role: Role, width: number) {
-  return role === "progress" && width < PROSE_WIDTH + 6;
+export function readingInset(width: number, size = proseWidth("user", width)) {
+  return Math.max(2, Math.floor((width - size) / 2));
 }
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*
@@ -593,7 +588,7 @@ function layout(
   ) {
     return [...native];
   }
-  const progress = paneProgress(role, width);
+  const progress = role === "progress";
   const user = role === "user";
   const {bg, codeBg} = surfaces(theme)[role];
   const marker = theme.style(MARKERS[role], {
@@ -658,9 +653,7 @@ function layout(
       token.type === "table" || token.type === "code"
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
-    const left = progress
-      ? readingInset(width)
-      : Math.max(2, Math.floor((width - size) / 2));
+    const left = progress ? PROGRESS_INDENT : readingInset(width, size);
     const commands = nestedCode(
       nested,
       rows,

@@ -13,29 +13,34 @@ one chronological transcript with one scroll position.
 | Content       | Marker and alignment                                  | Background                               |
 | ------------- | ----------------------------------------------------- | ---------------------------------------- |
 | User          | `❯` once, centered reading column                     | Subtle user tint, edge to edge           |
-| Progress      | `○` once for standalone updates in the reading column | Terminal background                      |
+| Progress      | `○` once for standalone updates, aligned with tools   | Terminal background                      |
 | Tool activity | Use the full transcript width for headers and results | Plain until expanded, hovered or focused |
 | Final reply   | `●` once, same column as the user                     | Subtle reply tint, edge to edge          |
 
-Center the column, not each line. Wrap prose at 88 columns or sooner. Align
-headings, lists, tables and code to the same left edge. When a table or code
-block needs more space, center that block independently so it grows into both
-margins. Preserve indentation. Keep answers in place as streaming ends. When the
-provider gives no phase, start in the reading column. A tool call can establish
-that the prose was progress.
+Center the reading column, not each line. Wrap requests and replies at 88
+columns or sooner. Align headings, lists, tables and code to the same left edge.
+When a table or code block needs more space, center that block independently so
+it grows into both margins. Preserve indentation. Keep answers in place as
+streaming ends. When the provider gives no phase, start in the reading column. A
+tool call can establish that the prose was progress.
 
 Keep the header rule on tables. If cells wrap, keep the row dividers too.
 Otherwise, use subtle alternating backgrounds from six body rows onward so the
 reader can track a row across columns without adding height.
 
-Keep progress and tool activity on the terminal background. Give messages one
-small step in lightness from that background, lighter in dark themes and darker
-in light themes. Give code one more step from its parent, keeping the same hue.
+Align visible thinking and progress with tool headings on the left. Give them
+the full transcript width and the terminal background. Give messages one small
+step in lightness from that background, lighter in dark themes and darker in
+light themes. Give code one more step from its parent, keeping the same hue.
 Keep saturation low. Use the active Pi theme for tints, not text or link colors
 as backgrounds. Keep the gap before a new request so each reply reads with its
 own request. Keep tool lists left-aligned across the full transcript width.
 Indent results under their calls. Neither opening a result nor hovering a row
 should change the list's boundaries. Leave Pi's scrollbar untouched.
+
+Show a matching Paster preview as a muted image count in the request panel.
+Expand it with Pi's own renderer. Match only the immediately preceding request
+and keep the preview in place when Work opens or closes.
 
 ## How an exchange settles
 
@@ -52,20 +57,20 @@ changed files and tool time as space permits. A sum of concurrent calls is not
 elapsed time. Show it only when all call durations are known. Never sum repeated
 edits as a net diff. Opening Work restores its child folds.
 
-`/presentable` opens the action menu and marks the current view. Keep the same
-choices available as direct commands. `conversation` restores the default.
-`activity` or the startup flag `--presentable-activity` keeps all exchanges open
-without Work headings. `native` restores Pi's transcript. Keep folds in memory
-only.
+`/presentable` uses Pi's selector to choose a view. Mark the current view and
+keep the three choices available as direct commands. `conversation` restores the
+default. `activity` or the startup flag `--presentable-activity` keeps all
+exchanges open without Work headings. `native` restores Pi's transcript. Keep
+folds in memory only.
 
 ## Tool activity
 
 ```text
  ▾ I’ll check both paths against the local server.            × 1 failed
- │ ▸ ≡ Read    client.test.ts
- │ ▾ > Bash    npm test -- gateway.test.ts                    × failed
- │ │ ECONNREFUSED 127.0.0.1:8080
- │ │ The gateway stopped before the first request.
+   ▸ ≡ Read    client.test.ts
+   ▾ > Bash    npm test -- gateway.test.ts                    × failed
+   │ ECONNREFUSED 127.0.0.1:8080
+   │ The gateway stopped before the first request.
 ```
 
 - Group adjacent calls between messages. Prose, visible thinking, native cards,
@@ -93,12 +98,13 @@ only.
   between distinct input and result sections when the renderer supplies no
   separation. Keep questions before their answers where the renderer makes both
   unambiguous.
-- Tint expanded headers. Draw a quiet vertical guide under each open level
-  through its tool rows. On hover, brighten only that guide, not its gutter. Do
-  not give a folded preview a guide of its own. Avoid repeating the title.
-  Preserve diff syntax, old and new line numbers and wrapped continuations. Use
-  a stronger shade of the line background for individual changed tokens. Keep
-  just the line tint for broad rewrites.
+- Show nesting with indentation and disclosure arrows. Toggle Work and groups
+  from their headings only. Tint expanded call headers. Draw a quiet guide below
+  the arrow through that call's expanded input and result only. On hover,
+  brighten just the guide. Avoid repeating the title. Preserve diff syntax, old
+  and new line numbers and wrapped continuations. Use a stronger shade of the
+  line background for individual changed tokens. Keep just the line tint for
+  broad rewrites.
 - Keep notices in order and never count them as calls. A turn-end check can
   close the preceding activity with its own expandable row. Final checks belong
   at the settle boundary. Other notices interrupt the group and remain visible
@@ -129,7 +135,7 @@ terminals that do not forward a key.
 | Input                                           | Behavior                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Click a group or call header                    | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
-| Click a guide                                   | Collapse just that level even when its header is offscreen. A drag or click on result text never folds a call.      |
+| Click a guide                                   | Collapse only that call, even when its header is offscreen. A drag or click on result text never folds a call.      |
 | `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                |
 | `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                            |
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
@@ -157,12 +163,6 @@ over inspection, previews and shortcuts. Preserve the reader's place and draft.
 Keep running commands and offscreen requests off the editor border. When the
 terminal reports focus, mark the first new activity on return, including when
 progress became a step or the last call folded into Work. Never cover text.
-
-`/presentable outline` lists requests, newest first, with changed files beneath
-each request. A skill invocation without a separate prompt is its own request.
-Type to filter. Moving the highlight previews that request or opens all recorded
-successful edits and writes for that file in the request. Enter stays there. Esc
-restores the prior folds, reading position and follow mode.
 
 Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
 restore the previous folds except for the selected match’s path. Never search
@@ -253,7 +253,6 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    Search for `ENOENT` in folded Work. Close search and inspect the match.
    Switch to activity and back halfway down a result. Keep the same line in
    view.
-7. Open the menu, check the current view and preview a request and a file with
-   multiple changes in the outline. Resize and cancel. Repeat and press Enter.
-   Compare a late result that moves its header offscreen by one row with an
-   unrelated reply that should keep following.
+7. Open the selector, check the current view and cancel. Switch to Native and
+   back. Compare a late result that moves its header offscreen by one row with
+   an unrelated reply that should keep following.

@@ -10,7 +10,6 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
   CustomEditor,
-  type ExtensionUIContext,
   type Theme,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -33,13 +32,7 @@ import {describeCall, proseRole} from "./conversation.js";
 import {blockText, outputText, toolActions} from "./copy.js";
 import {timelineEvent} from "./events.js";
 import {nativeAnchor, renderChat} from "./frame.js";
-import {
-  exchanges,
-  type Group,
-  groupReports,
-  type Item,
-  ThinkingBox,
-} from "./history.js";
+import {exchanges, groupReports, type Item, ThinkingBox} from "./history.js";
 import type {Prose} from "./messages.js";
 import {
   expand,
@@ -50,13 +43,7 @@ import {
   stockOutcome,
 } from "./native.js";
 import {navigation} from "./navigation.js";
-import {
-  bookmark,
-  keepReadingOpen,
-  requestLabel,
-  searchSession,
-} from "./orientation.js";
-import {outline} from "./outline.js";
+import {bookmark, keepReadingOpen, searchSession} from "./orientation.js";
 import {
   ActivityState,
   type Body,
@@ -638,13 +625,14 @@ const settled = new WeakMap<
   NonNullable<ReturnType<typeof settledBatch>>
 >();
 
-function isPanel(item: Item | undefined) {
-  return (
+function panel(item: Item | undefined) {
+  if (
     item &&
     "other" in item &&
     "role" in item.other &&
     item.other.role !== "progress"
-  );
+  )
+    return item.other;
 }
 
 function project(
@@ -672,7 +660,7 @@ function project(
       }
       // Keep Pi's spacer between exchanges, not between a folded Work row and its reply.
       for (const item of batch.items) {
-        if (isPanel(item) && items.length > 0 && !isPanel(items.at(-1))) {
+        if (panel(item) && items.length > 0 && !panel(items.at(-1))) {
           items.push({other: new Spacer(1)});
         }
         items.push(item);
@@ -700,7 +688,7 @@ function project(
         },
       });
     } else {
-      const entry = timelineEvent(child) ?? notice(child);
+      const entry = timelineEvent(child) ?? notice(child, panel(items.at(-1)));
       items.push({other: entry ? {notice: entry} : child});
     }
   }
@@ -774,10 +762,6 @@ export function mount({
   }
   const state = new ActivityState();
   state.conversation = settle;
-  let groups: Group[] = [];
-  let rendered:
-    | {rows: readonly string[]; top: number; width: number}
-    | undefined;
   const search = searchSession(tui, state);
   const away = bookmark(
     viewport,
@@ -793,18 +777,12 @@ export function mount({
       if (decorateView)
         paintHover(screen, theme, state, nav.stops, viewport, width);
       const marker = decorateView ? away.paint(screen, theme, width) : "";
-      const introduction =
-        !state.discovered && groups.some((group) => "calls" in group)
-          ? " F4 inspect  ·  /presentable outline"
-          : "";
-      const hint = marker || introduction;
-      return nav.paint(screen, width, theme, selection !== undefined, hint);
+      return nav.paint(screen, width, theme, selection !== undefined, marker);
     },
     fail,
     (incoming) => away.focus(incoming),
   );
   const nav = navigation(tui, viewport, state, expandAll, dock);
-  const picker = outline(viewport, state, nav);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
@@ -814,7 +792,6 @@ export function mount({
       if (frame) {
         const prefix = height - frame.rows.length;
         for (const stop of frame.stops) stop.row += prefix;
-        rendered = {rows: frame.rows, top: prefix, width: frame.width};
         dock.update({...frame, top: prefix});
       }
       nav.layout(
@@ -831,7 +808,6 @@ export function mount({
         if (stop)
           viewport.scrollTo(stop.row - Math.max(0, anchor.row - scrollTop));
       }
-      picker.layout();
       frame = undefined;
     } catch (error) {
       fail(error);
@@ -954,9 +930,8 @@ export function mount({
         }
         const all = search(nav.stops) || expandAll();
         if (all) state.hover = undefined;
-        groups = project(chat.children, builtins(), theme);
         const visible = exchanges(
-          groups,
+          project(chat.children, builtins(), theme),
           width,
           state,
           all,
@@ -977,17 +952,6 @@ export function mount({
     get mode() {
       if (disposed || tui.mode !== "fullscreen") return "native";
       return state.conversation ? "conversation" : "activity";
-    },
-    outline(ui: ExtensionUIContext) {
-      clearHover();
-      return picker.show(ui, groups, (card) =>
-        requestLabel(
-          rendered,
-          nav.stops.find(
-            (item) => item.kind === "message" && item.card === card,
-          ),
-        ),
-      );
     },
     prompt(active: boolean) {
       if (disposed) return;
@@ -1016,7 +980,6 @@ export function mount({
       if (disposed) return;
       try {
         away.clear();
-        state.discovered ||= groups.some((group) => "calls" in group);
         nav.submitted();
       } catch (error) {
         fail(error);

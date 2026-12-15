@@ -10,7 +10,6 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Stop} from "./navigation.js";
 import {observeFocus} from "./orientation.js";
-import {Picker} from "./outline.js";
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
 
 const Point = Type.Object({
@@ -225,11 +224,6 @@ function attach(
     if (!active() || layout.primaryScrollView !== view)
       return fallback(screen, layout, width);
     try {
-      // The picker owns navigation. Pi's floating Latest would cover the preview.
-      if (tui.getFocusedComponent() instanceof Picker) {
-        Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
-        return screen;
-      }
       const labels = paint(screen, width, selection());
       const editor = layout.root?.children?.[1]?.children?.[3];
       editorRows =

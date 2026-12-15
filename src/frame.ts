@@ -116,7 +116,6 @@ type CachedActivity = {
   state: ActivityState;
   calls: readonly Call[];
   step?: string;
-  parent?: Component;
   open: boolean;
   width: number;
   colors: Theme["colors"];
@@ -134,7 +133,6 @@ function sameBatch(
 ) {
   return (
     previous.step === group.step?.title &&
-    previous.parent === group.parent &&
     group.calls.length === previous.calls.length &&
     group.calls.every((call, i) => call === previous.calls[i])
   );
@@ -148,7 +146,7 @@ function activityView(
   width: number,
   focus?: Stop,
 ) {
-  const {calls, work, parent} = group;
+  const {calls, work} = group;
   const step = group.step?.title;
   const key = work ?? calls[0]?.card;
   if (!key) throw new Error("An activity needs an owning card");
@@ -187,7 +185,6 @@ function activityView(
     selected,
     work,
     step,
-    parent,
   );
   if (reusable) {
     const rows = component.render(width);
@@ -199,7 +196,6 @@ function activityView(
       width,
       calls,
       step,
-      parent,
       open,
       colors: theme.colors,
     });
@@ -277,7 +273,7 @@ export function renderChat(
             kind: group.work ? "work" : "group",
             card: group.work ?? parent,
             row: top + meta.headerRow,
-            marker: meta.headerMarker,
+            marker: 1,
             progress: group.step,
             copy: meta.stepCopy,
           });

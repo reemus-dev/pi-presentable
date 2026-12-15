@@ -264,7 +264,6 @@ export function navigation(
 
   function select(stop?: Stop, action = 0) {
     controls.clear();
-    state.discovered = true;
     choice = action;
     focus = stop;
     inspecting = !!stop;
@@ -507,14 +506,6 @@ export function navigation(
     layout,
     submitted() {
       if (!inspecting && tui.mode === "fullscreen") view.scrollToEnd();
-    },
-    goTo(card: Component, kind: "message" | "call") {
-      const stop = stops.find(
-        (item) => item.card === card && item.kind === kind,
-      );
-      if (!stop) return;
-      if (inspecting) select(stop);
-      view.scrollTo(stop.row - 1, {disableFollow: true});
     },
     clearPointer: controls.clear,
     pointer(event: TuiMouseEvent) {
