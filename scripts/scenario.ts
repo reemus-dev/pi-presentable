@@ -53,6 +53,41 @@ function border(theme: Theme) {
   return new DynamicBorder((text) => theme.fg("muted", text));
 }
 
+const HANDBOOK_URL =
+  "https://gateway.example.invalid/handbook/rolling-deployments";
+
+function registerVerification(pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "verify_gateway",
+    label: "Verify gateway",
+    description: "Replay the synthetic timeout and sign-in case",
+    parameters: Type.Object({}),
+    async execute(_id, _args, signal) {
+      await sleep(750, undefined, {signal});
+      return {
+        content: [
+          fauxText(
+            "Synthetic GET 504 → 401\nTwo sends. The caller receives the 401 with its WWW-Authenticate header.",
+          ),
+        ],
+        details: undefined,
+      };
+    },
+    renderCall: () => new Text("", 0, 0),
+    renderResult(result, {expanded}, _theme, {isError}) {
+      const title = `verify_gateway · 1 ${isError ? "failed" : "passed"}`;
+      const output = result.content[0];
+      return new Text(
+        expanded && output?.type === "text"
+          ? `${title}\n${output.text}`
+          : title,
+        0,
+        0,
+      );
+    },
+  });
+}
+
 function registerFetch(pi: ExtensionAPI) {
   const parameters = Type.Object({url: Type.String()});
   type FetchDetails =
@@ -320,6 +355,7 @@ function registerFilehooks(pi: ExtensionAPI) {
 // ─── Live turns ───
 
 function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
+  registerVerification(pi);
   registerFetch(pi);
   registerSubagent(pi);
   registerFilehooks(pi);
@@ -359,9 +395,7 @@ A 504 followed by a 401 is the useful edge case. The caller needs the sign-in ch
             "There’s no local override. I’ll check the deployment guidance while two reviewers trace the retry limit and the panel’s response handling.",
           ),
           review("transport"),
-          fauxToolCall("web_fetch", {
-            url: "https://gateway.example.invalid/handbook/rolling-deployments",
-          }),
+          fauxToolCall("web_fetch", {url: HANDBOOK_URL}),
           review("auth"),
           read("routes.conf"),
         ),
@@ -387,11 +421,12 @@ A 504 followed by a 401 is the useful edge case. The caller needs the sign-in ch
         ),
         work(
           fauxText(
-            "I’ll read back both files and check where the client sends the second request.",
+            "I’ll read back the changes and replay the synthetic 504 → 401 case.",
           ),
           read("client.ts"),
           read("notes.md"),
           read("request.ts"),
+          fauxToolCall("verify_gateway", {}),
         ),
       );
     }
@@ -409,14 +444,36 @@ A 504 followed by a 401 is the useful edge case. The caller needs the sign-in ch
             : "I didn’t read the trace. The table shows the expected behavior, not a replay.";
         return fauxAssistantMessage(`**GET now retries once on 502, 503 or 504.** ${outcome}
 
+## Who retries?
+
+From the [gateway handbook](${HANDBOOK_URL}):
+
+> The gateway returns **504** if a draining replica misses its deadline. It never retries upstream. Clients may retry a \`GET\` once.
+
+The change is in \`client.ts\`:
+
+\`\`\`ts
+export function retry(status: number) {
+\treturn status === 502 || status === 503 || status === 504
+}
+\`\`\`
+
+The existing guard in \`request.ts\` still excludes other methods. The second send returns directly to the caller, so even another timeout ends the request.
+
+## Expected GET behavior
+
 | Responses | Sends | Caller sees |
 | :--- | ---: | :--- |
+| 200 | 1 | Catalog |
+| 401 | 1 | Sign-in challenge |
 | 502 → 200 | 2 | Catalog |
 | 503 → 503 | 2 | Service unavailable |
 | 504 → 401 | 2 | Sign-in challenge |
 | 429 | 1 | Original Retry-After |
 
-I didn’t run the suite. To check the timeout case in the project, run:
+## Check the timeout case
+
+Only the synthetic example went from failing to passing. I didn’t run the suite. To check the timeout case in the project, run:
 
 \`\`\`sh
 npm test -- client.test.ts \\

@@ -14,11 +14,13 @@ import {
   MouseRegion,
   replaceControlCharacters,
   Spacer,
+  stripTerminalSequences,
   Text,
 } from "@earendil-works/pi-tui";
 import type {CopyAction} from "./copy.js";
 import {markdownAction} from "./messages.js";
 import type {Body, Call} from "./presentation.js";
+import {questionReceipt} from "./questions.js";
 
 // Pi exports CustomMessageComponent but not its session-entry counterpart.
 const Entry = Compile(
@@ -65,7 +67,8 @@ function plainContainer(
     component instanceof Container &&
     component.constructor === Container &&
     component.render === Container.prototype.render &&
-    component.handleMouse === Container.prototype.handleMouse
+    component.handleMouse === Container.prototype.handleMouse &&
+    !("handleInput" in component)
   );
 }
 
@@ -74,7 +77,8 @@ function plainBox(component: Component | undefined): component is Box {
     component instanceof Box &&
     component.constructor === Box &&
     component.render === Box.prototype.render &&
-    component.handleMouse === Box.prototype.handleMouse
+    component.handleMouse === Box.prototype.handleMouse &&
+    !("handleInput" in component)
   );
 }
 
@@ -87,22 +91,26 @@ function toolParts(card: ToolExecutionComponent) {
     const fallback: unknown = card["contentText"];
     if (!(fallback instanceof Text)) return;
     const text: unknown = fallback["text"];
-    return typeof text === "string" ? [new Text(text, 0, 0)] : undefined;
+    if (typeof text === "string") return {parts: [new Text(text, 0, 0)]};
+    return;
   }
   if (
     !(shell instanceof Box || shell instanceof Container) ||
     (shell !== card["contentBox"] && shell !== card["selfRenderContainer"])
   )
     return;
+  if (shell.children.length > 2) return;
   const parts: Component[] = [];
-  for (const region of shell.children) {
+  let resultAt;
+  for (const [index, region] of shell.children.entries()) {
+    if (index === 1) resultAt = parts.length;
     if (!(region instanceof MouseRegion)) return;
     const child: unknown = region["child"];
     if (!Child.Check(child)) return;
     if (plainContainer(child)) parts.push(...child.children);
     else parts.push(child);
   }
-  return parts;
+  return {parts, resultAt};
 }
 
 // Only lift an ordinary heading. Stripping arbitrary escapes can expose
@@ -110,7 +118,7 @@ function toolParts(card: ToolExecutionComponent) {
 function plain(text: string) {
   const value = text.replaceAll(
     // oxlint-disable-next-line no-control-regex -- only foreground, emphasis and resets
-    /\u001B\[(?:0|1|2|3|4|22|23|24|3\d|9\d|38;5;\d+|38;2;\d+;\d+;\d+)m/gu,
+    /\u001B\[(?:0|1|2|3|4|22|22;39|23|24|3\d|9\d|38;5;\d+|38;2;\d+;\d+;\d+)m/gu,
     "",
   );
   return replaceControlCharacters(value) === value ? value : undefined;
@@ -122,6 +130,7 @@ function heading(component: Component | undefined) {
     component.constructor !== Text ||
     component.render !== Text.prototype.render ||
     "handleMouse" in component ||
+    "handleInput" in component ||
     component["customBgFn"] !== undefined
   )
     return;
@@ -182,6 +191,7 @@ function hookReport(target: string, parts: Component[]) {
   const names = hooks.slice(7) || "No hooks";
   const details = `${event} · ${count} ${count === "1" ? "hook" : "hooks"} · ${failed} failed · ${files} ${files === "1" ? "file" : "files"} · continue=${proceed}`;
   return {
+    event,
     target: changed === "0" ? names : `${names} · ${changed} changed`,
     parts: [new Text(details, 0, 0), ...parts.slice(2)],
   };
@@ -201,13 +211,62 @@ function toolSummary(
   if (name !== "subagent") return target;
   const fields = target.split(" • ");
   const count = fields.at(-1);
-  if (fields.length < 3 || !count || !/^\d+ tools$/u.test(count)) return target;
+  if (fields.length < 3 || !count || !/^\d+ tools?$/u.test(count))
+    return target;
   fields.pop();
-  // A short assignment can be the entire first paragraph of the open body.
-  if (prompt instanceof Markdown && prompt["text"] === fields[1])
-    fields.splice(1, 1);
+  const assignment = fields.slice(1).join(" • ");
+  const full: unknown =
+    prompt instanceof Markdown ? prompt["text"] : heading(prompt);
+  if (typeof full === "string") {
+    const prefix = assignment.replace(/(?:…|\.{3})$/u, "").trimEnd();
+    const normalized = full.replaceAll(/\s+/gu, " ").trim();
+    if (
+      normalized === assignment ||
+      (prefix && prefix !== assignment && normalized.startsWith(prefix))
+    )
+      fields.splice(1);
+  }
   fields.splice(1, 0, count);
   return fields.join(" · ");
+}
+
+// Mount measured sections so Pi dispatches mouse events against exactly the
+// rows we painted, without rendering an extension a second time to size a gap.
+function sections(parts: Component[], boundary: number, width: number) {
+  const content = new Container();
+  if (boundary <= 0 || boundary >= parts.length) {
+    content.children = parts;
+    return content;
+  }
+  let last = "";
+  for (const children of [parts.slice(0, boundary), parts.slice(boundary)]) {
+    const section = new Container();
+    section.children = children;
+    const rows = section.render(width);
+    const first = stripTerminalSequences(rows[0] ?? "").trim();
+    if (last && first && !/^[─━═-]+$/u.test(last) && !/^[─━═-]+$/u.test(first))
+      content.addChild(new Spacer());
+    content.addChild({
+      render: () => rows,
+      invalidate: () => section.invalidate(),
+      handleMouse: (event) => section.handleMouse(event),
+    });
+    last = stripTerminalSequences(rows.at(-1) ?? "").trim();
+  }
+  return content;
+}
+
+function separator(
+  component: Component | undefined,
+  kind: typeof DynamicBorder | typeof Spacer,
+) {
+  return (
+    component instanceof kind &&
+    component.render === kind.prototype.render &&
+    component.constructor === kind &&
+    !("handleMouse" in component) &&
+    !("handleInput" in component)
+  );
 }
 
 function compose(
@@ -215,6 +274,7 @@ function compose(
   names: string[],
   open: boolean,
   state?: Call["state"],
+  resultAt = 0,
 ): Body {
   let start = 0;
   while (start < parts.length && heading(parts[start]) === "") start++;
@@ -223,8 +283,10 @@ function compose(
   if (title) {
     start++;
     // The native title's own rule is redundant under the highlighted header.
-    if (!title.rest && parts[start] instanceof DynamicBorder) start++;
-    while (parts[start] instanceof Spacer) start++;
+    if (!title.rest) {
+      if (separator(parts[start], DynamicBorder)) start++;
+      while (separator(parts[start], Spacer)) start++;
+    }
   }
   const suffix = title?.target ?? "";
   const target = state
@@ -237,17 +299,20 @@ function compose(
     : suffix;
   const body: Body = {target, actions: []};
   if (!open) return body;
-  const content = new Container();
-  if (title?.rest) content.addChild(new Text(title.rest, 0, 0));
-  for (const part of parts.slice(start)) content.addChild(part);
-  if (content.children.length === 0 && target) {
+  const children = parts.slice(start);
+  let boundary = resultAt - start;
+  if (title?.rest) {
+    children.unshift(new Text(title.rest, 0, 0));
+    boundary++;
+  }
+  if (children.length === 0 && target) {
     body.actions.push({label: "displayed text", text: target});
     return body;
   }
   body.detail = (width) => {
+    const content = sections(children, boundary, width);
     const rows = content.render(width);
-    const single =
-      content.children.length === 1 ? content.children[0] : undefined;
+    const single = children.length === 1 ? children[0] : undefined;
     const action = markdownAction(single, rows, width) ?? bodyText(rows);
     return {rows, gutter: 0, content, action};
   };
@@ -258,6 +323,18 @@ function noticeParts(component: Container) {
   const body = component.children[1];
   if (plainBox(body) || plainContainer(body)) return body.children;
   return body ? [body] : [];
+}
+
+function checkInfo(name: string, summary: string, parts: Component[]) {
+  if (name !== "filehooks") return;
+  const event = hookReport(summary, parts)?.event;
+  if (event !== "turn_end" && event !== "agent_before_settle") return;
+  return {
+    event,
+    label: event === "turn_end" ? "Checks" : "Final checks",
+    note: summary.startsWith("✓") ? "✓ passed" : undefined,
+    outcome: summary.startsWith("✓") ? "✓ checks passed" : undefined,
+  } as const;
 }
 
 export function notice(component: Component): Call | undefined {
@@ -286,13 +363,15 @@ export function notice(component: Component): Call | undefined {
   const names = [name, label];
   const summary = compose(parts, names, false).target;
   const failed = /^[✗×✕✖]/u.test(summary);
+  const checks = checkInfo(name, summary, parts);
   return {
     card: component,
-    label,
+    checks: checks?.event,
+    label: checks?.label ?? label,
     verb: "Notice",
     state: failed ? "failed" : "done",
-    note:
-      name === "filehooks" && summary.startsWith("✓") ? "✓ passed" : undefined,
+    note: checks?.note,
+    outcome: checks?.outcome,
     view(open, expandedHere) {
       const expanded: unknown = Reflect.get(component, "_expanded");
       if (open && expanded === false) {
@@ -319,6 +398,17 @@ export function notice(component: Component): Call | undefined {
   };
 }
 
+// A result title can itself be an outcome. Never scan command arguments,
+// arbitrary title suffixes (such as a web page title), or output prose.
+function verification(result: unknown, names: string[]) {
+  if (!(result instanceof Text)) return;
+  const text = heading(result);
+  if (!text) return;
+  const title = splitTitle(text, names)?.target;
+  if (title && /^(?:✓ )?(?:\d+ )?(?:passed|skipped)$/u.test(title))
+    return title;
+}
+
 // A renderer may only supply a compact body. Retry expansion after the
 // result changes or the reader closes it, not on every unrelated paint.
 const compactOnly = new WeakMap<ToolExecutionComponent, object>();
@@ -336,15 +426,46 @@ export function nativeCall(
   // Pi mounts its compact fallback Text directly, without caching a call
   // component. Leave a failed custom renderer's fallback entirely to Pi.
   const definition: unknown = card["toolDefinition"];
+  const defined = definition !== null && typeof definition === "object";
   const customCall =
-    definition !== null &&
-    typeof definition === "object" &&
+    defined &&
     "renderCall" in definition &&
     definition.renderCall !== undefined;
+  const customResult =
+    defined &&
+    "renderResult" in definition &&
+    definition.renderResult !== undefined;
   function currentParts() {
     if (customCall && card["callRendererComponent"] === undefined) return;
-    const parts = toolParts(card);
-    if (!parts?.some((part) => part instanceof Image)) return parts;
+    if (
+      customResult &&
+      card["result"] !== undefined &&
+      card["resultRendererComponent"] === undefined
+    )
+      return;
+    const layout = toolParts(card);
+    if (!layout || layout.parts.some((part) => part instanceof Image)) return;
+    const receipt =
+      tool === "ask_user_question" &&
+      rawLabel === "Ask User Question" &&
+      customCall &&
+      customResult
+        ? questionReceipt(layout.parts, plain)
+        : undefined;
+    return {...layout, receipt};
+  }
+  function display(
+    {parts, resultAt, receipt}: NonNullable<ReturnType<typeof currentParts>>,
+    open: boolean,
+  ): Body {
+    if (!receipt) return compose(parts, names, open, state, resultAt);
+    const body: Body = {target: receipt.target, actions: []};
+    if (open)
+      body.detail = (width) => {
+        const rows = receipt.rows(width);
+        return {rows, gutter: 0, action: bodyText(rows)};
+      };
+    return body;
   }
   const compact = currentParts();
   if (!compact) return;
@@ -352,9 +473,14 @@ export function nativeCall(
     card,
     state,
     verb: "Tool",
-    label,
+    label: compact.receipt ? "Question" : label,
+    note: compact.receipt?.note,
+    outcome: customResult
+      ? verification(card["resultRendererComponent"], names)
+      : undefined,
     view(open, expandedHere) {
       const result: unknown = card["result"];
+      const refresh = card["argsPending"] === true || card["expanded"] !== open;
       if (open) {
         if (
           card["expanded"] === false &&
@@ -362,7 +488,7 @@ export function nativeCall(
           result !== undefined &&
           compactOnly.get(card) === result
         )
-          return compose(compact, names, true, state);
+          return display(compact, true);
         expand(card, expandedHere);
       } else {
         compactOnly.delete(card);
@@ -371,12 +497,15 @@ export function nativeCall(
           card["argsPending"] === true
         )
           card.setExpanded(false);
-        if (card["expanded"] === true || definition === undefined)
+        if (
+          (card["expanded"] === true && !compact.receipt) ||
+          definition === undefined
+        )
           return {target: "", actions: []};
       }
-      const parts = currentParts();
+      const parts = refresh ? currentParts() : compact;
       if (!parts) return {target: "", actions: []};
-      const body = compose(parts, names, open, state);
+      const body = display(parts, open);
       if (!open || !body.detail) return body;
       const render = body.detail;
       body.detail = (width, owned) => {
@@ -389,7 +518,7 @@ export function nativeCall(
           compactOnly.set(card, result);
         const restored = currentParts();
         if (!restored) return detail;
-        const fallback = compose(restored, names, true, state);
+        const fallback = display(restored, true);
         return (
           fallback.detail?.(width, owned) ?? {
             rows: [fallback.target],

@@ -27,6 +27,7 @@ export type Stop = Target & {
   parent?: Component;
   parentKind?: Header["kind"];
   marker?: number;
+  bodyRows?: number;
   copy?: CopyArea;
 };
 
@@ -38,6 +39,67 @@ function locate(stops: Stop[], target: Target) {
       (item.kind !== "message" ||
         (target.kind === "message" && item.part === target.part)),
   );
+}
+
+type Frame = {stops: Stop[]; top: number};
+
+// A single streamed row can push a visible header offscreen. Compare its
+// own span so output from a later stop doesn't interrupt following.
+function growingHeader(
+  before: Frame,
+  after: Frame,
+  viewportHeight: number,
+  state: ActivityState,
+) {
+  for (let i = before.stops.length - 1; i >= 0; i--) {
+    const old = before.stops[i];
+    if (!old || old.row < before.top) break;
+    if (
+      old.row >= before.top + viewportHeight ||
+      old.kind !== "call" ||
+      !state.openCalls.has(old.card)
+    )
+      continue;
+    const header = locate(after.stops, old);
+    if (
+      header &&
+      header.row < after.top &&
+      (header.bodyRows ?? 0) > (old.bodyRows ?? 0)
+    )
+      return header;
+  }
+}
+
+// The first visible stop can be the request above a mouse-opened result.
+function openResult(
+  stops: Stop[],
+  top: number,
+  height: number,
+  state: ActivityState,
+) {
+  const bottom = top + height;
+  return stops.findLast(
+    (stop) =>
+      stop.kind === "call" &&
+      stop.row < bottom &&
+      stop.row + (stop.bodyRows ?? 0) >= top &&
+      state.openCalls.has(stop.card),
+  );
+}
+
+function borderHint(
+  theme: Theme,
+  width: number,
+  latest: string,
+  instructions: (room: number) => string,
+) {
+  const room = width - visibleWidth(latest) - 6;
+  const hint = truncateToWidth(instructions(room), room, "…");
+  if (!hint && !latest) return;
+  return {
+    hint: hint ? theme.fg("muted", hint + " ") : "",
+    latest: latest ? theme.fg("accent", latest) : "",
+  };
 }
 
 function isChild(stop: Stop, parent: Stop) {
@@ -202,18 +264,14 @@ export function navigation(
       return;
     }
     const all = expandAll();
-    const open =
-      all ||
-      (stop.kind === "group"
-        ? !state.closedGroups.has(stop.card)
-        : state.openCalls.has(stop.card));
+    const open = all || state.isOpen(stop);
     if (!all && (key === "enter" || open === (key === "left"))) {
       state.toggle(stop);
       tui.resetTextSelection();
       // The next key may arrive before the scheduled paint. Navigate the
       // new list of visible children, not the one before the fold.
       tui.renderNow();
-    } else if (key === "left" && stop.kind === "call") {
+    } else if (key === "left") {
       select(parentOf(stops, stop) ?? stop);
     } else if (key === "right") {
       select(stops.find((item) => isChild(item, stop)) ?? stop);
@@ -313,7 +371,14 @@ export function navigation(
     const onScreen = (stop: Stop) =>
       readingRow(stop) >= top && readingRow(stop) < top + height;
     if (focus && onScreen(focus)) return focus;
-    return stops.find(onScreen) ?? stops.findLast((stop) => stop.row <= top);
+    const result = state.conversation
+      ? openResult(stops, top, height, state)
+      : undefined;
+    return (
+      result ??
+      stops.find(onScreen) ??
+      stops.findLast((stop) => stop.row <= top)
+    );
   }
 
   function restorePosition(
@@ -357,15 +422,12 @@ export function navigation(
       else if (focus && reveal) show(focus, height, top, false);
       else if (anchor && hold)
         restorePosition(previous, anchor, previousRow, top);
-      else if (wasFollowing && view.scrollTop - top >= view.viewportHeight) {
-        // A pending result can grow by a screenful without another toggle.
-        const header = stops.findLast(
-          (stop, index) =>
-            stop.kind === "call" &&
-            state.openCalls.has(stop.card) &&
-            stop.row >= top &&
-            stop.row < view.scrollTop &&
-            (stops[index + 1]?.row ?? height) > view.scrollTop,
+      else if (wasFollowing && view.scrollTop > top) {
+        const header = growingHeader(
+          {stops: previous, top},
+          {stops, top: view.scrollTop},
+          oldHeight,
+          state,
         );
         if (header) show(header, height, top, true);
       }
@@ -386,6 +448,7 @@ export function navigation(
     if (!focus) return " Esc edit";
     const actions = focus.copy?.actions;
     const action = actions?.[choice];
+    if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
     if (actions && action)
       return inspectionHint(focus, action.label, actions.length > 1, room);
     const keys = " Esc edit  ↑↓ move";
@@ -426,13 +489,17 @@ export function navigation(
       );
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";
-      const room = width - visibleWidth(latest) - 6;
-      const hint = truncateToWidth(instructions(room), room, "…");
-      if (!hint && !latest) return;
-      return {
-        hint: hint ? theme.fg("muted", hint + " ") : "",
-        latest: latest ? theme.fg("accent", latest) : "",
-      };
+      return borderHint(theme, width, latest, instructions);
+    },
+    get reading() {
+      const {scrollTop, viewportHeight, isFollowingEnd} = view;
+      let item =
+        focus ??
+        (isFollowingEnd
+          ? openResult(stops, scrollTop, viewportHeight, state)
+          : anchorAt(scrollTop, viewportHeight));
+      while (item?.parent) item = parentOf(stops, item);
+      return item?.card;
     },
     get focus() {
       return focus;

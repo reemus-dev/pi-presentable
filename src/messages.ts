@@ -2,9 +2,9 @@ import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {getMarkdownTheme, type Theme} from "@earendil-works/pi-coding-agent";
 import {
-  backgroundAnsi,
   type Color,
   type Component,
+  getCapabilities,
   Markdown,
   stripTerminalSequences,
   visibleWidth,
@@ -13,7 +13,7 @@ import {
 import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
 import type {Span} from "./selection.js";
-import {surfaces} from "./surfaces.js";
+import {fill, surfaces} from "./surfaces.js";
 
 export type Prose = {
   owner: Component;
@@ -22,6 +22,7 @@ export type Prose = {
   role: Role;
   padding: number;
   streaming: boolean;
+  completeReply?: boolean;
   first: boolean;
   last: boolean;
 };
@@ -43,15 +44,23 @@ const Token = Type.Object({
   type: Type.String(),
   text: Type.Optional(Type.String()),
   lang: Type.Optional(Type.String()),
+  href: Type.Optional(Type.String()),
   raw: Type.String(),
 });
 type Block = Type.Static<typeof Token>;
 const Children = Compile(Type.Array(Token));
+const Cell = Type.Object({tokens: Type.Array(Token)});
+const Table = Compile(
+  Type.Object({header: Type.Array(Cell), rows: Type.Array(Type.Array(Cell))}),
+);
 const Parsed = Compile(
   Type.Object({tokens: Type.Array(Token), source: Type.String()}),
 );
 const Renderer = Type.Object({
-  theme: Type.Object({codeBlockIndent: Type.Optional(Type.String())}),
+  theme: Type.Object({
+    codeBlockIndent: Type.Optional(Type.String()),
+    quoteBorder: Type.Function([Type.String()], Type.String()),
+  }),
   renderToken: Type.Function([Token, Type.Number()], Type.Array(Type.String())),
 });
 const Native = Compile(Renderer);
@@ -70,17 +79,7 @@ const layouts = new WeakMap<
   }
 >();
 
-function fill(theme: Theme, line: string, width: number, bg: Color) {
-  const start = backgroundAnsi(bg, theme.getColorMode());
-  const spaces = " ".repeat(Math.max(0, width - visibleWidth(line)));
-  // Restore the surrounding message fill after syntax resets and code panels.
-  const text = line
-    .replaceAll("\u001B[0m", "\u001B[0m" + start)
-    .replaceAll("\u001B[49m", start);
-  return start + text + spaces + "\u001B[49m";
-}
-
-function table(rows: string[], theme: Theme) {
+function table(rows: string[], theme: Theme, stripe: Color) {
   // Pi falls back to raw Markdown if even one cell per column won't fit.
   if (!rows[0]?.startsWith("┌") || !rows.at(-1)?.endsWith("┘")) {
     return rows;
@@ -91,13 +90,18 @@ function table(rows: string[], theme: Theme) {
   );
   const header = rows.findIndex((row) => row.startsWith("├"));
   const border = theme.style("│", {fg});
-  return rows
-    .filter((row, index) => wrapped || index === header || !row.startsWith("├"))
-    .map((row) =>
-      row.startsWith("│")
-        ? row.replaceAll(/(?:^|(?<= ))│(?= |$)/gu, border)
-        : theme.style(row, {fg}),
-    );
+  const compact = rows.filter(
+    (row, index) => wrapped || index === header || !row.startsWith("├"),
+  );
+  const bodyRows = compact.length - header - 2;
+  const striped = !wrapped && bodyRows >= 6;
+  return compact.map((row, index) => {
+    if (!row.startsWith("│")) return theme.style(row, {fg});
+    const cells = row.replaceAll(/(?:^|(?<= ))│(?= |$)/gu, border);
+    if (striped && index > header && (index - header) % 2 === 0)
+      return fill(theme, cells, 0, stripe);
+    return cells;
+  });
 }
 
 // Pi drops its rendered blocks on invalidate() and leaves the map empty for
@@ -143,20 +147,40 @@ function renderBlock(
     return {rows: code.map((row) => fill(theme, " " + row, size, codeBg))};
   }
   if (token.type === "table") {
-    const rows = table(renderer.renderToken(token, wide), theme).flatMap(
-      (row) => wrapTextWithAnsi(row, wide),
-    );
+    const rows = table(
+      renderer.renderToken(token, wide),
+      theme,
+      codeBg,
+    ).flatMap((row) => wrapTextWithAnsi(row, wide));
     return {rows};
   }
   const rendered = renderer.renderToken(token, prose);
   const rows = rendered.flatMap((row) => wrapTextWithAnsi(row, prose));
-  // Pi wraps lists internally. Render a wide reference only for lists, so
-  // a hanging indent is not mistaken for a hard line break during selection.
+  // Pi wraps lists and quotes internally. Use a wide reference to separate
+  // soft wraps from real newlines, then verify against the selected cells.
+  const quote = token.type === "blockquote";
   const logical =
-    token.type === "list" && token.raw.length > prose
+    (token.type === "list" || quote) && token.raw.length > prose
       ? renderer.renderToken(token, Math.min(8192, token.raw.length * 2))
       : rendered;
-  return {rows, source: stripTerminalSequences(logical.join("\n"))};
+  if (!quote) return {rows, source: stripTerminalSequences(logical.join("\n"))};
+
+  // Nested quotes repeat the styled border. Never treat a literal pipe in
+  // the quoted text (or in a code sample) as another level of indentation.
+  const border = renderer.theme.quoteBorder("│ ");
+  function gutter(row: string) {
+    if (border === "│ " || !border) return 2;
+    let width = 2;
+    for (const part of row.split(border).slice(1, -1)) {
+      if (stripTerminalSequences(part)) break;
+      width += 2;
+    }
+    return width;
+  }
+  const source = logical
+    .map((row) => stripTerminalSequences(row).slice(gutter(row)))
+    .join("\n");
+  return {rows, source, gutters: rows.map(gutter)};
 }
 
 // Pi caches transformed Markdown with expanded tabs. Restore original tabs
@@ -172,9 +196,8 @@ function messageSource(markdown: Markdown, source: string) {
 // unescaped separators after removing the optional outer edges.
 function completeTable(token: Type.Static<typeof Token>) {
   if (token.type !== "table") return true;
-  const header: unknown = Reflect.get(token, "header");
-  const rows: unknown = Reflect.get(token, "rows");
-  if (!Array.isArray(header) || !Array.isArray(rows)) return false;
+  if (!Table.Check(token)) return false;
+  const {header, rows} = token;
   const lines = token.raw.trimEnd().split("\n");
   return (
     lines.length === rows.length + 2 &&
@@ -310,7 +333,9 @@ function sources(
     if (!safe) whole = false;
     if (
       safe &&
-      ["paragraph", "heading", "list", "table", "code"].includes(token.type)
+      ["paragraph", "heading", "list", "table", "code", "blockquote"].includes(
+        token.type,
+      )
     ) {
       const raw = token.raw.replace(/\n+$/u, "");
       const original =
@@ -410,6 +435,120 @@ function nestedCode(
   return result;
 }
 
+// Check the whole inline sequence against Pi's logical text. Content alone
+// cannot distinguish a code span from an identical path elsewhere in prose.
+function inlineCode(token: Block, source: string | undefined) {
+  if (
+    !source ||
+    !token.raw.includes("`") ||
+    (token.type !== "paragraph" && token.type !== "heading")
+  )
+    return;
+  const spans: NonNullable<Span["inline"]> = [];
+  let text =
+    token.type === "heading" ? (/^#{3,6} /u.exec(source)?.[0] ?? "") : "";
+  function visit(parent: Block): boolean {
+    const children: unknown = Reflect.get(parent, "tokens");
+    if (!Children.Check(children)) return false;
+    for (const child of children) {
+      if (child.type === "br") text += "\n";
+      else if (child.type === "codespan" && child.text) {
+        const start = text.length;
+        text += child.text;
+        spans.push({start, end: text.length, raw: child.raw});
+      } else if (Reflect.has(child, "tokens")) {
+        if (!visit(child)) return false;
+        if (
+          child.type === "link" &&
+          child.href &&
+          !getCapabilities().hyperlinks &&
+          child.text !== child.href
+        )
+          text += ` (${child.href})`;
+      } else if (child.text === undefined) {
+        return false;
+      } else {
+        text += child.text;
+      }
+    }
+    return true;
+  }
+  if (visit(token) && text === source && spans.length > 0) return spans;
+}
+
+// Use Pi's parsed destinations, not control sequences found in arbitrary
+// output. A link can appear in a table cell or inside a list or quote.
+function collectLinks(token: Block, links: Block[]) {
+  if (token.type === "link") {
+    if (token.raw !== token.href) links.push(token);
+    return;
+  }
+  if (token.type === "table" && Table.Check(token)) {
+    for (const cell of [...token.header, ...token.rows.flat()])
+      for (const child of cell.tokens) collectLinks(child, links);
+    return;
+  }
+  const children: unknown = Reflect.get(
+    token,
+    token.type === "list" ? "items" : "tokens",
+  );
+  if (Children.Check(children))
+    for (const child of children) collectLinks(child, links);
+}
+
+// Preserve the structure of a fully selected list or table. If a link also
+// occurs literally (for example in code), prefer visible cells to guessing.
+function labelledBlock(markdown: string, links: Block[]) {
+  let result = "";
+  let offset = 0;
+  for (const {raw, text} of links) {
+    if (!text || raw.includes("\n") || raw === markdown) return;
+    const start = markdown.indexOf(raw, offset);
+    if (start < 0 || markdown.lastIndexOf(raw) !== start) return;
+    result += markdown.slice(offset, start) + text;
+    offset = start + raw.length;
+  }
+  return result + markdown.slice(offset);
+}
+
+function proseCopy(
+  token: Block,
+  markdown: string | undefined,
+  rows: string[],
+  source: string | undefined,
+  actions: CopyAction[],
+  offset: number,
+): Pick<Span, "markdown" | "inline"> {
+  if (!markdown || token.type === "code") return {markdown};
+  const quote = token.type === "blockquote";
+  if (quote && actions[0]?.text !== markdown)
+    actions.push({label: "quoted Markdown", text: markdown, offset});
+  const links: Block[] = [];
+  if (markdown.includes("[") || markdown.includes("<"))
+    collectLinks(token, links);
+  const urls = new Set<string>();
+  for (const {href: url, text} of links) {
+    if (
+      !url ||
+      !text ||
+      urls.has(url) ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(url)
+    )
+      continue;
+    if (
+      getCapabilities().hyperlinks &&
+      !rows.some((row) => row.includes(`\u001B]8;;${url}\u001B\\`))
+    )
+      continue;
+    urls.add(url);
+    actions.push({label: "URL", text: url, offset});
+  }
+  const inline = inlineCode(token, source);
+  const onlyCode = inline?.length === 1 && inline[0]?.raw === markdown;
+  if (quote || onlyCode) return {inline};
+  return {markdown: labelledBlock(markdown, links), inline};
+}
+
 function layout(
   block: Prose,
   theme: Theme,
@@ -472,7 +611,7 @@ function layout(
   };
   for (const token of parsed.tokens) {
     if (token.type === "space") continue;
-    const {rows, source} = render(token);
+    const {rows, source, gutters} = render(token);
     if (rows.length === 0) {
       continue;
     }
@@ -482,6 +621,14 @@ function layout(
     const {code, markdown, nested} = blocks.get(token) ?? {};
     if (code)
       meta.actions.push({label: "code", text: code, offset: lines.length});
+    const copy = proseCopy(
+      token,
+      markdown,
+      rows,
+      source,
+      meta.actions,
+      lines.length,
+    );
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -509,10 +656,11 @@ function layout(
       nested: commands,
       at: lines.length,
       left: left + Number(token.type === "code"),
+      gutters,
       height: rows.length,
       kind: token.type,
       source: code ?? source,
-      markdown,
+      ...copy,
     });
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {

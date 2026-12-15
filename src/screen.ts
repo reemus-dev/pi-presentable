@@ -40,7 +40,7 @@ export function selectedMarkers(
     if (!line) continue;
     if (stop.kind === "message" && stop.marker === undefined) continue;
     const left = stop.marker ?? 0;
-    const right = left + {message: 1, group: 2, call: 3}[stop.kind];
+    const right = left + {message: 1, work: 2, group: 2, call: 3}[stop.kind];
     const from = row === start.row ? Math.max(left, start.col) : left;
     const to =
       row === end.row

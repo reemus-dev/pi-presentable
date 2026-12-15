@@ -12,8 +12,11 @@ export type Span = {
   height: number;
   left: number;
   kind?: string;
+  rule?: boolean;
   source?: string;
   markdown?: string;
+  gutters?: number[];
+  inline?: {start: number; end: number; raw: string}[];
   nested?: {
     at: number;
     columns: number[];
@@ -78,6 +81,7 @@ type Row = {
   before?: string;
   tabs?: number[];
   offset?: number;
+  sourceAt?: number;
 };
 
 function expandTabs(line: string) {
@@ -111,6 +115,7 @@ function matchRows(rows: Row[], {source, kind}: Pick<Span, "source" | "kind">) {
   let index = 0;
   let offset = 0;
   let line = expandTabs(lines[0] ?? "");
+  let lineStart = 0;
   const mapped: Row[] = [];
   let verified = 0;
   for (const row of rows) {
@@ -126,10 +131,18 @@ function matchRows(rows: Row[], {source, kind}: Pick<Span, "source" | "kind">) {
     }
     if ((!text && line.text.trim()) || !line.text.startsWith(text, offset))
       break;
-    mapped.push({text, left, before, tabs: line.tabs, offset});
+    mapped.push({
+      text,
+      left,
+      before,
+      tabs: line.tabs,
+      offset,
+      sourceAt: lineStart + offset,
+    });
     offset += text.length;
     if (!line.text.slice(offset).trim()) {
       verified = mapped.length;
+      lineStart += line.text.length + 1;
       index++;
       offset = 0;
       line = expandTabs(lines[index] ?? "");
@@ -184,17 +197,25 @@ function covered(
   return found;
 }
 
-type Piece = {text: string; before?: string; code?: string};
+type Piece = {text: string; before?: string; code?: string; sourceAt?: number};
+
+function joinPieces(parts: Piece[]) {
+  return parts
+    .map(({text, before}, index) =>
+      index === 0 ? text : (before ?? "\n") + text,
+    )
+    .join("");
+}
 
 function blockPieces(
   span: Span,
   lines: readonly string[],
   columns: (i: number) => Columns | undefined,
 ): Piece[] {
-  const visible: Row[] = lines.map((line) => ({
-    left: span.left,
-    text: stripTerminalSequences(line).slice(span.left).trimEnd(),
-  }));
+  const visible: Row[] = lines.map((line, i) => {
+    const left = span.left + (span.gutters?.[i] ?? 0);
+    return {left, text: stripTerminalSequences(line).slice(left).trimEnd()};
+  });
   const table =
     span.kind === "table" && visible[0]?.text.startsWith("┌") === true;
   const matched = matchRows(visible, span);
@@ -204,7 +225,31 @@ function blockPieces(
     if (matched && span.source)
       return [{text: span.markdown, code: span.source.replace(/\n+$/u, "")}];
   }
-  return fragments(span, rows, visible, table, columns);
+  const parts = fragments(span, rows, visible, table, columns);
+  if (!matched || !span.inline || !span.source) return parts;
+  return inlinePieces(span.source, span.inline, parts);
+}
+
+// Use the start of the actual drag, not a search for its text. Only restore
+// complete code spans when the selected characters match the logical line.
+function inlinePieces(
+  source: string,
+  inline: NonNullable<Span["inline"]>,
+  parts: Piece[],
+) {
+  const start = parts[0]?.sourceAt;
+  if (start === undefined) return parts;
+  let text = joinPieces(parts);
+  const end = start + text.length;
+  if (source.slice(start, end) !== text) return parts;
+  for (const code of inline.toReversed()) {
+    if (code.start < start || code.end > end) continue;
+    const before = text.slice(0, code.start - start);
+    const after = text.slice(code.end - start);
+    if (!before.trim() && !after.trim()) return parts;
+    text = before + code.raw + after;
+  }
+  return [{text}];
 }
 
 function fragments(
@@ -232,6 +277,7 @@ function fragments(
     const range = columns(i);
     if (!range || (table && !content(row, true))) continue;
     let text = fragment(row, range);
+    if (span.rule) text = text.replace(/─+/u, " ");
     if (span.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
     if (table)
       text = text
@@ -239,7 +285,13 @@ function fragments(
         .map((cell) => cell.trim())
         .join("\t")
         .trim();
-    parts.push({text, before: row.before});
+    const part: Piece = {text, before: row.before};
+    if (span.inline && row.sourceAt !== undefined) {
+      const prefix = Math.max(0, range.start - row.left);
+      part.sourceAt =
+        row.sourceAt + sliceByColumn(row.text, 0, prefix, true).length;
+    }
+    parts.push(part);
   }
   return parts;
 }
@@ -304,10 +356,5 @@ export function selectedText(
   // here would make Ctrl+X copy the last assistant message instead.
   if (start < 0) return "";
   if (start === finish) return parts[start]?.code ?? parts[start]?.text;
-  return parts
-    .slice(start, finish + 1)
-    .map(({text, before}, index) =>
-      index === 0 ? text : (before ?? "\n") + text,
-    )
-    .join("");
+  return joinPieces(parts.slice(start, finish + 1));
 }

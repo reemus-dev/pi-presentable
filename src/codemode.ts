@@ -208,6 +208,7 @@ export function codemode(
     : [script, response].filter((action) => action.text);
   return {
     verb: "Codemode",
+    nestedFailures: failures,
     card,
     state,
     actions,

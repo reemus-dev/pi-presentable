@@ -2,11 +2,25 @@ import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
+  backgroundAnsi,
+  type Color,
   colorToOkhsl,
   type OkhslChannels,
   okhslColor,
   rgbColor,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
+
+// Restore the surrounding fill after syntax resets and inset backgrounds.
+export function fill(theme: Theme, line: string, width: number, bg: Color) {
+  const start = backgroundAnsi(bg, theme.getColorMode());
+  const spaces = " ".repeat(Math.max(0, width - visibleWidth(line)));
+  const text = line
+    .replaceAll("\u001B[0m", "\u001B[0m" + start)
+    .replaceAll("\u001B[49m", start);
+  // A wrapped token can still have its own background at the line break.
+  return start + text + (spaces ? start + spaces : "") + "\u001B[49m";
+}
 
 const Channel = Type.Number({minimum: 0, maximum: 255});
 const Report = Compile(

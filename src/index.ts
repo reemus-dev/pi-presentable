@@ -90,9 +90,17 @@ export default function presentable(pi: ExtensionAPI) {
   });
   pi.on("session_start", (_event, ctx) => enable(ctx));
   pi.registerCommand("presentable", {
-    description: "Toggle conversation presentation for this session",
-    handler(_args, ctx) {
-      if (enabled) {
+    description: "Toggle Presentable, or choose conversation or activity view",
+    handler(args, ctx) {
+      const mode = args.trim();
+      if (mode === "conversation" || mode === "activity") {
+        if (!enabled) enable(ctx);
+        view?.conversation(mode === "conversation");
+      } else if (mode) {
+        ctx.ui.notify(
+          "Use /presentable, /presentable conversation or /presentable activity",
+        );
+      } else if (enabled) {
         ctx.ui.setWidget(key, undefined);
       } else {
         enable(ctx);

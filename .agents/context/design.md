@@ -24,12 +24,28 @@ margins. Preserve indentation. Keep answers in place as streaming ends. When the
 provider gives no phase, start in the reading column. A tool call can establish
 that the prose was progress.
 
+Keep the header rule on tables. If cells wrap, keep the row dividers too.
+Otherwise, use subtle alternating backgrounds from six body rows onward so the
+reader can track a row across columns without adding height.
+
 Keep progress and tool activity on the terminal background. Give messages one
 small step in lightness from that background, lighter in dark themes and darker
 in light themes. Give code one more step from its parent, keeping the same hue.
 Keep saturation low. Use the active Pi theme for tints, not text or link colors
 as backgrounds. Let adjacent user and reply panels meet directly in either
 order.
+
+## Conversation and activity views
+
+Start in activity view. `/presentable conversation` folds the work between a
+request and its completed reply under a bold, subtly tinted **Work** heading.
+Separate the heading from its totals with a quiet rule when space allows. Keep
+the totals visible when expanded. `/presentable activity` returns to the
+default. Keep individual folds in memory only. The reader can expand Work
+without changing the folds inside it. Keep inspected work open when a reply
+finishes. Never hide native warnings, uncertain boundaries or a truncated
+response to approximate an exchange. Group by what a reader can recognize on
+replay, not by live agent or turn numbers.
 
 ## Tool activity
 
@@ -58,18 +74,29 @@ order.
   filenames and change counts over incidental metadata. For long paths, drop
   leading directories before shortening the middle of the filename. Keep the
   start of long commands. Show the full path or command above the result when
-  the header cannot show it all.
+  the header cannot show it all. Highlight known shell input, not arbitrary
+  output. Leave a blank line between distinct input and result sections when the
+  renderer supplies no separation. Keep questions before their answers where the
+  renderer makes both unambiguous.
 - Tint the expanded header. Give clickable headers and guides a low-contrast
   hover tint. Reserve the stronger highlight for individual actions. Indent the
   result beneath a subtle guide that stops before the next header. Avoid
-  repeating the title. Preserve diff syntax, old and new line numbers, wrapped
-  continuations and intraline highlighting.
-- Give notices their own header at the point where they arrived. Keep the
-  outcome visible. A notice interrupts a group and never counts as a call.
+  repeating the title. Preserve diff syntax, old and new line numbers and
+  wrapped continuations. Use a stronger shade of the line background for
+  individual changed tokens. Keep just the line tint for broad rewrites.
+- Keep notices in order and never count them as calls. A turn-end check can
+  close the preceding activity with its own expandable row. Final checks belong
+  at the settle boundary. Other notices interrupt the group. Treat compaction
+  and branch summaries as milestones, not tools. Preserve Pi's transformations.
+- Distinguish tool failures, failed checks and nested failures. Retain explicit
+  verification outcomes when folded. A successful command does not establish
+  that tests passed or that an earlier failure was resolved.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
-  larger than the glyphs. Name the action on the editor border. Keep controls
-  out of selection and search. Never shift text to show them or require special
-  fonts or mouse motion.
+  larger than the glyphs. Use icons, numbering links that share a row. Align
+  local actions to the content and the message icon to the pane’s right edge on
+  a separate row even mid-reply. Name the action on the editor border. Keep
+  controls out of selection and search. Never shift text to show them or require
+  special fonts or mouse motion.
 
 ## Interaction
 
@@ -115,7 +142,10 @@ copy-on-select preference.
 | Selection                               | Payload                                                                                                                         |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Fragment of prose or code               | Visible text in reading order without decoration, gutter numbers, guides or soft wraps. Preserve real newlines and indentation. |
-| Whole list, heading, paragraph or table | Original Markdown for the covered block.                                                                                        |
+| Inline code in a paragraph or heading   | Keep backticks around a complete span selected with surrounding prose. Copy a path or command alone without backticks.          |
+| Block quote                             | Plain text without quote bars. Keep paragraph breaks.                                                                           |
+| Link                                    | Copy the label, not the Markdown link. In terminals that print the URL, readers can select it directly.                         |
+| Whole list, heading, paragraph or table | Preserve block Markdown, with the same exceptions for links and standalone inline code.                                         |
 | Code alone, even every line             | Plain code without fences so a command can go straight into a terminal.                                                         |
 | Entire code block plus other content    | Include fences and the language tag. Blank padding alone does not count.                                                        |
 
@@ -123,18 +153,21 @@ Exclude folded content, hidden instructions and unrelated source. Cancel stale
 selections when reflow changes the selected cells. Prefer the visible fragment
 when mapping is uncertain. Repeated text alone cannot identify a source row.
 
-Offer explicit actions for message Markdown, code, the original Bash command,
-output, the recorded unified edit patch and written content. Only offer sources
-that exist. Label truncated output as an excerpt. For an open extension body,
-copy displayed text without terminal controls. Offer Markdown only when the
-transformed source is safe and stock Pi renders it identically.
+Offer explicit actions for message Markdown, quoted Markdown, link destinations,
+code, the original Bash command, output, the recorded unified edit patch and
+written content. Preview the URL on the editor border before copying. Only offer
+sources that exist. Label truncated output as an excerpt. For an open extension
+body, copy displayed text without terminal controls. Offer Markdown only when
+the transformed source is safe and stock Pi renders it identically.
 
 ## Pi integration constraints
 
 - Pi's tool renderer handles one call at a time. A visible card adds spacing.
   Use a single group component for adjacent rows. Use Pi's ordered assistant
   content and matching cards for live and reopened sessions, never paint order,
-  a parallel event history or fixture metadata.
+  a parallel event history or fixture metadata. Pi can insert a status while
+  streaming, for example when restoring queued input. Leave it visible between
+  groups and verify the next card as usual.
 - Group verified calls by default. Renderer recognition enables richer labels
   and copy actions, not grouping. A custom call can contain the entire script or
   redact sensitive arguments. Preserve both call and result, including their
@@ -180,3 +213,6 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    use the guide. Open a failed Filehooks report without changing either
    neighboring group. Inside Codemode, inspect the failed child and return to
    Calls with the keyboard. Check the same gestures on an unfamiliar renderer.
+6. Switch to conversation view, open Work, inspect a result and return to
+   activity view. Compare a late result that moves its header offscreen by one
+   row with an unrelated reply that should keep following.

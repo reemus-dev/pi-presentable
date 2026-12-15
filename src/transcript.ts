@@ -31,6 +31,7 @@ import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
 import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
 import {blockText, toolActions} from "./copy.js";
+import {timelineEvent} from "./events.js";
 import {
   message,
   type MessageLayout,
@@ -377,8 +378,12 @@ function assistantContent(assistant: AssistantMessageComponent) {
     warning,
     thinkingVisible,
     progress: hasCalls || trailing,
+    complete: stopReason === "stop" && !fields.isStreaming && !hasCalls,
   };
 }
+
+// Only Pi's already-visible regions may travel with folded work.
+const thinkingRegions = new WeakSet<Component>();
 
 function assistantItems(
   assistant: AssistantMessageComponent,
@@ -394,10 +399,34 @@ function assistantItems(
   const items: Item[] = [];
   let cursor = 0;
   let inThinking = false;
-  // Both live and replay put the cards after the assistant. Pi has already
-  // joined results by ID. Read the content order, verifying each adjacent card
-  // before consuming it. A mismatch leaves the entire native sequence in place.
+  // Pi joins results by ID. Verify every card in content order before
+  // consuming the batch. A mismatch leaves the entire sequence native.
+  let next = start;
   const ids = new Set<string>();
+  function appendTool(part: Type.Static<typeof Tool>) {
+    if (ids.has(part.id)) return false;
+    // Restoring queued input can insert a status before the next card.
+    // Keep the pair as a native group boundary regardless of wording or
+    // severity. Never search ahead for a matching card.
+    const spacer = siblings[next];
+    const text = siblings[next + 1];
+    if (spacer instanceof Spacer && text instanceof Text) {
+      items.push({other: spacer}, {other: text});
+      next += 2;
+    }
+    const item = callItem(part, siblings[next++], builtins, theme);
+    if (!item) return false;
+    ids.add(part.id);
+    if (
+      stopReason === "aborted" &&
+      "call" in item &&
+      item.call.state === "failed"
+    )
+      item.call.state = "cancelled";
+    items.push(item);
+    return true;
+  }
+
   let index = 0;
   let previous: Prose | undefined;
   for (const part of content) {
@@ -412,6 +441,7 @@ function assistantItems(
           0,
         );
         thinking.addChild(region);
+        thinkingRegions.add(thinking);
         items.push({other: new Spacer(1)}, {other: thinking});
         previous = undefined;
       }
@@ -421,18 +451,7 @@ function assistantItems(
     inThinking = false;
     if (part.type === "toolCall") {
       previous = undefined;
-      const item = callItem(part, siblings[start + ids.size], builtins, theme);
-      if (!item || ids.has(part.id)) {
-        return;
-      }
-      ids.add(part.id);
-      if (
-        stopReason === "aborted" &&
-        "call" in item &&
-        item.call.state === "failed"
-      )
-        item.call.state = "cancelled";
-      items.push(item);
+      if (!appendTool(part)) return;
     } else if (part.text.trim()) {
       const markdown = visible[cursor++];
       if (!(markdown instanceof Markdown)) return;
@@ -446,6 +465,7 @@ function assistantItems(
         role,
         padding: fields.outputPad,
         streaming: fields.isStreaming,
+        completeReply: role === "reply" && parts.complete,
         first,
         last: true,
       };
@@ -455,7 +475,7 @@ function assistantItems(
   }
   if (cursor !== visible.length) return;
   if (warning) items.push({other: new Spacer(1)}, {other: warning});
-  return {items, consumed: ids.size};
+  return {items, consumed: next - start};
 }
 
 function isPanel(item: Item | undefined) {
@@ -465,6 +485,86 @@ function isPanel(item: Item | undefined) {
     "role" in item.other &&
     item.other.role !== "progress"
   );
+}
+
+type Group = (
+  | {other: Component | Prose}
+  | {calls: Call[]; work?: Component}
+) & {parent?: Component};
+
+// Only fold a complete request → work → reply. Unclassified components,
+// interruptions, steering and session boundaries must never disappear.
+function exchanges(
+  groups: Group[],
+  state: ActivityState,
+  all: boolean,
+  reading?: Component,
+) {
+  const result: Group[] = [];
+  let start = -1;
+  for (const group of groups) {
+    if ("other" in group && !("render" in group.other)) {
+      const block = group.other;
+      if (block.role === "user") start = result.length;
+      else if (block.role !== "progress") {
+        if (start >= 0 && block.completeReply)
+          foldExchange(result, start, state, all, reading);
+        start = -1;
+      }
+    }
+    result.push(group);
+  }
+  return result;
+}
+
+function containsCard(group: Group, card: Component) {
+  if ("calls" in group) return group.calls.some((call) => call.card === card);
+  return !("render" in group.other) && group.other.owner === card;
+}
+
+function canFold(call: Call) {
+  if (call.verb === "Notice") return !!call.checks;
+  return call.state !== "queued" && call.state !== "running";
+}
+
+function foldExchange(
+  groups: Group[],
+  start: number,
+  state: ActivityState,
+  all: boolean,
+  reading?: Component,
+) {
+  const request = groups[start];
+  if (!request || !("other" in request) || "render" in request.other) return;
+  const work = request.other.owner;
+  const children = groups.slice(start + 1);
+  const calls: Call[] = [];
+  for (const child of children) {
+    if ("other" in child) {
+      if (
+        "render" in child.other &&
+        !(child.other instanceof Spacer) &&
+        !thinkingRegions.has(child.other)
+      )
+        return;
+      continue;
+    }
+    for (const call of child.calls) {
+      if (!canFold(call)) return;
+      calls.push(call);
+    }
+  }
+  if (!calls.some((call) => call.verb !== "Notice")) return;
+  if (!state.seenWork.has(work)) {
+    state.seenWork.add(work);
+    if (reading && children.some((child) => containsCard(child, reading)))
+      state.openWork.add(work);
+  }
+  groups.length = start + 1;
+  groups.push({work, calls});
+  if (all || state.openWork.has(work)) {
+    for (const child of children) groups.push({...child, parent: work});
+  } else groups.push({other: new Spacer(1)});
 }
 
 function project(
@@ -518,16 +618,36 @@ function project(
         },
       });
     } else {
-      const entry = notice(child);
+      const entry = timelineEvent(child) ?? notice(child);
       items.push({other: entry ? {notice: entry} : child});
     }
   }
-  return groupAdjacent(items).map((group) => {
-    if ("calls" in group) return group;
-    const {other} = group;
-    if ("render" in other || "markdown" in other) return {other};
-    return {calls: [other.notice]};
-  });
+  return groupReports(items);
+}
+
+function groupReports(items: Item[]) {
+  const groups: Group[] = [];
+  for (const group of groupAdjacent(items)) {
+    if ("calls" in group) {
+      groups.push(group);
+      continue;
+    }
+    if ("render" in group.other || "markdown" in group.other) {
+      groups.push({other: group.other});
+      continue;
+    }
+    const {notice: report} = group.other;
+    const previous = groups.at(-1);
+    if (
+      report.checks === "turn_end" &&
+      previous &&
+      "calls" in previous &&
+      previous.calls.at(-1)?.verb !== "Notice"
+    )
+      previous.calls.push(report);
+    else groups.push({calls: [report]});
+  }
+  return groups;
 }
 
 function addMessage(
@@ -570,7 +690,7 @@ function addMessage(
     };
   } else if (head?.label === "Markdown") stop.copy.actions.shift();
   for (const action of actions) {
-    if (action.label === "code")
+    if (action.label !== "Markdown")
       stop.copy.actions.push({
         ...action,
         offset: top - stop.row + (action.offset ?? 0),
@@ -580,6 +700,14 @@ function addMessage(
 }
 
 const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
+
+function assignParent(stops: Stop[], parent: Component) {
+  for (const stop of stops) {
+    if (stop.parent) continue;
+    stop.parent = parent;
+    stop.parentKind = "work";
+  }
+}
 
 function renderChat(
   view: Container,
@@ -613,6 +741,7 @@ function renderChat(
       theme,
       meta,
       focus?.kind === "message" ? undefined : focus,
+      group.work,
     );
   });
   const rows = view.render(width);
@@ -628,6 +757,7 @@ function renderChat(
     const part = parts[index];
     if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
     const height = part.length;
+    const firstStop = stops.length;
     if ("other" in group) {
       const block = group.other;
       const meta = messages.get(index);
@@ -641,13 +771,16 @@ function renderChat(
       const meta = activities.get(index);
       if (parent && meta) {
         for (const span of meta.spans) spans.push({...span, at: top + span.at});
-        if (group.calls.length > 1)
+        if (group.work)
+          stops.push({kind: "work", card: group.work, row: top + 1});
+        else if (group.calls.length > 1 && group.calls[1]?.verb !== "Notice")
           stops.push({kind: "group", card: parent, row: top + 1});
         for (const [offset, header] of meta.headers) {
           stops.push({kind: "call", ...header, row: top + offset});
         }
       }
     }
+    if (group.parent) assignParent(stops.slice(firstStop), group.parent);
     top += height;
   }
   return {rows, stops, spans, width};
@@ -841,7 +974,10 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         const all = expandAll();
         if (all) state.hover = undefined;
         const groups = project(chat.children, builtins(), theme);
-        frame = renderChat(view, groups, state, all, theme, width, nav.focus);
+        const visible = state.conversation
+          ? exchanges(groups, state, all, nav.reading)
+          : groups;
+        frame = renderChat(view, visible, state, all, theme, width, nav.focus);
         releaseFocus(frame.spans);
         current = view;
         return frame.rows;
@@ -853,6 +989,13 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   document.children[2] = wrapper;
   return {
+    conversation(enabled: boolean) {
+      if (disposed || enabled === state.conversation) return;
+      state.conversation = enabled;
+      clearHover();
+      tui.resetTextSelection();
+      tui.requestRender();
+    },
     input(data: string, alternate?: string) {
       if (disposed) return;
       try {

@@ -9,6 +9,7 @@ import {
   stripTerminalSequences,
   type TuiAltScreen,
   type TuiMouseEvent,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Stop} from "./navigation.js";
 import {surfaces} from "./surfaces.js";
@@ -23,9 +24,11 @@ export type CopyAction = {
     | "patch"
     | "content"
     | "Markdown"
+    | "quoted Markdown"
+    | "URL"
     | "code";
   text: string;
-  // Content row relative to the inspection stop. Message buttons sit one row above it.
+  // Content row relative to the inspection stop.
   offset?: number;
 };
 export type CopyArea = {
@@ -107,13 +110,40 @@ export function toolActions(
 }
 
 function button({label}: CopyAction) {
-  if (label === "code" || label === "script") return " <> ";
+  if (label === "script") return " <> ";
   if (label === "command") return " >_ ";
   return " ⧉ ";
 }
 
 export function buttonWidth(actions: CopyAction[]) {
   return actions.reduce((size, action) => size + button(action).length + 1, 0);
+}
+
+// A long sources list can have more links than fit on the padding row.
+// Reveal later URLs as Tab advances.
+function fit(
+  slot: CopyAction[],
+  end: number,
+  selected: CopyAction | undefined,
+) {
+  const urls = slot.filter((action) => action.label === "URL");
+  const fixed =
+    urls.length < 2 ? slot : slot.filter((action) => action.label !== "URL");
+  const controls = fixed.map((action) => ({
+    action,
+    label: button(action),
+  }));
+  if (urls.length < 2) return controls;
+  const room = Math.max(0, end - buttonWidth(fixed));
+  const count = Math.floor(room / (4 + String(urls.length).length));
+  const index = selected ? urls.indexOf(selected) : -1;
+  const start = Math.max(0, index - count + 1);
+  for (const [i, action] of urls.slice(start, start + count).entries())
+    controls.push({
+      action,
+      label: ` ⧉${start + i + 1} `,
+    });
+  return controls;
 }
 
 type Hit = {
@@ -205,6 +235,7 @@ export function copyControls(
   function slotsFor(stop: Stop, actions: CopyAction[]) {
     const slots = new Map<number, CopyAction[]>();
     for (const action of actions) {
+      if (stop.kind === "message" && action.label === "Markdown") continue;
       const y =
         stop.row -
         view.scrollTop +
@@ -214,19 +245,6 @@ export function copyControls(
       const slot = slots.get(y) ?? [];
       slot.push(action);
       slots.set(y, slot);
-    }
-    // A tall reply may start above the viewport. Keep Markdown reachable
-    // from its bottom padding or alongside a visible code action.
-    const first = actions[0];
-    if (
-      stop.kind === "message" &&
-      first?.label === "Markdown" &&
-      stop.row <= view.scrollTop
-    ) {
-      const bottom = stop.row + (stop.copy?.below ?? 0) - view.scrollTop;
-      if (bottom >= 0 && bottom < view.viewportHeight)
-        slots.set(bottom, [first]);
-      else slots.values().next().value?.unshift(first);
     }
     return slots;
   }
@@ -239,20 +257,26 @@ export function copyControls(
     choice: number,
   ) {
     if (!stop.copy) return;
-    const {actions, end} = stop.copy;
-    for (const [y, slot] of slotsFor(stop, actions)) {
-      const line = screen[y];
-      const size = buttonWidth(slot) - 1;
-      let x = end - size;
-      if (
-        line === undefined ||
-        x < 1 ||
-        end > width ||
+    const {actions, end, above, below} = stop.copy;
+    function paintRow(
+      y: number,
+      line: string,
+      slot: CopyAction[],
+      right: number,
+    ) {
+      const controls = fit(slot, right, actions[choice]);
+      const size = controls.reduce((n, {label}) => n + label.length + 1, -1);
+      let x = right - size;
+      if (x < 1 || right > width) return;
+      if (stop.kind === "message") {
+        // Only use trailing space, never a gap inside code or a wide glyph.
+        if (visibleWidth(stripTerminalSequences(line).trimEnd()) > x) return;
+      } else if (
         stripTerminalSequences(sliceByColumn(line, x, size, true)).trim()
-      )
-        continue;
-      for (const action of slot) {
-        const label = button(action);
+      ) {
+        return;
+      }
+      for (const {action, label} of controls) {
         const hit = {stop, action, x, y, width: label.length};
         const hot = pointer
           ? contains(hit, pointer)
@@ -271,6 +295,26 @@ export function copyControls(
         hits.push(hit);
         x += label.length + 1;
       }
+      return true;
+    }
+
+    const slots = slotsFor(stop, actions);
+    let message =
+      stop.kind === "message" && actions[0]?.label === "Markdown"
+        ? actions[0]
+        : undefined;
+    const row = stop.row - view.scrollTop;
+    const bottom = Math.min(view.viewportHeight - 1, row + below);
+    for (let y = Math.max(0, row - above); y <= bottom; y++) {
+      const line = screen[y];
+      if (line === undefined) continue;
+      const slot = slots.get(y);
+      if (slot) {
+        paintRow(y, line, slot, end);
+        continue;
+      }
+      if (!message) continue;
+      if (paintRow(y, line, [message], width - 1)) message = undefined;
     }
   }
 
@@ -319,6 +363,8 @@ export function copyControls(
       const hover = pointer && hitAt(pointer);
       if (!hover) return;
       const keyboard = focus?.copy?.actions[choice];
+      if (hover.action.label === "URL")
+        return ` Click to copy URL: ${hover.action.text}`;
       const hint = ` Click to copy ${hover.action.label}`;
       return keyboard ? `${hint}  C copy ${keyboard.label}` : hint;
     },

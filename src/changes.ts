@@ -1,3 +1,4 @@
+import {type ArrayChange, diffArrays} from "diff";
 import {
   getLanguageFromPath,
   highlightCode,
@@ -11,6 +12,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import {fill} from "./surfaces.js";
 
 type Line = {
   old: string;
@@ -69,27 +71,49 @@ function commonEdges(a: string[], b: string[]) {
   const length = Math.min(a.length, b.length);
   while (start < length && a[start] === b[start]) start++;
   while (end < length - start && a.at(-1 - end) === b.at(-1 - end)) end++;
-  return {start, end, score: start + end};
+  return start + end;
 }
 
-// Compare whole words and slice the highlighted result by terminal columns.
 function emphasize(
-  styled: string,
-  tokens: string[],
-  start: number,
-  end: number,
+  line: Line,
+  parts: ArrayChange<string>[],
+  styled: Map<Line, string>,
   theme: Theme,
 ) {
-  if (start + end === tokens.length) return styled;
-  const left = visibleWidth(tokens.slice(0, start).join(""));
-  const right = visibleWidth(tokens.slice(0, tokens.length - end).join(""));
-  return (
-    sliceByColumn(styled, 0, left, true) +
-    theme.style(sliceByColumn(styled, left, right - left, true), {
-      underline: true,
-    }) +
-    sliceByColumn(styled, right, Infinity, true)
-  );
+  const added = line.sign === "+";
+  const ranges = [];
+  let column = 0;
+  let changed = 0;
+  for (const part of parts) {
+    if (added ? part.removed : part.added) continue;
+    const width = visibleWidth(part.value.join(""));
+    if (part.added || part.removed) {
+      ranges.push({column, width});
+      changed += width;
+    }
+    column += width;
+  }
+  // A mostly rewritten line already has a full-row tint. Ignore indentation
+  // when deciding whether more emphasis would help.
+  if (!changed || changed * 2 > visibleWidth(line.text.trimStart())) return;
+  const colors = theme.colors;
+  const bg = added
+    ? mixColors(colors.toolSuccessBg, colors.toolDiffAdded, 0.2, "srgb")
+    : mixColors(colors.toolErrorBg, colors.toolDiffRemoved, 0.2, "srgb");
+  const code = styled.get(line) ?? line.text;
+  let result = "";
+  let left = 0;
+  for (const range of ranges) {
+    result += sliceByColumn(code, left, range.column - left, true);
+    result += fill(
+      theme,
+      sliceByColumn(code, range.column, range.width, true),
+      0,
+      bg,
+    );
+    left = range.column + range.width;
+  }
+  styled.set(line, result + sliceByColumn(code, left, Infinity, true));
 }
 
 function emphasizeRun(
@@ -109,26 +133,25 @@ function emphasizeRun(
     const last = Math.min(cursor + 4, long.length - (short.length - i));
     let best = candidates[cursor];
     if (!best) break;
-    let edges = commonEdges(tokens, best.tokens);
+    let score = commonEdges(tokens, best.tokens);
     for (let j = cursor + 1; j <= last; j++) {
       const candidate = candidates[j];
       if (!candidate) break;
       const match = commonEdges(tokens, candidate.tokens);
-      if (match.score > edges.score) {
-        edges = match;
+      if (match > score) {
+        score = match;
         best = candidate;
         cursor = j;
       }
     }
     cursor++;
-    if (edges.score === 0) continue;
-    for (const row of [{line, tokens}, best]) {
-      const code = styled.get(row.line) ?? row.line.text;
-      styled.set(
-        row.line,
-        emphasize(code, row.tokens, edges.start, edges.end, theme),
-      );
-    }
+    if (tokens.length === 0 || best.tokens.length === 0) continue;
+    const [before, after] =
+      line.sign === "-" ? [tokens, best.tokens] : [best.tokens, tokens];
+    const parts = diffArrays(before, after, {maxEditLength: 48});
+    if (!parts) continue;
+    emphasize(line, parts, styled, theme);
+    emphasize(best.line, parts, styled, theme);
   }
 }
 
@@ -213,8 +236,7 @@ export function renderEdit(
       Math.max(1, width - gutter),
     ).entries()) {
       const row = (i === 0 ? prefix : " ".repeat(gutter)) + part;
-      const padding = " ".repeat(Math.max(0, width - visibleWidth(row)));
-      rows.push(changed ? theme.style(row + padding, {bg}) : row);
+      rows.push(changed ? fill(theme, row, width, bg) : row);
     }
   }
   return {rows, gutter, source: lines.map((line) => line.source).join("\n")};

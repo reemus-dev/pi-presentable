@@ -1,4 +1,8 @@
-import type {Theme, ThemeColor} from "@earendil-works/pi-coding-agent";
+import {
+  highlightCode,
+  type Theme,
+  type ThemeColor,
+} from "@earendil-works/pi-coding-agent";
 import {
   type Component,
   type Container,
@@ -36,6 +40,9 @@ export type Call = Activity & {
   durationMs?: number;
   nested?: boolean;
   note?: string;
+  nestedFailures?: number;
+  outcome?: string;
+  checks?: "turn_end" | "agent_before_settle";
   children?: () => Call[];
 } & (Body | {view: (open: boolean, expandedHere: WeakSet<Component>) => Body});
 
@@ -122,17 +129,28 @@ function status(call: Call, theme: Theme, width: number) {
   );
 }
 
-function summary(calls: Call[], open: boolean, theme: Theme) {
+function summary(calls: Call[], showTotals: boolean, theme: Theme) {
   const parts = [];
-  const failed = calls.filter((call) => call.state === "failed").length;
+  const failed = calls.filter(
+    (call) => call.state === "failed" && !call.checks,
+  ).length;
   if (failed) parts.push(theme.fg("error", `× ${failed} failed`));
-  if (!open) {
+  if (calls.some((call) => call.checks && call.state === "failed"))
+    parts.push(theme.fg("error", "× checks failed"));
+  if (showTotals) {
+    const nested = calls.reduce((n, call) => n + (call.nestedFailures ?? 0), 0);
+    if (nested) parts.push(theme.fg("error", `× ${nested} nested failed`));
+    const activeOutcomes = calls.flatMap((call) =>
+      call.state === "done" && call.outcome ? [call.outcome] : [],
+    );
     const active = calls.filter(
       (call) => call.state === "running" || call.state === "queued",
     ).length;
     if (active) parts.push(theme.fg("warning", `◌ ${active} active`));
     const cancelled = calls.filter((call) => call.state === "cancelled").length;
     if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
+    for (const outcome of new Set(activeOutcomes))
+      parts.push(theme.fg("muted", outcome));
     const total = {added: 0, removed: 0};
     for (const call of calls) {
       if (call.changes) {
@@ -145,7 +163,19 @@ function summary(calls: Call[], open: boolean, theme: Theme) {
   return parts.join("  ");
 }
 
-export type Header = {kind: "group" | "call"; card: Component};
+function workHeading(theme: Theme, caret: string, calls: string, room: number) {
+  const title = " " + caret + theme.bold(theme.fg("accent", "Work"));
+  const space = Math.max(0, room - visibleWidth(title));
+  const count = space >= calls.length + 6 ? theme.fg("muted", calls + " ") : "";
+  const gap = space - visibleWidth(count);
+  const rule =
+    gap >= 5
+      ? theme.fg("dim", "  " + "─".repeat(gap - 4) + "  ")
+      : " ".repeat(gap);
+  return title + rule + count;
+}
+
+export type Header = {kind: "work" | "group" | "call"; card: Component};
 export type ActivityLayout = {
   headers: Map<
     number,
@@ -155,6 +185,7 @@ export type ActivityLayout = {
       parent?: Component;
       parentKind?: Header["kind"];
       marker: number;
+      bodyRows: number;
     }
   >;
   spans: (Span & {owner: Component})[];
@@ -169,14 +200,26 @@ type FoldedRow = {
 export class ActivityState {
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Hover | undefined;
+  conversation = false;
+  readonly seenWork = new WeakSet<Component>();
+  readonly openWork = new WeakSet<Component>();
   readonly closedGroups = new WeakSet<Component>();
   readonly openCalls = new WeakSet<Component>();
   readonly expandedHere = new WeakSet<Component>();
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
 
+  private folds(kind: Header["kind"]) {
+    if (kind === "work") return this.openWork;
+    return kind === "group" ? this.closedGroups : this.openCalls;
+  }
+
+  isOpen({kind, card}: Header) {
+    return this.folds(kind).has(card) !== (kind === "group");
+  }
+
   toggle(header: Header) {
-    const set = header.kind === "group" ? this.closedGroups : this.openCalls;
+    const set = this.folds(header.kind);
     if (!set.delete(header.card)) set.add(header.card);
     this.changed = header;
   }
@@ -191,6 +234,35 @@ type Guide = {
   content?: Container;
 };
 
+function marker(call: Call, icon: string) {
+  if (call.checks) return "  ";
+  return icon ? icon + " " : "";
+}
+
+function targetRows(source: string, call: Call, width: number, next?: string) {
+  const rows =
+    call.verb === "Bash"
+      ? highlightCode(source, "bash").flatMap((line) =>
+          wrapTextWithAnsi(line, width),
+        )
+      : wrapTextWithAnsi(source, width);
+  if (stripTerminalSequences(next ?? "").trim() && !source.endsWith("\n"))
+    rows.push("");
+  return rows;
+}
+
+function preview(call: Call, expanded: boolean, raw: string, target: string) {
+  if (!expanded) return target;
+  if (call.verb === "Bash" && raw === target)
+    return highlightCode(target, "bash").join("");
+  if (
+    ("view" in call && raw !== target) ||
+    (call.nested && call.verb === "Tool")
+  )
+    return "";
+  return target;
+}
+
 export function activity(
   calls: Call[],
   state: ActivityState,
@@ -198,14 +270,15 @@ export function activity(
   theme: Theme,
   {headers, spans}: ActivityLayout,
   focus: Header | undefined,
+  work?: Component,
 ): Component {
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
-  const group =
-    calls.length === 1
-      ? undefined
-      : ({kind: "group", card: head.card} as const);
-  const open = expandAll || !state.closedGroups.has(head.card);
+  const tools = calls.filter((call) => call.verb !== "Notice");
+  let group: Header | undefined;
+  if (work) group = {kind: "work", card: work};
+  else if (tools.length > 1) group = {kind: "group", card: head.card};
+  const open = expandAll || !group || state.isOpen(group);
   const guides: Guide[] = [];
   const {expanded: expandedBg, hover: hoverBg} = surfaces(theme);
   const caret = (expanded: boolean, hovered: boolean) =>
@@ -216,13 +289,13 @@ export function activity(
     width: number,
     focused: boolean,
     hovered: boolean,
-    expanded = false,
+    tinted = false,
   ) {
     if (focused) {
       const bar = theme.fg("accent", "▎");
       return theme.bg("selectedBg", bar + pad(row, width).slice(1));
     }
-    if (!hovered && !expanded) return row;
+    if (!hovered && !tinted) return row;
     return theme.style(pad(row, width), {bg: hovered ? hoverBg : expandedBg});
   }
 
@@ -250,14 +323,14 @@ export function activity(
       for (const row of rows) lines.push(guide + row);
     }
     const at = lines.length;
+    const detail = body.detail?.(width, state.expandedHere);
     if (fullTarget) {
       const source = fullTarget
         .split("\n")
         .map(replaceControlCharacters)
         .join("\n");
-      append(wrapTextWithAnsi(source, width), 0, source);
+      append(targetRows(source, call, width, detail?.rows[0]), 0, source);
     }
-    const detail = body.detail?.(width, state.expandedHere);
     const start = lines.length;
     if (detail && detail.rows.length > 0)
       append(detail.rows, detail.gutter, detail.source);
@@ -279,22 +352,26 @@ export function activity(
   }
 
   function groupRow(width: number, card: Component) {
-    spans.push({owner: card, at: 1, height: 1, left: 3, kind: "header"});
-    const right = truncateToWidth(summary(calls, open, theme), width - 9);
+    const span = {owner: card, at: 1, height: 1, left: 3, kind: "header"};
+    spans.push({...span, rule: !!work});
+    const totals = summary(calls, !!work || !open, theme);
+    const right = truncateToWidth(totals, width - (work ? 10 : 9));
     const room = width - 3 - visibleWidth(right);
-    const hovered = state.hover?.kind === "group" && state.hover.card === card;
-    const count = `  ·  ${calls.length} calls`;
+    const kind = work ? "work" : "group";
+    const hovered = state.hover?.kind === kind && state.hover.card === card;
+    const callsLabel = `${tools.length} ${tools.length === 1 ? "call" : "calls"}`;
+    const focused = focus?.kind === kind && focus.card === card;
+    const arrow = caret(open, hovered);
+    if (work) {
+      const heading = workHeading(theme, arrow, callsLabel, room);
+      return paint(heading + " " + right, width, focused, hovered, true);
+    }
+    const count = `  ·  ${callsLabel}`;
     const suffix =
       room >= visibleWidth(count) + 9 ? theme.fg("muted", count) : "";
-    const title =
-      " " + caret(open, hovered) + theme.fg("accent", groupTitle(calls, open));
+    const title = " " + arrow + theme.fg("accent", groupTitle(tools, open));
     const row = truncateToWidth(title, room - visibleWidth(suffix)) + suffix;
-    return paint(
-      pad(row, room) + " " + right,
-      width,
-      focus?.kind === "group" && focus.card === card,
-      hovered,
-    );
+    return paint(pad(row, room) + " " + right, width, focused, hovered);
   }
 
   function callRow(
@@ -330,7 +407,7 @@ export function activity(
       return cached.row;
     const end = truncateToWidth(right, Math.max(0, width - indent - 9));
     const left = width - 3 - visibleWidth(end);
-    const glyph = icon && left - indent >= 18 ? icon + " " : "";
+    const glyph = left - indent >= 18 ? marker(call, icon) : "";
     const prefix =
       " ".repeat(indent) +
       caret(expanded, hovered) +
@@ -346,11 +423,7 @@ export function activity(
       room,
       space,
     );
-    // For an extension heading that needs a second line, show the full
-    // subtitle beneath the label instead of printing its first half twice.
-    const overflow = "view" in call && raw !== target;
-    const rawPreview = call.nested && verb === "Tool";
-    const subtitle = expanded && (overflow || rawPreview) ? "" : target;
+    const subtitle = preview(call, expanded, raw, target);
     const header =
       pad(truncateToWidth(prefix + subtitle, left), left) + " " + end;
     const row = {
@@ -421,6 +494,7 @@ export function activity(
       card,
       copy,
       marker: indent,
+      bodyRows: lines.length - row - 1,
       parent: parent?.card,
       parentKind: parent?.kind,
     });
@@ -461,7 +535,7 @@ export function activity(
       const lines = [""];
       if (group) {
         lines.push(groupRow(width, group.card));
-        if (!open) return lines;
+        if (work || !open) return lines;
       }
       const column = labelColumn(calls, width);
       for (const call of calls)
@@ -478,7 +552,7 @@ export function activity(
         ? title.card
         : (body?.card ?? headers.get(event.y)?.card);
       if (!card) return;
-      const kind = title ? "group" : "call";
+      const kind = title?.kind ?? "call";
       if (event.type === "move") {
         const hover = body ? "guide" : kind;
         const changed =

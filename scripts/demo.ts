@@ -290,10 +290,16 @@ for (const path of paths) {
 
   // Historical command and output only. Bash is not enabled for the provider.
   const baseline = fauxToolCall("bash", {
-    command:
-      'npm test -- client.test.ts --runInBand --verbose --no-cache --testNamePattern "GET" --reporters=default --json --outputFile=reports/catalog/initial-retry-matrix.json',
+    command: `npm test -- client.test.ts --runInBand --verbose --no-cache --testNamePattern "GET" \\
+  --reporters=default --json \\
+  --outputFile=reports/catalog/initial-retry-matrix.json`,
   });
-  work("I’ll run the matrix against the unchanged client.", baseline);
+  const verification = fauxToolCall("verify_gateway", {});
+  work(
+    "Here’s the simulated baseline for the unchanged client, including the timeout followed by a sign-in challenge.",
+    baseline,
+    verification,
+  );
   recordResult(baseline, {
     isError: true,
     content: [
@@ -307,8 +313,16 @@ FAIL GET 504 then 401
 Command exited with code 1`),
     ],
   });
+  recordResult(verification, {
+    isError: true,
+    content: [
+      fauxText(
+        "Synthetic GET 504 → 401\nExpected two sends and a 401. The client stopped at 504 after one send.",
+      ),
+    ],
+  });
   history.appendMessage(
-    fauxAssistantMessage(`**Four of 14 cases failed.** Each stopped after one send.
+    fauxAssistantMessage(`**Four of 14 simulated cases failed.** Each stopped after one send.
 
 - Add 502 and 504 to the existing 503 check.
 - Keep the GET guard and the single retry.
