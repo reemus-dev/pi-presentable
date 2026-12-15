@@ -19,11 +19,15 @@ review cases.
   `src/native.ts` composes Pi's call, result and notice components.
   `src/codemode.ts` projects nested calls for the stock renderer only. Leave
   images and ambiguous matches native.
-- `src/conversation.ts` holds grouping and classification rules independent of
-  Pi. `src/navigation.ts` handles inspection and anchors the reader to the
-  measured rows. Apply scroll corrections after Pi updates its viewport bounds.
-  Guard input by the current editor's identity, not the focus at startup. Pi can
-  mount the widget while a reload dialog has focus.
+- `src/conversation.ts` classifies activity independently of Pi.
+  `src/history.ts` groups steps and exchanges. `src/frame.ts` measures rows and
+  reuses settled activity. Keep live results and custom renderers out of the
+  settled cache.
+- `src/orientation.ts` handles search and the return marker. `src/outline.ts`
+  previews requests and file changes. `src/navigation.ts` handles inspection and
+  anchors the reader to measured rows. Apply scroll corrections after Pi updates
+  its viewport bounds. Guard input by the current editor's identity, not the
+  focus at startup. Pi can mount the widget while a reload dialog has focus.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
   writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
   `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
@@ -35,9 +39,10 @@ review cases.
 ## Development
 
 Use `mise install`, then `mise run install`. `.mise.toml` is the authority for
-commands and tool versions. Run `mise run check` for types, lint and formatting.
-`mise run fix` applies safe lint fixes and formats files. npm installs exact
-versions published at least 3 days ago, set in `.npmrc`.
+commands and tool versions. `mise run check` includes types, lint, formatting
+and the offline selection and Pi contract checks. Run those two checks alone
+with `mise run test`. `mise run fix` applies safe lint fixes and formats files.
+npm installs exact versions published at least 3 days ago, set in `.npmrc`.
 
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided
 peers, with exact versions for development.
@@ -51,14 +56,15 @@ review card.
 For either scenario, add `--light` or `--theme <file.json>` after `--` to
 preview a theme without loading the rest of a Pi profile. `/quit` reopens the
 same session. A second `/quit` exits and prints the session path. `/presentable`
-toggles the presentation without replacing the session.
+opens the menu. Choose Native to compare with Pi without replacing the session.
 
-Before supporting a new Pi version, compare live and reopened output at 54, 80
-and 130+ columns. Check that the slow first call stays first, the failure stays
-visible when folded and the policy review opens inside the four-call group with
-both its call and result. Inspect with `F4` and a draft in place. Check paging
-away and returning with `Enter`, the native prompt, `↓ Latest`, reload and
-return to native rendering.
+Before changing Pi integration, read the
+[hook proposal](.agents/context/pi-integration.md). Before supporting a new Pi
+version, compare live and reopened output at 54, 80 and 130+ columns. Check that
+the slow first call stays first, the failure stays visible when folded and the
+policy review opens inside the four-call group with both its call and result.
+Inspect with `F4` and a draft in place. Check paging away and returning with
+`Enter`, the native prompt, `↓ Latest`, reload and return to native rendering.
 
 Use only synthetic fixtures. Get approval before adding automated tests,
 installing into a daily Pi profile or using a live provider.

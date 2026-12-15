@@ -2,20 +2,20 @@
 
 Readers should see what the agent did without opening every group. They should
 be able to inspect a result, copy part of it and return to their draft without
-losing their place. This is the Stage 4 design target, not a list of shipped
-features. Preserve the experience without relying on a scripted conversation.
+losing their place. Preserve the experience without relying on a scripted
+conversation.
 
 ## Reading and layout
 
 Distinguish conversation from work, not just user from assistant. Keep both in
 one chronological transcript with one scroll position.
 
-| Content       | Marker and alignment                                      | Background                               |
-| ------------- | --------------------------------------------------------- | ---------------------------------------- |
-| User          | `❯` once, centered reading column                         | Subtle user tint, edge to edge           |
-| Progress      | `○` once, aligned with group chevrons, wraps at pane edge | Terminal background                      |
-| Tool activity | Full width, one leading cell for focus                    | Plain until expanded, hovered or focused |
-| Final reply   | `●` once, same column as the user                         | Subtle reply tint, edge to edge          |
+| Content       | Marker and alignment                                  | Background                               |
+| ------------- | ----------------------------------------------------- | ---------------------------------------- |
+| User          | `❯` once, centered reading column                     | Subtle user tint, edge to edge           |
+| Progress      | `○` once for standalone updates in the reading column | Terminal background                      |
+| Tool activity | Use the full transcript width for headers and results | Plain until expanded, hovered or focused |
+| Final reply   | `●` once, same column as the user                     | Subtle reply tint, edge to edge          |
 
 Center the column, not each line. Wrap prose at 88 columns or sooner. Align
 headings, lists, tables and code to the same left edge. When a table or code
@@ -32,65 +32,86 @@ Keep progress and tool activity on the terminal background. Give messages one
 small step in lightness from that background, lighter in dark themes and darker
 in light themes. Give code one more step from its parent, keeping the same hue.
 Keep saturation low. Use the active Pi theme for tints, not text or link colors
-as backgrounds. Let adjacent user and reply panels meet directly in either
-order.
+as backgrounds. Keep the gap before a new request so each reply reads with its
+own request. Keep tool lists left-aligned across the full transcript width.
+Indent results under their calls. Neither opening a result nor hovering a row
+should change the list's boundaries. Leave Pi's scrollbar untouched.
 
-## Conversation and activity views
+## How an exchange settles
 
-Start in activity view. `/presentable conversation` folds the work between a
-request and its completed reply under a bold, subtly tinted **Work** heading.
-Separate the heading from its totals with a quiet rule when space allows. Keep
-the totals visible when expanded. `/presentable activity` returns to the
-default. Keep individual folds in memory only. The reader can expand Work
-without changing the folds inside it. Keep inspected work open when a reply
-finishes. Never hide native warnings, uncertain boundaries or a truncated
-response to approximate an exchange. Group by what a reader can recognize on
-replay, not by live agent or turn numbers.
+Keep the latest exchange open, even after the reply finishes. Fold completed
+work when Pi displays the next request, not when the user queues it. On replay,
+apply the same rule. Preserve explicit folds and work the reader is inspecting.
+Never fold through native warnings, uncertain boundaries, interruptions or a
+truncated reply. Use visible requests and replies, not live agent or turn IDs.
+
+Give **Work** a full-width tinted band with a bold heading and a quiet rule
+before the totals. Keep a blank row above and below the title whether open or
+closed. Make all three rows clickable. Keep failures visible first, then counts,
+changed files and tool time as space permits. A sum of concurrent calls is not
+elapsed time. Show it only when all call durations are known. Never sum repeated
+edits as a net diff. Opening Work restores its child folds.
+
+`/presentable` opens the action menu and marks the current view. Keep the same
+choices available as direct commands. `conversation` restores the default.
+`activity` or the startup flag `--presentable-activity` keeps all exchanges open
+without Work headings. `native` restores Pi's transcript. Keep folds in memory
+only.
 
 ## Tool activity
 
 ```text
- ○ I’ll check both paths against the local server.
-
- ▾ Verification  ·  2 calls                                  × 1 failed
-  ▸ ≡ Read    client.test.ts
-  ▾ > Bash    npm test -- gateway.test.ts                     × failed
-    │ ECONNREFUSED 127.0.0.1:8080
-    │ The gateway stopped before the first request.
+ ▾ I’ll check both paths against the local server.            × 1 failed
+ │ ▸ ≡ Read    client.test.ts
+ │ ▾ > Bash    npm test -- gateway.test.ts                    × failed
+ │ │ ECONNREFUSED 127.0.0.1:8080
+ │ │ The gateway stopped before the first request.
 ```
 
 - Group adjacent calls between messages. Prose, visible thinking, native cards,
   images and other visible content end a group. Keep nested work under its
   parent. Add calls as they arrive and update them in place, even if parallel
-  calls finish out of order. Infer useful labels from the work itself.
-- Show a single call on its own row. Add a group header when a second call
-  arrives. Open groups one level by default, including history. Show one header
-  per call with its result closed. Keep failures, cancellations and running work
-  visible even when the reader folds the group.
+  calls finish out of order.
+- Use a short, plain progress paragraph as the step title only when it directly
+  precedes calls in the same assistant message. Verify the transformed text
+  against the rendered rows. Keep structured, multiline or ambiguous prose
+  separate. Without a title, show a single call alone and infer a group label
+  for multiple calls. Open steps one level by default. Show one header per call
+  with its result closed. Keep failures, cancellations and running work visible
+  even when the reader folds the group.
 - Separate groups and messages with space. Put sibling calls on adjacent rows.
   Use `▸` and `▾`, a compact icon and a matching colored verb. Use regular
-  weight for titles and verbs. Align targets. Keep counts beside titles and
-  right-align status and change counts. On narrow screens, prioritize failures,
-  filenames and change counts over incidental metadata. For long paths, drop
-  leading directories before shortening the middle of the filename. Keep the
-  start of long commands. Show the full path or command above the result when
-  the header cannot show it all. Highlight known shell input, not arbitrary
-  output. Leave a blank line between distinct input and result sections when the
-  renderer supplies no separation. Keep questions before their answers where the
-  renderer makes both unambiguous.
-- Tint the expanded header. Give clickable headers and guides a low-contrast
-  hover tint. Reserve the stronger highlight for individual actions. Indent the
-  result beneath a subtle guide that stops before the next header. Avoid
-  repeating the title. Preserve diff syntax, old and new line numbers and
-  wrapped continuations. Use a stronger shade of the line background for
-  individual changed tokens. Keep just the line tint for broad rewrites.
+  weight and the theme accent for steps. Use Pi's tool colors directly. Mixing
+  indexed colors converts them to RGB and discards the terminal's palette. Align
+  targets. Keep counts beside titles and right-align status and change counts.
+  On narrow screens, prioritize failures, filenames and change counts over
+  incidental metadata. For long paths, drop leading directories before
+  shortening the middle of the filename. Keep the start of long commands. Show
+  the full path or command above the result when the header cannot show it all.
+  Show configured timeouts only on expanded calls. Keep actual timeout failures
+  visible. Highlight known shell input, not arbitrary output. Leave a blank line
+  between distinct input and result sections when the renderer supplies no
+  separation. Keep questions before their answers where the renderer makes both
+  unambiguous.
+- Tint expanded headers. Draw a quiet vertical guide under each open level
+  through its tool rows. On hover, brighten only that guide, not its gutter. Do
+  not give a folded preview a guide of its own. Avoid repeating the title.
+  Preserve diff syntax, old and new line numbers and wrapped continuations. Use
+  a stronger shade of the line background for individual changed tokens. Keep
+  just the line tint for broad rewrites.
 - Keep notices in order and never count them as calls. A turn-end check can
   close the preceding activity with its own expandable row. Final checks belong
-  at the settle boundary. Other notices interrupt the group. Treat compaction
-  and branch summaries as milestones, not tools. Preserve Pi's transformations.
-- Distinguish tool failures, failed checks and nested failures. Retain explicit
-  verification outcomes when folded. A successful command does not establish
-  that tests passed or that an earlier failure was resolved.
+  at the settle boundary. Other notices interrupt the group and remain visible
+  when Work folds. Compaction and branch summaries are milestones that prevent
+  folding through them. Preserve Pi's transformations.
+- Leave unrendered custom messages visible. Show provider errors once and mark
+  unexecuted calls as not run. Distinguish cancellation from failure. Show the
+  reason for a stock failure when space permits. Show elapsed time on running
+  calls and a short tail for slow stock Bash output. Reveal a pending stock
+  target in full during a native prompt without taking input from Pi.
+- Distinguish tool failures, failed checks and nested failures. Show recorded
+  check outcomes when folded. Neither a successful command nor a renderer's
+  title establishes that tests passed or that an earlier failure was resolved.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
   larger than the glyphs. Use icons, numbering links that share a row. Align
   local actions to the content and the message icon to the pane’s right edge on
@@ -105,22 +126,23 @@ execution independent. Plain arrows belong to the editor until the reader enters
 inspection. These are reference bindings. Respect Pi's shortcuts and allow for
 terminals that do not forward a key.
 
-| Input                                           | Behavior                                                                                                                     |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Click a group or call header                    | Toggle only that item without taking editor focus. Reopening a group restores child folds.                                   |
-| Click the guide or left padding beside a result | Collapse even when the header is offscreen. Highlight the guide on hover. A drag or click on result text never folds a call. |
-| `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                         |
-| `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                                     |
-| `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning.          |
-| `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                               |
-| `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                                  |
-| `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                              |
-| Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                               |
+| Input                                           | Behavior                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Click a group or call header                    | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
+| Click a guide                                   | Collapse just that level even when its header is offscreen. A drag or click on result text never folds a call.      |
+| `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                |
+| `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                            |
+| `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
+| `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                      |
+| `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                         |
+| `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                     |
+| Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                      |
 
-Show the beginning of an expanded result, not its tail. Keep following if the
-header stays visible. Otherwise keep the header in view. Preserve the inspected
-item and its screen position across reflow. New output must not pull a reader
-away from older work. Submitting a prompt resumes following.
+Enter inspection in place, even halfway through a long result. Show the
+beginning of an expanded result, not its tail. Keep following if the header
+stays visible. Otherwise keep the header in view. Preserve the inspected item
+and its screen position across reflow. New output must not pull a reader away
+from older work. Submitting a prompt resumes following.
 
 `Alt+I` also enters or leaves inspection. Use `--presentable-inspect` to change
 that alternate key. Typing a draft or clicking the editor returns to editing.
@@ -131,6 +153,20 @@ border is unavailable, keep Pi's floating indicator. Reserve no extra row.
 Indicate the direction back to offscreen focus. Never let `Enter` silently
 submit a draft during inspection. Native questions and permissions take priority
 over inspection, previews and shortcuts. Preserve the reader's place and draft.
+
+Keep running commands and offscreen requests off the editor border. When the
+terminal reports focus, mark the first new activity on return, including when
+progress became a step or the last call folded into Work. Never cover text.
+
+`/presentable outline` lists requests, newest first, with changed files beneath
+each request. A skill invocation without a separate prompt is its own request.
+Type to filter. Moving the highlight previews that request or opens all recorded
+successful edits and writes for that file in the request. Enter stays there. Esc
+restores the prior folds, reading position and follow mode.
+
+Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
+restore the previous folds except for the selected match’s path. Never search
+raw payloads or reveal hidden thinking.
 
 ## Copying
 
@@ -213,6 +249,11 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    use the guide. Open a failed Filehooks report without changing either
    neighboring group. Inside Codemode, inspect the failed child and return to
    Calls with the keyboard. Check the same gestures on an unfamiliar renderer.
-6. Switch to conversation view, open Work, inspect a result and return to
-   activity view. Compare a late result that moves its header offscreen by one
-   row with an unrelated reply that should keep following.
+6. Queue a request, then let Pi display it. Check when the prior exchange folds.
+   Search for `ENOENT` in folded Work. Close search and inspect the match.
+   Switch to activity and back halfway down a result. Keep the same line in
+   view.
+7. Open the menu, check the current view and preview a request and a file with
+   multiple changes in the outline. Resize and cancel. Repeat and press Enter.
+   Compare a late result that moves its header offscreen by one row with an
+   unrelated reply that should keep following.

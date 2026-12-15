@@ -9,6 +9,8 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Stop} from "./navigation.js";
+import {observeFocus} from "./orientation.js";
+import {Picker} from "./outline.js";
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
 
 const Point = Type.Object({
@@ -77,7 +79,7 @@ function projectSelection(
   renderer: TuiAltScreen,
   host: ReturnType<typeof Screen.Parse>,
   view: ScrollView,
-  fail: () => void,
+  fail: (error: unknown) => void,
 ) {
   const key = "getActiveSelectionText";
   if (
@@ -103,8 +105,8 @@ function projectSelection(
         (line, row) => host.getSelectionColumns(line, row, bounds),
       );
       return value ?? native();
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
       // An uncertain selection must not fall through to copying the last reply.
       return "";
     }
@@ -192,7 +194,8 @@ function attach(
   tui: TuiAltScreen,
   view: ScrollView,
   paint: Paint,
-  fail: () => void,
+  fail: (error: unknown) => void,
+  focus: (incoming: boolean) => void,
 ) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
   // that instance, even if Pi switches renderers before widget disposal.
@@ -222,6 +225,11 @@ function attach(
     if (!active() || layout.primaryScrollView !== view)
       return fallback(screen, layout, width);
     try {
+      // The picker owns navigation. Pi's floating Latest would cover the preview.
+      if (tui.getFocusedComponent() instanceof Picker) {
+        Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
+        return screen;
+      }
       const labels = paint(screen, width, selection());
       const editor = layout.root?.children?.[1]?.children?.[3];
       editorRows =
@@ -234,14 +242,15 @@ function attach(
       if (!rect) return fallback(screen, layout, width);
       Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
       return screen;
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
       return fallback(screen, layout, width);
     }
   }
   if (!Reflect.set(renderer, key, composite)) return;
   Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
   const projection = projectSelection(renderer, host, view, fail);
+  const unobserve = observeFocus(renderer, focus);
   return {
     renderer,
     update: (frame: SelectionFrame) => projection?.update(frame),
@@ -264,6 +273,7 @@ function attach(
         Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
         Reflect.deleteProperty(renderer, key);
       }
+      unobserve?.();
       projection?.restore();
     },
   };
@@ -274,15 +284,18 @@ export function decorate(
   tui: TuiAltScreen,
   view: ScrollView,
   paint: Paint,
-  fail: () => void,
+  fail: (error: unknown) => void,
+  focus: (incoming: boolean) => void,
 ) {
-  let current = attach(tui, view, paint, fail);
+  let current = attach(tui, view, paint, fail, focus);
   return {
     sync() {
       if (current?.renderer === tui.valueOf()) return;
       current?.restore();
       current =
-        tui.mode === "fullscreen" ? attach(tui, view, paint, fail) : undefined;
+        tui.mode === "fullscreen"
+          ? attach(tui, view, paint, fail, focus)
+          : undefined;
     },
     active: () => current?.active() ?? false,
     inEditor: (row: number) => current?.active() && current.inEditor(row),

@@ -1,0 +1,66 @@
+# Proposal: let extensions present Pi’s fullscreen transcript
+
+Start with transcript composition. Pi should keep ownership of messages, tool
+execution, input and scrolling. Make each hook optional and disposable. Restore
+native behavior when the extension declines a change or unloads.
+
+## 1. Present adjacent items together
+
+**Pi 1.10.0:** `registerToolRenderer` handles one tool at a time. A widget can
+access the TUI, but `src/transcript.ts` has to locate the chat by child index
+and inspect `lastMessage` and `toolCallId` to recover call order.
+`src/native.ts` unwraps mouse regions to preserve custom controls without a
+second fold toggle.
+
+**Request:** Offer a presenter the ordered, read-only display items for both
+live and restored sessions. Include stable identities, change revisions, message
+boundaries, call IDs, status and native components. Let it replace a contiguous
+range with one component. For tools, expose the rendered call and result without
+Pi’s fold handler. Keep renderer controls and redactions intact. A slow first
+call must stay first even if the second finishes first.
+
+## 2. Decorate the viewport
+
+**Pi 1.10.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
+to anchor rows after reflow. `src/screen.ts` replaces
+`compositeScrollToEndIndicator` to paint controls outside searchable text.
+
+**Request:** Provide measured item rows and a scroll correction callback after
+layout. After search highlighting and before overlays and selection, accept cell
+decorations with hit areas. Supply the viewport and active editor bounds and let
+a decoration host Pi’s jump-to-end action.
+
+## 3. Expose Markdown blocks
+
+**Pi 1.10.0:** `registerMarkdownTransformer` runs before parsing. For wide
+tables and code, `src/messages.ts` reads `cachedTokens` and `blocks` afterward.
+
+**Request:** Expose read-only top-level blocks for the current width, with kind,
+transformed source ranges and rendered lines. Let callers render a block at a
+different width without repeating the transform.
+
+## 4. Expose the reported background
+
+**Pi 1.10.0:** `Theme.colors` resolves defaults and guesses missing colors.
+`src/surfaces.ts` reads `resolvedColors.terminal.background` to distinguish an
+actual report from a guess.
+
+**Request:** Add an optional read-only RGB background to `Theme`, updated with
+`colors`. Return `undefined` without a report. Avoid a second terminal query.
+
+## 5. Map selected cells to text
+
+**Pi 1.10.0:** `copyActiveSelectionToClipboard()` copies the current selection.
+To omit guides and soft wraps, we replace `getActiveSelectionText`.
+
+**Request:** Pass the selected document rows, per-row cell ranges and native
+text to a mapper. Accept replacement text, native fallback or cancellation for
+stale rows. Pi should still handle gestures, copy-on-select and delivery.
+
+## Follow-up: search inside folds
+
+`TuiAltScreen.refreshSearch` indexes `scrollContentLines`. Offscreen rows count,
+but folded rows do not. Let a presenter supply searchable text for folded items
+by stable ID and reveal a match before Pi measures and highlights it. Searching
+for `ENOENT` should open only the enclosing folds. Index only what the expanded
+renderer would display, never hidden thinking or raw tool payloads.

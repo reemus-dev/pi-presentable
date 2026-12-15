@@ -13,6 +13,7 @@ export type Span = {
   left: number;
   kind?: string;
   rule?: boolean;
+  textWidth?: number;
   source?: string;
   markdown?: string;
   gutters?: number[];
@@ -214,7 +215,14 @@ function blockPieces(
 ): Piece[] {
   const visible: Row[] = lines.map((line, i) => {
     const left = span.left + (span.gutters?.[i] ?? 0);
-    return {left, text: stripTerminalSequences(line).slice(left).trimEnd()};
+    const text = stripTerminalSequences(line).slice(left);
+    return {
+      left,
+      text: (span.textWidth === undefined
+        ? text
+        : sliceByColumn(text, 0, span.textWidth, true)
+      ).trimEnd(),
+    };
   });
   const table =
     span.kind === "table" && visible[0]?.text.startsWith("┌") === true;

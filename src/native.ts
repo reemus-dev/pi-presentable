@@ -16,6 +16,7 @@ import {
   Spacer,
   stripTerminalSequences,
   Text,
+  truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type {CopyAction} from "./copy.js";
 import {markdownAction} from "./messages.js";
@@ -37,6 +38,47 @@ const Child = Compile(
     invalidate: Type.Function([], Type.Void()),
   }),
 );
+
+// Pi exposes executionStarted, but not the start time. Keep the first
+// observation tied to the live card, never the session or tool call ID.
+const starts = new WeakMap<Component, number>();
+export function observedStart(card: Component) {
+  const start = starts.get(card) ?? Date.now();
+  starts.set(card, start);
+  return start;
+}
+
+// Use sanitized stock output only. Bash appends its diagnostic after stdout.
+export function failureLine(error: string, bash = false) {
+  const text = error.trim();
+  if (text.startsWith("ENOENT: no such file or directory,")) return "Not found";
+  if (text.startsWith("EACCES: permission denied,")) return "Permission denied";
+  const last = text.slice(text.lastIndexOf("\n") + 1);
+  const line =
+    bash &&
+    /^Command (?:exited with code |timed out after |terminated without an exit code)/u.test(
+      last,
+    )
+      ? last
+      : text.split("\n", 1)[0];
+  if (line) return truncateToWidth(line.replaceAll(/\s+/gu, " "), 160, "…");
+}
+
+export function stockOutcome(
+  state: Call["state"],
+  error: string | undefined,
+  bash: boolean,
+  timeout: unknown,
+): Pick<Call, "state" | "failure" | "timeout"> {
+  const outcome: Pick<Call, "state" | "failure" | "timeout"> = {state};
+  if (bash && typeof timeout === "number") outcome.timeout = timeout;
+  if (state === "failed" && error) {
+    if (bash && /(?:^|\n\n)Command aborted$/u.test(error))
+      outcome.state = "cancelled";
+    else outcome.failure = failureLine(error, bash);
+  }
+  return outcome;
+}
 
 export function expand(
   card: ToolExecutionComponent,
@@ -191,7 +233,6 @@ function hookReport(target: string, parts: Component[]) {
   const names = hooks.slice(7) || "No hooks";
   const details = `${event} · ${count} ${count === "1" ? "hook" : "hooks"} · ${failed} failed · ${files} ${files === "1" ? "file" : "files"} · continue=${proceed}`;
   return {
-    event,
     target: changed === "0" ? names : `${names} · ${changed} changed`,
     parts: [new Text(details, 0, 0), ...parts.slice(2)],
   };
@@ -204,10 +245,12 @@ function toolSummary(
   prompt?: Component,
 ) {
   let target = suffix;
-  if (state === "done") target = target.replace(/^(?:\[ok\]|✓) • /u, "");
-  if (state === "running" || state === "queued")
+  if (name === "subagent")
+    target = target.replace(/^(?:\[ok\]|[✓↻◌✗]) • /u, "");
+  else if (state === "done") target = target.replace(/^(?:\[ok\]|✓) • /u, "");
+  else if (state === "running" || state === "queued")
     target = target.replace(/^[↻◌] • /u, "");
-  if (state === "failed") target = target.replace(/^✗ • /u, "");
+  else if (state === "failed") target = target.replace(/^✗ • /u, "");
   if (name !== "subagent") return target;
   const fields = target.split(" • ");
   const count = fields.at(-1);
@@ -325,15 +368,30 @@ function noticeParts(component: Container) {
   return body ? [body] : [];
 }
 
-function checkInfo(name: string, summary: string, parts: Component[]) {
-  if (name !== "filehooks") return;
-  const event = hookReport(summary, parts)?.event;
-  if (event !== "turn_end" && event !== "agent_before_settle") return;
+// The harness records outcomes even if the renderer changes its wording.
+// Read only check classification, never hook commands, names or output.
+const HookDetails = Compile(
+  Type.Object({
+    event: Type.String(),
+    executedHooks: Type.Array(Type.Object({code: Type.Integer()}), {
+      minItems: 1,
+    }),
+  }),
+);
+
+function noticeStatus(name: string, metadata: object, summary: string) {
+  const marked = /^[✗×✕✖]/u.test(summary);
+  if (name !== "filehooks") return {failed: marked};
+  const details = "details" in metadata ? metadata.details : undefined;
+  if (!HookDetails.Check(details)) return {failed: marked};
+  const failed = marked || details.executedHooks.some(({code}) => code !== 0);
+  const {event} = details;
+  if (event !== "turn_end" && event !== "agent_before_settle") return {failed};
   return {
-    event,
+    failed,
+    checks: event,
     label: event === "turn_end" ? "Checks" : "Final checks",
-    note: summary.startsWith("✓") ? "✓ passed" : undefined,
-    outcome: summary.startsWith("✓") ? "✓ checks passed" : undefined,
+    note: failed ? undefined : "✓ passed",
   } as const;
 }
 
@@ -345,6 +403,8 @@ export function notice(component: Component): Call | undefined {
   )
     return;
   const message = component instanceof CustomMessageComponent;
+  // Missing, declining and throwing renderers all mount Pi's default box.
+  if (message && component["customComponent"] !== component.children[1]) return;
   if (!message && !Entry.Check(component)) return;
   const metadata: unknown = message ? component["message"] : component.entry;
   if (
@@ -362,16 +422,13 @@ export function notice(component: Component): Call | undefined {
   const label = readable(name);
   const names = [name, label];
   const summary = compose(parts, names, false).target;
-  const failed = /^[✗×✕✖]/u.test(summary);
-  const checks = checkInfo(name, summary, parts);
+  const {failed, ...status} = noticeStatus(name, metadata, summary);
   return {
     card: component,
-    checks: checks?.event,
-    label: checks?.label ?? label,
+    label,
+    ...status,
     verb: "Notice",
     state: failed ? "failed" : "done",
-    note: checks?.note,
-    outcome: checks?.outcome,
     view(open, expandedHere) {
       const expanded: unknown = Reflect.get(component, "_expanded");
       if (open && expanded === false) {
@@ -396,17 +453,6 @@ export function notice(component: Component): Call | undefined {
       return body;
     },
   };
-}
-
-// A result title can itself be an outcome. Never scan command arguments,
-// arbitrary title suffixes (such as a web page title), or output prose.
-function verification(result: unknown, names: string[]) {
-  if (!(result instanceof Text)) return;
-  const text = heading(result);
-  if (!text) return;
-  const title = splitTitle(text, names)?.target;
-  if (title && /^(?:✓ )?(?:\d+ )?(?:passed|skipped)$/u.test(title))
-    return title;
 }
 
 // A renderer may only supply a compact body. Retry expansion after the
@@ -475,9 +521,6 @@ export function nativeCall(
     verb: "Tool",
     label: compact.receipt ? "Question" : label,
     note: compact.receipt?.note,
-    outcome: customResult
-      ? verification(card["resultRendererComponent"], names)
-      : undefined,
     view(open, expandedHere) {
       const result: unknown = card["result"];
       const refresh = card["argsPending"] === true || card["expanded"] !== open;

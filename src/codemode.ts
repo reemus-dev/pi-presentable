@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {describeCall} from "./conversation.js";
 import {blockText, type CopyAction, outputText} from "./copy.js";
+import {failureLine, observedStart} from "./native.js";
 import type {Call} from "./presentation.js";
 
 // Pi exports the extension factory but not the renderer pair. Capture its
@@ -91,7 +92,23 @@ function textBody(text: string, script = false) {
 function nestedLabel(name: string, args: string) {
   try {
     const input: unknown = JSON.parse(args);
-    if (Args.Check(input)) return describeCall(name, input);
+    if (!Args.Check(input)) return;
+    const label = describeCall(name, input);
+    if (!label) return;
+    const [value, ...rest] = Object.values(input);
+    return {
+      ...label,
+      timeout:
+        name === "bash" && typeof input.timeout === "number"
+          ? input.timeout
+          : undefined,
+      complete:
+        rest.length === 0 &&
+        value === label.target &&
+        (input.path === value ||
+          input.file_path === value ||
+          input.command === value),
+    };
   } catch {
     // Pi records a bounded preview, not necessarily complete JSON.
   }
@@ -111,8 +128,18 @@ function nestedCall(
     cancelled: "cancelled",
   } as const;
   const text = outputText([args, error].filter(Boolean).join("\n"));
+  // The header owns a complete target, including its expanded wrapping.
+  // Keep the original argument preview available to the excerpt action.
+  const detail = label?.complete
+    ? outputText(error ?? "")
+    : text || "No arguments recorded";
+  const card = key(parent, `nested:${index}`);
   return {
-    card: key(parent, `nested:${index}`),
+    card,
+    startedAt: status === "running" ? observedStart(card) : undefined,
+    failure:
+      error && status === "error" ? failureLine(outputText(error)) : undefined,
+    timeout: label?.timeout,
     verb: label?.verb ?? "Tool",
     label: label?.verb ?? replaceControlCharacters(name),
     target: label?.target ?? args,
@@ -121,7 +148,7 @@ function nestedCall(
     nested: true,
     note: cost === undefined ? undefined : `$${cost.toPrecision(3)}`,
     actions: text ? [{label: "excerpt", text}] : [],
-    detail: textBody(text || "No arguments recorded"),
+    detail: detail ? textBody(detail) : undefined,
   };
 }
 
@@ -184,6 +211,17 @@ function callsSection(
   };
 }
 
+function scriptOutcome(
+  state: Call["state"],
+  output: string,
+): Pick<Call, "state" | "failure"> {
+  if (state !== "failed") return {state};
+  const reason = output.split(/^Script error:\n/mu).at(-1) ?? output;
+  if (reason !== output && reason.startsWith("Script aborted: "))
+    return {state: "cancelled"};
+  return {state, failure: failureLine(reason)};
+}
+
 export function codemode(
   card: Component,
   code: unknown,
@@ -197,7 +235,8 @@ export function codemode(
   const calls = details?.calls ?? [];
   const failures = calls.filter((call) => call.status === "error").length;
   const count = `${calls.length} nested ${calls.length === 1 ? "call" : "calls"}`;
-  const output = isPartial ? "" : scriptOutput(result?.content ?? []);
+  const output =
+    isPartial || state === "not run" ? "" : scriptOutput(result?.content ?? []);
   const script: CopyAction = {label: "script", text: code};
   const response: CopyAction = {
     label: details?.fullOutputPath ? "excerpt" : "output",
@@ -210,7 +249,7 @@ export function codemode(
     verb: "Codemode",
     nestedFailures: failures,
     card,
-    state,
+    ...scriptOutcome(state, output),
     actions,
     durationMs: result?.durationMs,
     target:

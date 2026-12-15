@@ -27,18 +27,29 @@ export type Stop = Target & {
   parent?: Component;
   parentKind?: Header["kind"];
   marker?: number;
+  progress?: {owner: Component; part: number};
   bodyRows?: number;
+  expandable?: boolean;
   copy?: CopyArea;
 };
 
-function locate(stops: Stop[], target: Target) {
-  return stops.find(
-    (item) =>
-      item.card === target.card &&
-      item.kind === target.kind &&
-      (item.kind !== "message" ||
-        (target.kind === "message" && item.part === target.part)),
-  );
+export function locate(stops: Stop[], target: Target) {
+  return stops.find((item) => {
+    // A streaming paragraph can become the title of its first tool group.
+    if (target.kind === "message") {
+      if (item.kind === "group")
+        return (
+          item.progress?.owner === target.card &&
+          item.progress.part === target.part
+        );
+      return (
+        item.kind === "message" &&
+        item.card === target.card &&
+        item.part === target.part
+      );
+    }
+    return item.card === target.card && item.kind === target.kind;
+  });
 }
 
 type Frame = {stops: Stop[]; top: number};
@@ -119,8 +130,20 @@ function survivingStop(previous: Stop[], next: Stop[], stop: Stop) {
   while (candidate) {
     const item = locate(next, candidate);
     if (item) return item;
+    if (candidate.kind === "work") {
+      const {card} = candidate;
+      return next.find(
+        (entry) => entry.kind === "message" && entry.card === card,
+      );
+    }
     candidate = parentOf(previous, candidate);
   }
+}
+
+function readingOwner(stops: Stop[], stop: Stop | undefined) {
+  let item = stop;
+  while (item?.parent) item = parentOf(stops, item);
+  return item?.card;
 }
 
 function isTurn(stop: Stop) {
@@ -188,6 +211,30 @@ function inspectionHint(
   return visibleWidth(prefix + hint) <= room ? prefix + hint : hint;
 }
 
+function available(tui: TuiAltScreen) {
+  const editor = draftEditor(tui);
+  return editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
+}
+
+function actionHint(
+  focus: Stop | undefined,
+  choice: number,
+  room: number,
+  all: boolean,
+) {
+  if (!focus) return " Esc edit";
+  const actions = focus.copy?.actions;
+  const action = actions?.[choice];
+  if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
+  if (actions && action)
+    return inspectionHint(focus, action.label, actions.length > 1, room);
+  const keys = " Esc edit  ↑↓ move";
+  if (focus.kind === "message") return keys + "  Enter top";
+  return all || focus.expandable === false
+    ? keys
+    : keys + "  ←→ fold  Enter toggle";
+}
+
 export function navigation(
   tui: TuiAltScreen,
   view: ScrollView,
@@ -217,6 +264,7 @@ export function navigation(
 
   function select(stop?: Stop, action = 0) {
     controls.clear();
+    state.discovered = true;
     choice = action;
     focus = stop;
     inspecting = !!stop;
@@ -265,7 +313,11 @@ export function navigation(
     }
     const all = expandAll();
     const open = all || state.isOpen(stop);
-    if (!all && (key === "enter" || open === (key === "left"))) {
+    if (
+      stop.expandable !== false &&
+      !all &&
+      (key === "enter" || open === (key === "left"))
+    ) {
       state.toggle(stop);
       tui.resetTextSelection();
       // The next key may arrive before the scheduled paint. Navigate the
@@ -314,10 +366,12 @@ export function navigation(
   function toggleInspection(data: string) {
     if (isKeyRepeat(data)) return;
     const nearest =
-      stops.findLast(visible) ??
+      stops.find(visible) ??
       stops.findLast((stop) => stop.row < view.scrollTop) ??
       stops[0];
     select(inspecting ? undefined : nearest);
+    // Enter inspection in place, even halfway through a tall result.
+    reveal = false;
   }
 
   function input(data: string, alternate = "alt+i") {
@@ -371,11 +425,8 @@ export function navigation(
     const onScreen = (stop: Stop) =>
       readingRow(stop) >= top && readingRow(stop) < top + height;
     if (focus && onScreen(focus)) return focus;
-    const result = state.conversation
-      ? openResult(stops, top, height, state)
-      : undefined;
     return (
-      result ??
+      openResult(stops, top, height, state) ??
       stops.find(onScreen) ??
       stops.findLast((stop) => stop.row <= top)
     );
@@ -395,7 +446,9 @@ export function navigation(
     );
     const next = stops[stops.indexOf(item) + 1];
     const target = readingRow(item) - offset;
-    view.scrollTo(next && target >= next.row ? item.row : target);
+    // At the last row Pi otherwise resumes following during a passive reflow.
+    const row = next && target >= next.row ? item.row : target;
+    view.scrollTo(row, {disableFollow: !view.isFollowingEnd});
   }
 
   // Pi installs new scroll bounds after measuring the document. Adjust once
@@ -436,24 +489,16 @@ export function navigation(
     following = view.isFollowingEnd;
   }
 
-  function instructions(room: number) {
+  function instructions(room: number, context: string) {
     const away = focus && !visible(focus) ? focus : undefined;
     const hint = controls.hint(away ? undefined : focus, choice);
     if (hint) return hint;
-    if (!inspecting) return "";
+    if (!inspecting) return context;
     if (away) {
       const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
       return ` Esc edit  ${arrow} Enter return`;
     }
-    if (!focus) return " Esc edit";
-    const actions = focus.copy?.actions;
-    const action = actions?.[choice];
-    if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
-    if (actions && action)
-      return inspectionHint(focus, action.label, actions.length > 1, room);
-    const keys = " Esc edit  ↑↓ move";
-    if (focus.kind === "message") return keys + "  Enter top";
-    return expandAll() ? keys : keys + "  ←→ fold  Enter toggle";
+    return actionHint(focus, choice, room, expandAll());
   }
 
   return {
@@ -463,22 +508,27 @@ export function navigation(
     submitted() {
       if (!inspecting && tui.mode === "fullscreen") view.scrollToEnd();
     },
+    goTo(card: Component, kind: "message" | "call") {
+      const stop = stops.find(
+        (item) => item.card === card && item.kind === kind,
+      );
+      if (!stop) return;
+      if (inspecting) select(stop);
+      view.scrollTo(stop.row - 1, {disableFollow: true});
+    },
     clearPointer: controls.clear,
     pointer(event: TuiMouseEvent) {
-      const editor = draftEditor(tui);
-      if (
-        !dock.active() ||
-        !editor ||
-        editor.isShowingAutocomplete() ||
-        tui.hasOverlay()
-      )
-        return;
+      if (!dock.active() || !available(tui)) return;
       return controls.mouse(event, stops);
     },
-    paint(screen: string[], width: number, theme: Theme, selected: boolean) {
-      const editor = draftEditor(tui);
-      const active =
-        editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
+    paint(
+      screen: string[],
+      width: number,
+      theme: Theme,
+      selected: boolean,
+      context: string,
+    ) {
+      const active = available(tui);
       controls.paint(
         screen,
         width,
@@ -489,17 +539,20 @@ export function navigation(
       );
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";
-      return borderHint(theme, width, latest, instructions);
+      return borderHint(theme, width, latest, (room) =>
+        instructions(room, context),
+      );
+    },
+    get anchor() {
+      if (!view.isFollowingEnd || focus)
+        return anchorAt(view.scrollTop, view.viewportHeight);
     },
     get reading() {
       const {scrollTop, viewportHeight, isFollowingEnd} = view;
-      let item =
-        focus ??
-        (isFollowingEnd
-          ? openResult(stops, scrollTop, viewportHeight, state)
-          : anchorAt(scrollTop, viewportHeight));
-      while (item?.parent) item = parentOf(stops, item);
-      return item?.card;
+      const result = isFollowingEnd
+        ? openResult(stops, scrollTop, viewportHeight, state)
+        : anchorAt(scrollTop, viewportHeight);
+      return readingOwner(stops, focus ?? result);
     },
     get focus() {
       return focus;

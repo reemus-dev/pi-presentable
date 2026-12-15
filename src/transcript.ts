@@ -10,12 +10,12 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
   CustomEditor,
+  type ExtensionUIContext,
   type Theme,
   ToolExecutionComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import {
-  Box,
   type Component,
   Container,
   Markdown,
@@ -29,23 +29,39 @@ import {
 } from "@earendil-works/pi-tui";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
-import {describeCall, groupAdjacent, proseRole} from "./conversation.js";
-import {blockText, toolActions} from "./copy.js";
+import {describeCall, proseRole} from "./conversation.js";
+import {blockText, outputText, toolActions} from "./copy.js";
 import {timelineEvent} from "./events.js";
+import {nativeAnchor, renderChat} from "./frame.js";
 import {
-  message,
-  type MessageLayout,
-  PROGRESS_INDENT,
-  type Prose,
-} from "./messages.js";
-import {expand, nativeCall, notice, restoreExpansion} from "./native.js";
-import {navigation, type Stop} from "./navigation.js";
+  exchanges,
+  type Group,
+  groupReports,
+  type Item,
+  ThinkingBox,
+} from "./history.js";
+import type {Prose} from "./messages.js";
 import {
-  activity,
-  type ActivityLayout,
+  expand,
+  nativeCall,
+  notice,
+  observedStart,
+  restoreExpansion,
+  stockOutcome,
+} from "./native.js";
+import {navigation} from "./navigation.js";
+import {
+  bookmark,
+  keepReadingOpen,
+  requestLabel,
+  searchSession,
+} from "./orientation.js";
+import {outline} from "./outline.js";
+import {
   ActivityState,
   type Body,
   type Call,
+  paintHover,
 } from "./presentation.js";
 import {decorate, selectedMarkers} from "./screen.js";
 import type {SelectionFrame} from "./selection.js";
@@ -67,6 +83,7 @@ const Assistant = Compile(
     outputPad: padding,
     isStreaming: Type.Boolean(),
     lastMessage: Type.Object({
+      errorMessage: Type.Optional(Type.String()),
       stopReason: Type.Union([
         Type.Literal("pending"),
         Type.Literal("stop"),
@@ -82,7 +99,10 @@ const Assistant = Compile(
             text: Type.String(),
             textSignature: Type.Optional(Type.String()),
           }),
-          Type.Object({type: Type.Literal("thinking")}),
+          Type.Object({
+            type: Type.Literal("thinking"),
+            thinking: Type.String(),
+          }),
           Tool,
         ]),
       ),
@@ -120,8 +140,6 @@ const Card = Compile(
     ),
   }),
 );
-
-type Item = {call: Call} | {other: Component | Prose | {notice: Call}};
 
 // A renderer extension may override a built-in without replacing the tool.
 // Pi shares these render functions across definitions. No tool is run here.
@@ -252,14 +270,31 @@ function changeSource(
   if (fields.isPartial && Preview.Check(call)) return call.preview.diff;
 }
 
-function callState(fields: ReturnType<typeof Card.Parse>) {
+type StopReason = ReturnType<
+  typeof Assistant.Parse
+>["lastMessage"]["stopReason"];
+
+function callState(fields: ReturnType<typeof Card.Parse>, stop: StopReason) {
+  if (stop === "error") return "not run";
+  if (stop === "aborted") return "cancelled";
   if (fields.isPartial) return fields.executionStarted ? "running" : "queued";
-  return fields.result?.isError ? "failed" : "done";
+  if (!fields.result?.isError) return "done";
+  // Pi and Node's abortable timers throw these exact messages. A later
+  // aborted turn says nothing about other failures in this parallel batch.
+  const [only] = fields.result.content;
+  if (
+    fields.result.content.length === 1 &&
+    (only?.text === "Operation aborted" ||
+      only?.text === "The operation was aborted")
+  )
+    return "cancelled";
+  return "failed";
 }
 
 function callItem(
   part: Type.Static<typeof Tool>,
   sibling: Component | undefined,
+  stop: StopReason,
   builtins: ReadonlySet<string>,
   theme: Theme,
 ): Item | undefined {
@@ -276,17 +311,37 @@ function callItem(
   if (fields.result?.content.some((block) => block.type !== "text")) {
     return {other: sibling};
   }
-  return presentCall(part, sibling, fields, builtins.has(part.name), theme);
+  return presentCall(
+    part,
+    sibling,
+    fields,
+    callState(fields, stop),
+    builtins.has(part.name),
+    theme,
+  );
+}
+
+function bashTail(
+  name: string,
+  state: Call["state"],
+  fields: ReturnType<typeof Card.Parse>,
+) {
+  if (name !== "bash" || state !== "running") return;
+  const output = fields.result?.content.at(-1);
+  if (!output?.text) return;
+  const text = blockText(output).trimEnd();
+  const previous = text.lastIndexOf("\n", text.lastIndexOf("\n") - 1);
+  return text.slice(previous + 1).split("\n");
 }
 
 function presentCall(
   part: Type.Static<typeof Tool>,
   sibling: ToolExecutionComponent,
   fields: ReturnType<typeof Card.Parse>,
+  state: Call["state"],
   builtin: boolean,
   theme: Theme,
 ): Item {
-  const state = callState(fields);
   const durationMs = fields.result?.durationMs;
   const generic = (): Item => {
     const call = nativeCall(
@@ -305,12 +360,22 @@ function presentCall(
   if (!label || !builtin || !stockRenderer(sibling, fields)) {
     return generic();
   }
-  const header = {...label, card: sibling, durationMs, state} as const;
+  const error = fields.result?.isError
+    ? fields.result.content.map(blockText).join("\n")
+    : undefined;
+  const header = {
+    ...label,
+    tail: bashTail(part.name, state, fields),
+    ...stockOutcome(state, error, part.name === "bash", part.arguments.timeout),
+    card: sibling,
+    durationMs,
+  };
+  // Pi synthesizes the same provider error on every unexecuted card.
+  if (state === "not run") return {call: {...header, actions: []}};
   const isChange = part.name === "edit" || part.name === "write";
-  if (isChange && fields.result?.isError) {
+  if (isChange && error !== undefined) {
     // Pi suppresses an Edit result that repeats the preview error. Both
     // stock renderers display the recorded error, never a completed change.
-    const error = fields.result.content.map(blockText).join("\n");
     return {
       call: {
         ...header,
@@ -352,7 +417,7 @@ function presentCall(
   return {call};
 }
 
-function assistantContent(assistant: AssistantMessageComponent) {
+function assistantContent(assistant: AssistantMessageComponent, theme: Theme) {
   const fields: unknown = assistant;
   const body = assistant.children[0];
   if (
@@ -369,8 +434,18 @@ function assistantContent(assistant: AssistantMessageComponent) {
   // Pi puts length warnings after partial content. Aborts and errors with
   // calls instead carry the interruption on the tool cards themselves.
   const trailing = stopReason === "length" || (interrupted && !hasCalls);
-  const warning = trailing ? visible.pop() : undefined;
+  let warning = trailing ? visible.pop() : undefined;
   if (trailing && !(warning instanceof Text)) return;
+  if (stopReason === "error" && hasCalls) {
+    const reason =
+      outputText(fields.lastMessage.errorMessage ?? "").trim() ||
+      "Unknown error";
+    warning = new Text(
+      theme.fg("error", `Error: ${reason}`),
+      fields.outputPad,
+      0,
+    );
+  }
   const thinkingVisible = visible.some((child) => child instanceof MouseRegion);
   return {
     fields,
@@ -382,9 +457,6 @@ function assistantContent(assistant: AssistantMessageComponent) {
   };
 }
 
-// Only Pi's already-visible regions may travel with folded work.
-const thinkingRegions = new WeakSet<Component>();
-
 function assistantItems(
   assistant: AssistantMessageComponent,
   siblings: readonly Component[],
@@ -392,7 +464,7 @@ function assistantItems(
   builtins: ReadonlySet<string>,
   theme: Theme,
 ) {
-  const parts = assistantContent(assistant);
+  const parts = assistantContent(assistant, theme);
   if (!parts) return;
   const {fields, visible, warning, thinkingVisible, progress} = parts;
   const {content, stopReason} = fields.lastMessage;
@@ -414,15 +486,14 @@ function assistantItems(
       items.push({other: spacer}, {other: text});
       next += 2;
     }
-    const item = callItem(part, siblings[next++], builtins, theme);
+    const item = callItem(part, siblings[next++], stopReason, builtins, theme);
     if (!item) return false;
     ids.add(part.id);
-    if (
-      stopReason === "aborted" &&
-      "call" in item &&
-      item.call.state === "failed"
-    )
-      item.call.state = "cancelled";
+    if ("call" in item) {
+      item.call.owner = assistant;
+      if (item.call.state === "running")
+        item.call.startedAt = observedStart(item.call.card);
+    }
     items.push(item);
     return true;
   }
@@ -433,15 +504,12 @@ function assistantItems(
     // Pi emits at most one region per contiguous thinking run. Only reuse
     // those regions. A partial or ambiguous match stays entirely native.
     if (part.type === "thinking") {
+      if (!part.thinking.trim()) continue;
       if (!inThinking && thinkingVisible) {
         const region = visible[cursor++];
         if (!(region instanceof MouseRegion)) return;
-        const thinking = new Box(
-          Math.max(0, PROGRESS_INDENT - fields.outputPad),
-          0,
-        );
+        const thinking = new ThinkingBox(fields.outputPad);
         thinking.addChild(region);
-        thinkingRegions.add(thinking);
         items.push({other: new Spacer(1)}, {other: thinking});
         previous = undefined;
       }
@@ -451,7 +519,15 @@ function assistantItems(
     inThinking = false;
     if (part.type === "toolCall") {
       previous = undefined;
-      if (!appendTool(part)) return;
+      if (!appendTool(part)) {
+        // A live error can end the message before Pi creates every card.
+        // Leave unmatched siblings native without losing the provider warning.
+        if (stopReason !== "error" || !warning) return;
+        return {
+          items: [{other: assistant}, {other: new Spacer(1)}, {other: warning}],
+          consumed: 0,
+        };
+      }
     } else if (part.text.trim()) {
       const markdown = visible[cursor++];
       if (!(markdown instanceof Markdown)) return;
@@ -478,6 +554,90 @@ function assistantItems(
   return {items, consumed: next - start};
 }
 
+type Batch = NonNullable<ReturnType<typeof assistantItems>>;
+
+// Pi replaces the content container's children on updates (including hidden
+// thinking changes), and the tool result on updateResult. Never cache an
+// in-flight card, a custom renderer, or a batch with an ambiguous boundary.
+function settledBatch(
+  assistant: AssistantMessageComponent,
+  batch: Batch,
+  theme: Theme,
+) {
+  const body = assistant.children[0];
+  const message: unknown = assistant["lastMessage"];
+  if (
+    !(body instanceof Container) ||
+    assistant["isStreaming"] !== false ||
+    message === undefined
+  )
+    return;
+  const children = body.children;
+  const colors = theme.colors;
+  const cards: {
+    card: ToolExecutionComponent;
+    result: unknown;
+    definition: unknown;
+    name: string;
+  }[] = [];
+  for (const item of batch.items) {
+    if (!("call" in item)) continue;
+    const {card} = item.call;
+    if (
+      !(card instanceof ToolExecutionComponent) ||
+      "view" in item.call ||
+      item.call.children ||
+      card["isPartial"] !== false ||
+      card["result"] === undefined
+    )
+      return;
+    const name: unknown = card["toolName"];
+    if (typeof name !== "string") return;
+    cards.push({
+      name,
+      card,
+      result: card["result"],
+      definition: card["toolDefinition"],
+    });
+  }
+  if (cards.length !== batch.consumed) return;
+  return (
+    siblings: readonly Component[],
+    start: number,
+    builtins: ReadonlySet<string>,
+    current: Theme,
+  ) => {
+    if (
+      current.colors !== colors ||
+      assistant["lastMessage"] !== message ||
+      assistant["isStreaming"] !== false ||
+      assistant.children[0] !== body ||
+      body.children !== children
+    )
+      return;
+    for (let i = 0; i < cards.length; i++) {
+      const saved = cards[i];
+      if (!saved) return;
+      const {card, result, definition} = saved;
+      if (
+        siblings[start + i] !== card ||
+        card["result"] !== result ||
+        card["isPartial"] !== false ||
+        card["toolDefinition"] !== definition ||
+        card["toolName"] !== saved.name ||
+        !builtins.has(saved.name)
+      )
+        return;
+    }
+    return batch;
+  };
+}
+
+const settled = new WeakMap<
+  AssistantMessageComponent,
+  NonNullable<ReturnType<typeof settledBatch>>
+>();
+
 function isPanel(item: Item | undefined) {
   return (
     item &&
@@ -485,86 +645,6 @@ function isPanel(item: Item | undefined) {
     "role" in item.other &&
     item.other.role !== "progress"
   );
-}
-
-type Group = (
-  | {other: Component | Prose}
-  | {calls: Call[]; work?: Component}
-) & {parent?: Component};
-
-// Only fold a complete request → work → reply. Unclassified components,
-// interruptions, steering and session boundaries must never disappear.
-function exchanges(
-  groups: Group[],
-  state: ActivityState,
-  all: boolean,
-  reading?: Component,
-) {
-  const result: Group[] = [];
-  let start = -1;
-  for (const group of groups) {
-    if ("other" in group && !("render" in group.other)) {
-      const block = group.other;
-      if (block.role === "user") start = result.length;
-      else if (block.role !== "progress") {
-        if (start >= 0 && block.completeReply)
-          foldExchange(result, start, state, all, reading);
-        start = -1;
-      }
-    }
-    result.push(group);
-  }
-  return result;
-}
-
-function containsCard(group: Group, card: Component) {
-  if ("calls" in group) return group.calls.some((call) => call.card === card);
-  return !("render" in group.other) && group.other.owner === card;
-}
-
-function canFold(call: Call) {
-  if (call.verb === "Notice") return !!call.checks;
-  return call.state !== "queued" && call.state !== "running";
-}
-
-function foldExchange(
-  groups: Group[],
-  start: number,
-  state: ActivityState,
-  all: boolean,
-  reading?: Component,
-) {
-  const request = groups[start];
-  if (!request || !("other" in request) || "render" in request.other) return;
-  const work = request.other.owner;
-  const children = groups.slice(start + 1);
-  const calls: Call[] = [];
-  for (const child of children) {
-    if ("other" in child) {
-      if (
-        "render" in child.other &&
-        !(child.other instanceof Spacer) &&
-        !thinkingRegions.has(child.other)
-      )
-        return;
-      continue;
-    }
-    for (const call of child.calls) {
-      if (!canFold(call)) return;
-      calls.push(call);
-    }
-  }
-  if (!calls.some((call) => call.verb !== "Notice")) return;
-  if (!state.seenWork.has(work)) {
-    state.seenWork.add(work);
-    if (reading && children.some((child) => containsCard(child, reading)))
-      state.openWork.add(work);
-  }
-  groups.length = start + 1;
-  groups.push({work, calls});
-  if (all || state.openWork.has(work)) {
-    for (const child of children) groups.push({...child, parent: work});
-  } else groups.push({other: new Spacer(1)});
 }
 
 function project(
@@ -579,12 +659,18 @@ function project(
       throw new Error("Missing transcript component");
     }
     if (child instanceof AssistantMessageComponent) {
-      const batch = assistantItems(child, children, index + 1, builtins, theme);
+      let batch = settled.get(child)?.(children, index + 1, builtins, theme);
+      if (!batch) {
+        batch = assistantItems(child, children, index + 1, builtins, theme);
+        const reuse = batch && settledBatch(child, batch, theme);
+        if (reuse) settled.set(child, reuse);
+        else settled.delete(child);
+      }
       if (!batch) {
         items.push({other: child});
         continue;
       }
-      // Padded panels meet directly. Only work needs a gap before a reply.
+      // Keep Pi's spacer between exchanges, not between a folded Work row and its reply.
       for (const item of batch.items) {
         if (isPanel(item) && items.length > 0 && !isPanel(items.at(-1))) {
           items.push({other: new Spacer(1)});
@@ -601,10 +687,6 @@ function project(
       child.children.length === 1 &&
       child.children[0] instanceof Markdown
     ) {
-      // Pi inserts its own spacer before user messages.
-      if (children[index - 1] instanceof Spacer && isPanel(items.at(-2))) {
-        items.pop();
-      }
       items.push({
         other: {
           owner: child,
@@ -625,165 +707,16 @@ function project(
   return groupReports(items);
 }
 
-function groupReports(items: Item[]) {
-  const groups: Group[] = [];
-  for (const group of groupAdjacent(items)) {
-    if ("calls" in group) {
-      groups.push(group);
-      continue;
-    }
-    if ("render" in group.other || "markdown" in group.other) {
-      groups.push({other: group.other});
-      continue;
-    }
-    const {notice: report} = group.other;
-    const previous = groups.at(-1);
-    if (
-      report.checks === "turn_end" &&
-      previous &&
-      "calls" in previous &&
-      previous.calls.at(-1)?.verb !== "Notice"
-    )
-      previous.calls.push(report);
-    else groups.push({calls: [report]});
-  }
-  return groups;
-}
-
-function addMessage(
-  stops: Stop[],
-  block: Prose,
-  meta: MessageLayout,
-  top: number,
-  height: number,
-) {
-  const {role, owner: card, part} = block;
-  const {marker, end, actions} = meta;
-  if (block.first) {
-    const above = meta.spans[0]?.at ?? 0;
-    const below = height - above - 1;
-    const copy =
-      actions.length > 0
-        ? {actions: [...actions], end, above, below}
-        : undefined;
-    stops.push({
-      kind: "message",
-      role,
-      card,
-      part,
-      marker,
-      row: top + above,
-      copy,
-    });
-    return;
-  }
-  // Adjacent text parts share a single marker and inspection stop. Never
-  // collect another part across a tool call or a change of role.
-  const stop = stops.at(-1);
-  if (stop?.kind !== "message" || stop.card !== card || !stop.copy) return;
-  const head = stop.copy.actions[0];
-  const next = actions[0];
-  if (head?.label === "Markdown" && next?.label === "Markdown") {
-    stop.copy.actions[0] = {
-      label: "Markdown",
-      text: head.text + "\n\n" + next.text,
-    };
-  } else if (head?.label === "Markdown") stop.copy.actions.shift();
-  for (const action of actions) {
-    if (action.label !== "Markdown")
-      stop.copy.actions.push({
-        ...action,
-        offset: top - stop.row + (action.offset ?? 0),
-      });
-  }
-  stop.copy.below += height;
-}
-
-const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
-
-function assignParent(stops: Stop[], parent: Component) {
-  for (const stop of stops) {
-    if (stop.parent) continue;
-    stop.parent = parent;
-    stop.parentKind = "work";
-  }
-}
-
-function renderChat(
-  view: Container,
-  groups: ReturnType<typeof project>,
-  state: ActivityState,
-  all: boolean,
-  theme: Theme,
-  width: number,
-  focus: Stop | undefined,
-) {
-  const activities = new Map<number, ActivityLayout>();
-  const messages = new Map<number, MessageLayout>();
-  view.children = groups.map((group, index) => {
-    if ("other" in group) {
-      const block = group.other;
-      if ("render" in block) return block;
-      const focused =
-        focus?.kind === "message" &&
-        focus.card === block.owner &&
-        focus.part === block.part;
-      const meta: MessageLayout = {end: 0, actions: [], spans: []};
-      messages.set(index, meta);
-      return message(block, theme, focused, meta);
-    }
-    const meta: ActivityLayout = {headers: new Map(), spans: []};
-    activities.set(index, meta);
-    return activity(
-      group.calls,
-      state,
-      all,
-      theme,
-      meta,
-      focus?.kind === "message" ? undefined : focus,
-      group.work,
-    );
+// Preserve useful local frames, never arbitrary tool errors, paths or payloads.
+function diagnostic(error: unknown) {
+  const kind = error instanceof TypeError ? "TypeError" : "render error";
+  const trace =
+    error instanceof Error ? error.stack?.split("\n").slice(1) : undefined;
+  const frames = trace?.flatMap((line) => {
+    const source = /[/\\]src[/\\]([a-z-]+\.ts:\d+:\d+)/u.exec(line)?.[1];
+    return source ? [source] : [];
   });
-  const rows = view.render(width);
-  const stops: Stop[] = [];
-  const spans: SelectionFrame["spans"] = [];
-  // Use the heights Pi measured, including native cards we don't project.
-  const layout: unknown = view["childLines"];
-  if (!Layout.Check(layout) || layout.parts.length !== groups.length)
-    return {rows, stops, spans, width};
-  const {parts} = layout;
-  let top = 0;
-  for (const [index, group] of groups.entries()) {
-    const part = parts[index];
-    if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
-    const height = part.length;
-    const firstStop = stops.length;
-    if ("other" in group) {
-      const block = group.other;
-      const meta = messages.get(index);
-      if (!("render" in block) && meta && height > 0) {
-        addMessage(stops, block, meta, top, height);
-        for (const span of meta.spans)
-          spans.push({...span, owner: block.owner, at: top + span.at});
-      }
-    } else {
-      const parent = group.calls[0]?.card;
-      const meta = activities.get(index);
-      if (parent && meta) {
-        for (const span of meta.spans) spans.push({...span, at: top + span.at});
-        if (group.work)
-          stops.push({kind: "work", card: group.work, row: top + 1});
-        else if (group.calls.length > 1 && group.calls[1]?.verb !== "Notice")
-          stops.push({kind: "group", card: parent, row: top + 1});
-        for (const [offset, header] of meta.headers) {
-          stops.push({kind: "call", ...header, row: top + offset});
-        }
-      }
-    }
-    if (group.parent) assignParent(stops.slice(firstStop), group.parent);
-    top += height;
-  }
-  return {rows, stops, spans, width};
+  return [kind, ...(frames ?? []).slice(0, 5)].join(" ← ");
 }
 
 type Host = {
@@ -791,10 +724,11 @@ type Host = {
   theme: Theme;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
-  failed: () => void;
+  failed: (reason: string) => void;
+  settle?: boolean;
 };
 
-export function mount({tui, theme, builtins, expandAll, failed}: Host) {
+function inspectHost(tui: TUI) {
   const document = tui.children[0];
   if (
     tui.mode !== "fullscreen" ||
@@ -817,23 +751,60 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
     Object.hasOwn(viewport, "updateLayout")
   )
     return;
+  return {document, chat, viewport, root};
+}
+
+export function mount({
+  tui,
+  theme,
+  builtins,
+  expandAll,
+  failed,
+  settle = true,
+}: Host) {
+  const host = inspectHost(tui);
+  if (!host || !(tui instanceof TuiAltScreen)) return;
+  const {document, chat, viewport, root} = host;
+  let initial = nativeAnchor(document, chat, viewport);
   let disposed = false;
-  function fail() {
+  function fail(error: unknown) {
     if (disposed) return;
-    queueMicrotask(failed);
+    queueMicrotask(() => failed(diagnostic(error)));
     restore();
   }
   const state = new ActivityState();
+  state.conversation = settle;
+  let groups: Group[] = [];
+  let rendered:
+    | {rows: readonly string[]; top: number; width: number}
+    | undefined;
+  const search = searchSession(tui, state);
+  const away = bookmark(
+    viewport,
+    () => nav.stops,
+    () => tui["requestViewRender"](),
+  );
   const dock = decorate(
     tui,
     viewport,
     (screen, width, selection) => {
       selectedMarkers(screen, width, viewport, nav.stops, selection);
-      return nav.paint(screen, width, theme, selection !== undefined);
+      const decorateView = selection === undefined && !tui.hasOverlay();
+      if (decorateView)
+        paintHover(screen, theme, state, nav.stops, viewport, width);
+      const marker = decorateView ? away.paint(screen, theme, width) : "";
+      const introduction =
+        !state.discovered && groups.some((group) => "calls" in group)
+          ? " F4 inspect  ·  /presentable outline"
+          : "";
+      const hint = marker || introduction;
+      return nav.paint(screen, width, theme, selection !== undefined, hint);
     },
     fail,
+    (incoming) => away.focus(incoming),
   );
   const nav = navigation(tui, viewport, state, expandAll, dock);
+  const picker = outline(viewport, state, nav);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
@@ -843,6 +814,7 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       if (frame) {
         const prefix = height - frame.rows.length;
         for (const stop of frame.stops) stop.row += prefix;
+        rendered = {rows: frame.rows, top: prefix, width: frame.width};
         dock.update({...frame, top: prefix});
       }
       nav.layout(
@@ -852,16 +824,24 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         isFollowingEnd,
         viewportHeight,
       );
+      if (frame && initial) {
+        const anchor = initial;
+        initial = undefined;
+        const stop = nav.stops.find((item) => item.card === anchor.card);
+        if (stop)
+          viewport.scrollTo(stop.row - Math.max(0, anchor.row - scrollTop));
+      }
+      picker.layout();
       frame = undefined;
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
     }
   };
   viewport.updateLayout = update;
   const clearHover = () => {
     if (!nav.clearPointer() && !state.hover) return;
     state.hover = undefined;
-    tui.requestRender();
+    tui["requestViewRender"]();
   };
   // Pi sends moves only to the layout beneath the pointer, with no leave
   // event. Observe unhandled moves over the editor and footer at the root.
@@ -874,8 +854,8 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         dock.inEditor(event.screenY)
       )
         nav.edit();
-    } catch {
-      fail();
+    } catch (error) {
+      fail(error);
     }
   };
   if (
@@ -928,20 +908,21 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
   };
   const wrapper: Component = {
     invalidate() {
-      for (const child of chat.children) changes.delete(child);
+      for (const child of chat.children) {
+        changes.delete(child);
+        if (child instanceof AssistantMessageComponent) settled.delete(child);
+      }
       chat.invalidate();
     },
     handleMouse(event) {
       try {
         const pointer = nav.pointer(event);
-        if (event.type === "click" && pointer?.handled) return pointer;
+        if (event.type === "release" && pointer?.handled) return pointer;
+        const before = state.hover;
         const result = current.handleMouse(event);
         if (event.type === "move") {
-          if (pointer?.render) tui.requestRender();
-          if (!result && state.hover) {
-            state.hover = undefined;
-            tui.requestRender();
-          }
+          if (!result) state.hover = undefined;
+          if (state.hover !== before) tui["requestViewRender"]();
           return result ?? pointer;
         }
         if (
@@ -951,8 +932,8 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
         )
           clearHover();
         return result;
-      } catch {
-        fail();
+      } catch (error) {
+        fail(error);
         return {handled: true};
       }
     },
@@ -971,26 +952,51 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
           frame = {rows, stops: [], spans: [], width};
           return rows;
         }
-        const all = expandAll();
+        const all = search(nav.stops) || expandAll();
         if (all) state.hover = undefined;
-        const groups = project(chat.children, builtins(), theme);
-        const visible = state.conversation
-          ? exchanges(groups, state, all, nav.reading)
-          : groups;
+        groups = project(chat.children, builtins(), theme);
+        const visible = exchanges(
+          groups,
+          width,
+          state,
+          all,
+          initial?.card ?? nav.reading,
+        );
         frame = renderChat(view, visible, state, all, theme, width, nav.focus);
         releaseFocus(frame.spans);
         current = view;
         return frame.rows;
-      } catch {
-        fail();
+      } catch (error) {
+        fail(error);
         return chat.render(width);
       }
     },
   };
   document.children[2] = wrapper;
   return {
+    get mode() {
+      if (disposed || tui.mode !== "fullscreen") return "native";
+      return state.conversation ? "conversation" : "activity";
+    },
+    outline(ui: ExtensionUIContext) {
+      clearHover();
+      return picker.show(ui, groups, (card) =>
+        requestLabel(
+          rendered,
+          nav.stops.find(
+            (item) => item.kind === "message" && item.card === card,
+          ),
+        ),
+      );
+    },
+    prompt(active: boolean) {
+      if (disposed) return;
+      state.prompt = active;
+      tui.requestRender();
+    },
     conversation(enabled: boolean) {
       if (disposed || enabled === state.conversation) return;
+      if (enabled) keepReadingOpen(nav.stops, nav.anchor, state);
       state.conversation = enabled;
       clearHover();
       tui.resetTextSelection();
@@ -1000,19 +1006,31 @@ export function mount({tui, theme, builtins, expandAll, failed}: Host) {
       if (disposed) return;
       try {
         return nav.input(data, alternate);
-      } catch {
+      } catch (error) {
         // Do not let a failed inspection keystroke submit the user's draft.
-        fail();
+        fail(error);
         return {consume: true};
       }
     },
     submitted() {
       if (disposed) return;
       try {
+        away.clear();
+        state.discovered ||= groups.some((group) => "calls" in group);
         nav.submitted();
-      } catch {
-        fail();
+      } catch (error) {
+        fail(error);
       }
+    },
+    disable() {
+      const top = viewport.scrollTop;
+      const item = nav.anchor;
+      const stop = item && chat.children.includes(item.card) ? item : undefined;
+      restore();
+      if (!stop) return;
+      tui.renderNow();
+      const anchor = nativeAnchor(document, chat, viewport, stop.card);
+      if (anchor) viewport.scrollTo(anchor.row - Math.max(0, stop.row - top));
     },
     restore,
   };

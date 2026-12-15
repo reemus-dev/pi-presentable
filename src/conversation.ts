@@ -44,7 +44,7 @@ export type BuiltinLabel = {
 export type Activity = {
   verb: BuiltinLabel["verb"] | "Tool" | "Notice" | "Codemode" | "Section";
   label?: string;
-  state: "queued" | "running" | "failed" | "done" | "cancelled";
+  state: "queued" | "running" | "failed" | "done" | "cancelled" | "not run";
 };
 
 function readRange(offset: unknown, limit: number | undefined) {
@@ -82,36 +82,14 @@ export function describeCall(
     }
     case "bash": {
       const command = typeof args.command === "string" ? args.command : "…";
-      const timeout =
-        typeof args.timeout === "number" ? ` (timeout ${args.timeout}s)` : "";
-      return {verb: "Bash", target: command + timeout};
+      return {verb: "Bash", target: command};
     }
   }
 }
 
-export function groupTitle(calls: readonly Activity[], open: boolean): string {
-  if (calls.every((call) => call.verb === "Read")) {
-    return "Reading";
-  }
-  if (calls.every((call) => ["Read", "List", "Search"].includes(call.verb))) {
-    return "Investigation";
-  }
-  if (calls.every((call) => ["Edit", "Write"].includes(call.verb))) {
-    return "Changes";
-  }
-  if (calls.every((call) => call.verb === "Bash")) {
-    return "Commands";
-  }
-  if (calls.every((call) => call.verb === "Codemode")) return "Automation";
-  // Describe mixed work without inventing an intention or depending on a list
-  // of extensions. Keep the first occurrence order, including on replay.
-  const kinds = new Set(calls.map((call) => call.label ?? call.verb));
-  if (open && kinds.size === 1) return "Activity";
-  const names = [...kinds];
-  return (
-    names.slice(0, 2).join(" + ") +
-    (names.length > 2 ? ` + ${names.length - 2} more` : "")
-  );
+export function groupTitle(calls: readonly Activity[]): string {
+  const names = [...new Set(calls.map((call) => call.label ?? call.verb))];
+  return names.length > 2 ? "Tools" : names.join(" + ");
 }
 
 // Only calls are transparent to their neighbours. A native card, even one we

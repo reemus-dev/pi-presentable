@@ -17,11 +17,19 @@ run = "node scripts/demo.ts"
 # ── Checks ──────────────────────────────────────────────────────────────────
 
 [tasks.check]
-description = "Check types, lint and formatting without modifying files"
-depends = ["typecheck", "lint:check", "format:check"]
+description = "Check types, lint, formatting and offline tests"
+depends = ["typecheck", "lint:check", "format:check", "test"]
+
+[tasks.test]
+description = "Check selection payloads and the installed Pi contract offline"
+run = '''
+for file in scripts/*.test.ts; do
+  JITI_FS_CACHE=false node_modules/.bin/jiti "$file" || exit 1
+done
+'''
 
 [tasks.typecheck]
-description = "Typecheck the extension and the demo"
+description = "Typecheck the extension, demo and tests"
 run = "node_modules/.bin/tsc"
 
 [tasks."lint:check"]

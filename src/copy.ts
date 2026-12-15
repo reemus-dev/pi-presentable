@@ -30,6 +30,7 @@ export type CopyAction = {
   text: string;
   // Content row relative to the inspection stop.
   offset?: number;
+  paddingAbove?: boolean;
 };
 export type CopyArea = {
   actions: CopyAction[];
@@ -163,13 +164,37 @@ function contains(hit: Hit, point: Point) {
   );
 }
 
-function sameHit(a: Hit, b: Hit) {
+// Stops are in document order. The next stop can own the padding just
+// above its marker; otherwise the preceding stop owns the content row.
+function target(stops: Stop[], row: number) {
+  let low = 0;
+  let high = stops.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const stop = stops[mid];
+    if (!stop) return;
+    if (row < stop.row - (stop.copy?.above ?? 0)) high = mid;
+    else if (row > stop.row + (stop.copy?.below ?? 0)) low = mid + 1;
+    else return stop.copy ? stop : undefined;
+  }
+}
+
+function sameAction(hit: Hit, stop: Stop | undefined) {
+  const index = hit.stop.copy?.actions.indexOf(hit.action) ?? -1;
+  const action = stop?.copy?.actions[index];
   return (
-    a.stop.card === b.stop.card &&
-    a.action.label === b.action.label &&
-    a.action.text === b.action.text &&
-    a.x === b.x &&
-    a.y === b.y
+    stop?.card === hit.stop.card &&
+    stop.kind === hit.stop.kind &&
+    stop.row === hit.stop.row &&
+    stop.copy?.end === hit.stop.copy?.end &&
+    (stop.kind !== "message" ||
+      (hit.stop.kind === "message" &&
+        stop.part === hit.stop.part &&
+        stop.role === hit.stop.role)) &&
+    action?.label === hit.action.label &&
+    action.text === hit.action.text &&
+    action.offset === hit.action.offset &&
+    action.paddingAbove === hit.action.paddingAbove
   );
 }
 
@@ -180,18 +205,8 @@ export function copyControls(
 ) {
   let pointer: Point | undefined;
   let hits: Hit[] = [];
-  let pressed: Hit | undefined;
-  let pressTop = 0;
-
-  function target(stops: Stop[], point: Point) {
-    const row = point.screenY + view.scrollTop;
-    return stops.find(
-      (stop) =>
-        stop.copy &&
-        row >= stop.row - stop.copy.above &&
-        row <= stop.row + stop.copy.below,
-    );
-  }
+  let paintedTop = 0;
+  let pressed: {hit: Hit; point: Point; top: number} | undefined;
 
   function hitAt(point: Point) {
     return hits.find((hit) => contains(hit, point));
@@ -203,45 +218,68 @@ export function copyControls(
     return changed;
   }
 
+  function move(event: Point, stops: Stop[]) {
+    const next = target(stops, event.screenY + view.scrollTop);
+    const previous = pointer && target(stops, pointer.screenY + view.scrollTop);
+    const changed =
+      next !== previous || (pointer && hitAt(pointer)) !== hitAt(event);
+    pointer = next ? event : undefined;
+    if (changed) tui["requestViewRender"]();
+    if (next) return {handled: true, render: false};
+  }
+
   function mouse(event: TuiMouseEvent, stops: Stop[]) {
-    if (event.type === "move") {
-      const next = target(stops, event);
-      const previous = pointer && target(stops, pointer);
-      const changed =
-        next !== previous || (pointer && hitAt(pointer)) !== hitAt(event);
-      pointer = next ? event : undefined;
-      if (next) return {handled: true, render: changed};
-      if (changed) return {handled: false, render: true};
+    if (event.type === "move") return move(event, stops);
+    if (event.type === "wheel" && pressed) {
+      if (stationary()) tui.resetTextSelection();
+      pressed = undefined;
     }
     if (event.button !== "left") return;
-    // An unhandled press lets Pi start a drag even on a button. Pi only
-    // dispatches click if the release stayed on the original cell.
+    // Leave the press to Pi so a drag can start even on a button.
     if (event.type === "press") {
-      pressed = hitAt(event);
-      pressTop = view.scrollTop;
+      const hit = hitAt(event);
+      pressed = hit && {hit, point: event, top: paintedTop};
       // Adjacent buttons sit on one word of whitespace in Pi's document.
       // A quick second click must not turn into a double-click selection.
       if (pressed) tui.resetTextSelection();
     }
     if (event.type === "drag") pressed = undefined;
-    if (event.type === "click" && pressed) {
-      const hit = hitAt(event);
-      if (hit && sameHit(pressed, hit)) deliver(hit.action.text);
-      pressed = undefined;
-      return {handled: true, render: true};
-    }
+    // Pi compares document cells on release, so following output can turn
+    // a stationary click into a selection (and trigger copy-on-select).
+    if (event.type !== "release" || !pressed) return;
+    const {point, hit, top} = pressed;
+    pressed = undefined;
+    if (
+      event.screenX !== point.screenX ||
+      event.screenY !== point.screenY ||
+      !stationary()
+    )
+      return;
+    tui.resetTextSelection();
+    if (validPress(stops, hit, top)) deliver(hit.action.text);
+    return {handled: true, render: true};
   }
 
   function slotsFor(stop: Stop, actions: CopyAction[]) {
     const slots = new Map<number, CopyAction[]>();
-    for (const action of actions) {
+    // Actions follow their content rows. Skip offscreen blocks even in a
+    // single reply with a long list of links or code samples.
+    const start = view.scrollTop - stop.row;
+    let low = 0;
+    let high = actions.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if ((actions[mid]?.offset ?? 0) < start) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = low; i < actions.length; i++) {
+      const action = actions[i];
+      if (!action) continue;
       if (stop.kind === "message" && action.label === "Markdown") continue;
       const y =
-        stop.row -
-        view.scrollTop +
-        (action.offset ?? 0) -
-        (stop.kind === "message" ? 1 : 0);
-      if (y < 0 || y >= view.viewportHeight) continue;
+        (action.offset ?? 0) - start - Number(action.paddingAbove === true);
+      if (y < 0) continue;
+      if (y >= view.viewportHeight) break;
       const slot = slots.get(y) ?? [];
       slot.push(action);
       slots.set(y, slot);
@@ -305,7 +343,9 @@ export function copyControls(
         : undefined;
     const row = stop.row - view.scrollTop;
     const bottom = Math.min(view.viewportHeight - 1, row + below);
-    for (let y = Math.max(0, row - above); y <= bottom; y++) {
+    const padding =
+      stop.kind === "message" && stop.role === "progress" ? 0 : above;
+    for (let y = Math.max(0, row - padding); y <= bottom; y++) {
       const line = screen[y];
       if (line === undefined) continue;
       const slot = slots.get(y);
@@ -318,22 +358,44 @@ export function copyControls(
     }
   }
 
-  function reconcilePress() {
-    // A moving viewport can turn a stationary press into a multi-row
-    // selection before Pi dispatches click. Cancel only before a real drag.
-    const held = pressed;
-    if (!held) return;
-    if (
-      tui["selectionPressActive"] !== true ||
-      tui["selectionDragged"] !== false
-    ) {
-      pressed = undefined;
-      return;
+  // Inspection is a viewport decoration, not searchable or selectable text.
+  function focusBar(
+    screen: string[],
+    width: number,
+    theme: Theme,
+    focus: Stop,
+  ) {
+    const row = focus.row - view.scrollTop;
+    const bottom = Math.min(
+      view.viewportHeight - 1,
+      row + (focus.bodyRows ?? focus.copy?.below ?? 0),
+    );
+    const bar = theme.fg("accent", "▎");
+    for (let y = Math.max(0, row); y <= bottom; y++) {
+      const line = screen[y];
+      if (line === undefined || (y === row && focus.marker === 0)) continue;
+      screen[y] = compositeTuiLine(line, bar, 0, 1, width);
     }
-    if (
-      pressTop !== view.scrollTop ||
-      !hits.some((hit) => sameHit(held, hit))
-    ) {
+  }
+
+  function stationary() {
+    return (
+      tui["selectionPressActive"] === true && tui["selectionDragged"] === false
+    );
+  }
+
+  function validPress(stops: Stop[], hit: Hit, top: number) {
+    return (
+      (top === view.scrollTop ||
+        (view.isFollowingEnd && top < view.scrollTop)) &&
+      sameAction(hit, target(stops, top + hit.y))
+    );
+  }
+
+  function reconcilePress(stops: Stop[] | undefined) {
+    if (!pressed) return;
+    if (!stationary()) pressed = undefined;
+    else if (!stops || !validPress(stops, pressed.hit, pressed.top)) {
       tui.resetTextSelection();
       pressed = undefined;
     }
@@ -351,13 +413,17 @@ export function copyControls(
       choice: number,
     ) {
       hits = [];
+      paintedTop = view.scrollTop;
       if (stops) {
-        const stop = (pointer && target(stops, pointer)) ?? focus;
+        if (focus?.kind === "message" && focus.marker !== undefined)
+          focusBar(screen, width, theme, focus);
+        const stop =
+          (pointer && target(stops, pointer.screenY + view.scrollTop)) ?? focus;
         if (stop) buttons(screen, width, theme, stop, choice);
       } else {
         clear();
       }
-      reconcilePress();
+      reconcilePress(stops);
     },
     hint(focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);

@@ -34,9 +34,22 @@ export type MessageLayout = {
   spans: Span[];
 };
 
-export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
 const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
+
+export function proseWidth(role: Role, width: number) {
+  return paneProgress(role, width)
+    ? width - 4
+    : Math.min(PROSE_WIDTH, width - 4);
+}
+
+export function readingInset(width: number) {
+  return Math.max(3, Math.floor((width - PROSE_WIDTH) / 2));
+}
+
+function paneProgress(role: Role, width: number) {
+  return role === "progress" && width < PROSE_WIDTH + 6;
+}
 
 // [UNTIL] Pi exposes parsed Markdown blocks. Use the pinned renderer *after*
 // its transform, reference resolution, streaming fixes and comment removal.
@@ -511,18 +524,28 @@ function labelledBlock(markdown: string, links: Block[]) {
   return result + markdown.slice(offset);
 }
 
+// A continuation starts directly below the previous part. Only an actual
+// block separator or the message's own top padding is available.
+function placement({first, role}: Prose, offset: number) {
+  return {offset, paddingAbove: offset > 0 || (first && role !== "progress")};
+}
+
 function proseCopy(
   token: Block,
   markdown: string | undefined,
   rows: string[],
   source: string | undefined,
   actions: CopyAction[],
-  offset: number,
+  position: ReturnType<typeof placement>,
 ): Pick<Span, "markdown" | "inline"> {
   if (!markdown || token.type === "code") return {markdown};
   const quote = token.type === "blockquote";
   if (quote && actions[0]?.text !== markdown)
-    actions.push({label: "quoted Markdown", text: markdown, offset});
+    actions.push({
+      label: "quoted Markdown",
+      text: markdown,
+      ...position,
+    });
   const links: Block[] = [];
   if (markdown.includes("[") || markdown.includes("<"))
     collectLinks(token, links);
@@ -541,7 +564,7 @@ function proseCopy(
     )
       continue;
     urls.add(url);
-    actions.push({label: "URL", text: url, offset});
+    actions.push({label: "URL", text: url, ...position});
   }
   const inline = inlineCode(token, source);
   const onlyCode = inline?.length === 1 && inline[0]?.raw === markdown;
@@ -570,7 +593,7 @@ function layout(
   ) {
     return [...native];
   }
-  const progress = role === "progress";
+  const progress = paneProgress(role, width);
   const user = role === "user";
   const {bg, codeBg} = surfaces(theme)[role];
   const marker = theme.style(MARKERS[role], {
@@ -619,15 +642,15 @@ function layout(
       lines.push(panel(""));
     }
     const {code, markdown, nested} = blocks.get(token) ?? {};
-    if (code)
-      meta.actions.push({label: "code", text: code, offset: lines.length});
+    const position = placement(block, lines.length);
+    if (code) meta.actions.push({label: "code", text: code, ...position});
     const copy = proseCopy(
       token,
       markdown,
       rows,
       source,
       meta.actions,
-      lines.length,
+      position,
     );
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
@@ -636,7 +659,7 @@ function layout(
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
     const left = progress
-      ? PROGRESS_INDENT
+      ? readingInset(width)
       : Math.max(2, Math.floor((width - size) / 2));
     const commands = nestedCode(
       nested,
@@ -713,8 +736,7 @@ export function message(
       markdown.invalidate();
     },
     render(width) {
-      const prose =
-        role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
+      const prose = proseWidth(role, width);
       const nativeWidth = prose + 2 * padding;
       if (prose < 3 || nativeWidth > width) {
         const lines = [...markdown.render(width)];

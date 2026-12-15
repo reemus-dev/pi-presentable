@@ -1,16 +1,25 @@
 import {
   type ExtensionAPI,
   type ExtensionContext,
+  getSelectListTheme,
   VERSION,
 } from "@earendil-works/pi-coding-agent";
+import {SelectList} from "@earendil-works/pi-tui";
 import {identifyCodemode} from "./codemode.js";
+import {Picker} from "./outline.js";
 import {mount, SUPPORTED_PI} from "./transcript.js";
 
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
+  let settle = true;
   let view: ReturnType<typeof mount>;
   let warned = false;
+  pi.registerFlag("presentable-activity", {
+    type: "boolean",
+    description:
+      "Keep all past activity open instead of folding completed exchanges",
+  });
   pi.registerFlag("presentable-inspect", {
     type: "string",
     description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
@@ -50,10 +59,11 @@ export default function presentable(pi: ExtensionAPI) {
                   .map((tool) => tool.name),
               ),
             expandAll: () => ctx.ui.getToolsExpanded(),
-            failed() {
+            settle,
+            failed(reason) {
               ctx.ui.setWidget(key, undefined);
               ctx.ui.notify(
-                "Presentable disabled. Restored Pi's transcript.",
+                `Presentable disabled (${reason}). Restored Pi's transcript.`,
                 "warning",
               );
             },
@@ -88,24 +98,70 @@ export default function presentable(pi: ExtensionAPI) {
   pi.on("input", (event) => {
     if (event.source === "interactive") view?.submitted();
   });
-  pi.on("session_start", (_event, ctx) => enable(ctx));
+  pi.on("ui_prompt_start", () => view?.prompt(true));
+  pi.on("ui_prompt_end", () => view?.prompt(false));
+  pi.on("session_start", (_event, ctx) => {
+    settle = pi.getFlag("presentable-activity") !== true;
+    enable(ctx);
+  });
+
+  const commands = [
+    {value: "outline", label: "Outline · requests and changes"},
+    {value: "conversation", label: "Conversation · fold completed work"},
+    {value: "activity", label: "Activity · keep work open"},
+    {value: "native", label: "Native · use Pi’s transcript"},
+  ];
   pi.registerCommand("presentable", {
-    description: "Toggle Presentable, or choose conversation or activity view",
-    handler(args, ctx) {
-      const mode = args.trim();
-      if (mode === "conversation" || mode === "activity") {
-        if (!enabled) enable(ctx);
-        view?.conversation(mode === "conversation");
-      } else if (mode) {
-        ctx.ui.notify(
-          "Use /presentable, /presentable conversation or /presentable activity",
+    description: "Browse the outline or choose a transcript view",
+    getArgumentCompletions(prefix) {
+      return commands.filter(({value}) => value.startsWith(prefix));
+    },
+    async handler(args, ctx) {
+      if (ctx.mode !== "tui") return;
+      let mode = args.trim();
+      if (!mode) {
+        const active = view?.mode ?? "native";
+        const selected = await ctx.ui.custom<string | null>(
+          (_tui, theme, _keys, done) => {
+            const list = new SelectList(
+              commands
+                .filter(({value}) => value !== "outline" || active !== "native")
+                .map(({value, label}) => ({
+                  value,
+                  label: (value === active ? "✓ " : "  ") + label,
+                })),
+              commands.length,
+              getSelectListTheme(),
+            );
+            list.onSelect = ({value}) => done(value);
+            list.onCancel = () => done(null);
+            return new Picker(
+              list,
+              theme.fg("muted", "  Presentable · Enter choose · Esc close"),
+            );
+          },
         );
-      } else if (enabled) {
-        ctx.ui.setWidget(key, undefined);
-      } else {
-        enable(ctx);
+        if (!selected) return;
+        mode = selected;
       }
-      return Promise.resolve();
+      if (mode === "conversation" || mode === "activity") {
+        settle = mode === "conversation";
+        if (!enabled) enable(ctx);
+        view?.conversation(settle);
+      } else if (mode === "native") {
+        view?.disable();
+        ctx.ui.setWidget(key, undefined);
+      } else if (mode === "outline") {
+        if (!view || view.mode === "native") {
+          ctx.ui.notify("Choose Conversation or Activity in fullscreen first.");
+          return;
+        }
+        await view.outline(ctx.ui);
+      } else {
+        ctx.ui.notify(
+          "Use /presentable [outline | conversation | activity | native]",
+        );
+      }
     },
   });
 }
