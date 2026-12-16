@@ -79,54 +79,6 @@ function cachedTokens(markdown: Markdown): unknown {
   return ref instanceof WeakRef ? ref.deref() : undefined;
 }
 
-const Paragraph = Compile(
-  Type.Object({
-    tokens: Type.Tuple([
-      Type.Object({
-        type: Type.Literal("paragraph"),
-        tokens: Type.Tuple([
-          Type.Object({type: Type.Literal("text"), raw: Type.String()}),
-        ]),
-      }),
-    ]),
-    source: Type.String(),
-  }),
-);
-const titles = new WeakMap<readonly string[], string>();
-
-// Read the transformed paragraph, not the provider payload. Keep structured,
-// multiline and multipart messages in their own selectable Markdown block.
-export function stepTitle(block: Prose, width: number) {
-  if (block.role !== "progress" || !block.first || !block.last) return;
-  const rows = block.markdown.render(
-    proseWidth(block.role, width) + 2 * block.padding,
-  );
-  const cached = titles.get(rows);
-  if (cached) return cached;
-  const parsed = cachedTokens(block.markdown);
-  if (!Paragraph.Check(parsed)) return;
-  const text = parsed.source.trim();
-  if (
-    !text ||
-    text.length > 160 ||
-    /[\p{Cc}\uFFF9-\uFFFB]/u.test(text) ||
-    text !== parsed.tokens[0].tokens[0].raw.trim()
-  )
-    return;
-  // Soft wrapping can remove a space or split a long identifier.
-  let offset = 0;
-  for (const row of rows) {
-    const part = stripTerminalSequences(row).trim();
-    if (!part) continue;
-    if (!text.startsWith(part, offset)) return;
-    offset += part.length;
-    while (text[offset] === " ") offset++;
-  }
-  if (offset !== text.length) return;
-  titles.set(rows, text);
-  return text;
-}
-
 // Projection creates new message wrappers every frame. Pi replaces its rendered
 // array on setText and invalidation, even when only streaming state changed.
 const layouts = new WeakMap<
@@ -629,6 +581,7 @@ function layout(
   parsed: unknown,
   focused: boolean,
   meta: MessageLayout,
+  inset: number,
 ) {
   const {role, first} = block;
   const renderer: unknown = block.markdown;
@@ -673,7 +626,7 @@ function layout(
       theme,
       codeBg,
       prose,
-      width - 4,
+      width - 4 - inset,
     );
     if (block.streaming && nativeBlock) {
       streamingBlocks.set(nativeBlock, {token, width, codeBg, rendered});
@@ -699,7 +652,7 @@ function layout(
       token.type === "table" || token.type === "code"
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
-    const left = progress ? PROGRESS_INDENT : readingInset(width, size);
+    const left = progress ? PROGRESS_INDENT + inset : readingInset(width, size);
     const commands = nestedCode(
       nested,
       rows,
@@ -768,6 +721,7 @@ export function message(
   theme: Theme,
   focused: boolean,
   meta: MessageLayout,
+  inset = 0,
 ): Component {
   const {markdown, role, padding} = block;
   return {
@@ -775,7 +729,7 @@ export function message(
       markdown.invalidate();
     },
     render(width) {
-      const prose = proseWidth(role, width);
+      const prose = proseWidth(role, width - inset);
       const nativeWidth = prose + 2 * padding;
       if (prose < 3 || nativeWidth > width) {
         const lines = [...markdown.render(width)];
@@ -819,6 +773,7 @@ export function message(
         parsed,
         focused,
         meta,
+        inset,
       );
       markPrompt(lines, block);
       layouts.set(native, {

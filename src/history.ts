@@ -7,21 +7,28 @@ import {
 import {Box, type Component, Spacer} from "@earendil-works/pi-tui";
 import type {Call} from "./activity.js";
 import type {Folds} from "./folds.js";
-import {PROGRESS_INDENT, type Prose, stepTitle} from "./messages.js";
+import {PROGRESS_INDENT, type Prose} from "./messages.js";
 
 export type Group = (
   | {other: Component | Prose}
-  | {
-      calls: Call[];
-      work?: Component;
-      step?: {title: string; owner: Component; part: number};
-    }
+  | {calls: Call[]; work?: Component; flat?: boolean}
 ) & {parent?: Component};
 
 // Only Pi's already-visible regions may travel with folded work.
 export class ThinkingBox extends Box {
+  private readonly inset: number;
+  private nested = false;
+
   constructor(outputPad: number) {
-    super(Math.max(0, PROGRESS_INDENT - outputPad), 0);
+    const inset = Math.max(0, PROGRESS_INDENT - outputPad);
+    super(inset, 0);
+    this.inset = inset;
+  }
+
+  setNested(nested: boolean) {
+    if (nested === this.nested) return;
+    this.nested = nested;
+    this.setPaddingX(this.inset + (nested ? 2 : 0));
   }
 }
 
@@ -56,9 +63,8 @@ export function requestOwner(group: Group | undefined) {
 
 export type Item = {call: Call} | {other: Component | Prose | {notice: Call}};
 
-// Only a verified title limits a run to its own assistant message.
 // Notices end the run even when a turn-end report belongs to it.
-function steps(items: Item[], width: number) {
+function groupCalls(items: Item[]) {
   const groups: Group[] = [];
   for (const item of items) {
     const prior = groups.at(-1);
@@ -67,23 +73,8 @@ function steps(items: Item[], width: number) {
         ? prior
         : undefined;
     if ("call" in item) {
-      const {call} = item;
-      if (run && (!run.step || run.step.owner === call.owner)) {
-        run.calls.push(call);
-        continue;
-      }
-      const block = prose(prior);
-      const title =
-        block && block.owner === call.owner
-          ? stepTitle(block, width)
-          : undefined;
-      if (block && title) {
-        groups.pop();
-        groups.push({
-          calls: [call],
-          step: {title, owner: block.owner, part: block.part},
-        });
-      } else groups.push({calls: [call]});
+      if (run) run.calls.push(item.call);
+      else groups.push({calls: [item.call]});
       continue;
     }
     const {other} = item;
@@ -150,10 +141,23 @@ function foldExchange(
     let at = start + 1;
     while (standalone(groups[at])) at++;
     groups.splice(at, 0, heading);
-    for (let i = at + 1; i < groups.length; i++) {
-      const child = groups[i];
-      if (child && !standalone(child)) child.parent = work;
+    const children = groups.slice(at + 1);
+    for (const child of children) {
+      if (!standalone(child)) child.parent = work;
     }
+    // Work already describes a lone run. Keep a group the reader has used.
+    const run = children.find((child) => "calls" in child);
+    const first = run?.calls[0];
+    if (
+      run &&
+      first &&
+      !folds.hasGroupChoice(first.card) &&
+      children.every(
+        (child) =>
+          child === run || ("other" in child && child.other instanceof Spacer),
+      )
+    )
+      run.flat = true;
   } else {
     let placed = false;
     for (const child of groups.splice(start + 1)) {
@@ -168,11 +172,10 @@ function foldExchange(
 
 export function exchanges(
   items: Item[],
-  width: number,
   folds: Folds | undefined,
   all: boolean,
 ) {
-  const groups = steps(items, width);
+  const groups = groupCalls(items);
   if (!folds) return groups;
   const result: Group[] = [];
   let start = -1;

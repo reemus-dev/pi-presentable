@@ -431,11 +431,11 @@ export function navigation(
     following = view.isFollowingEnd;
   }
 
-  function instructions(room: number, context: string) {
+  function instructions(room: number) {
     const away = focus && !visible(focus) ? focus : undefined;
     const hint = controls.hint(away ? undefined : focus, choice);
     if (hint) return hint;
-    if (!inspecting) return context;
+    if (!inspecting) return "";
     if (away) {
       const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
       return ` Esc edit  ${arrow} Enter return`;
@@ -455,13 +455,7 @@ export function navigation(
       if (!dock.active() || !available(tui)) return;
       return controls.mouse(event, stops);
     },
-    paint(
-      screen: string[],
-      width: number,
-      theme: Theme,
-      selected: boolean,
-      context: string,
-    ) {
+    paint(screen: string[], width: number, theme: Theme, selected: boolean) {
       const active = available(tui);
       controls.paint(
         screen,
@@ -473,9 +467,7 @@ export function navigation(
       );
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";
-      return borderHint(theme, width, latest, (room) =>
-        instructions(room, context),
-      );
+      return borderHint(theme, width, latest, instructions);
     },
     get anchor() {
       if (!view.isFollowingEnd || focus)

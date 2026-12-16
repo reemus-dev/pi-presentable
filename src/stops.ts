@@ -9,24 +9,29 @@ type Target =
   | {kind: "message"; card: Component; part: number; role: Role};
 export type Stop = Target & {
   row: number;
+  // Measured spacing above a message's first content row.
+  above?: number;
   // Inclusive extent, excluding child stops and unrelated native content.
   lastRow: number;
   parent?: Stop;
   marker?: number;
-  progress?: {owner: Component; part: number};
+  // The guide extends through descendants without taking ownership of them.
+  guideRows?: number;
+  guideGaps?: {start: number; end: number}[];
   expandable?: boolean;
   copy?: CopyArea;
 };
 
+// Progress starts with a plain separator, not a tinted panel row.
+export function panelPadding(stop: Stop) {
+  return stop.kind === "message" && stop.role !== "progress"
+    ? (stop.above ?? 0)
+    : 0;
+}
+
 export function locate(stops: Stop[], target: Target) {
-  return stops.find((item) => {
-    // A streaming paragraph can become the title of its first tool group.
+  const match = stops.find((item) => {
     if (target.kind === "message") {
-      if (item.kind === "group")
-        return (
-          item.progress?.owner === target.card &&
-          item.progress.part === target.part
-        );
       return (
         item.kind === "message" &&
         item.card === target.card &&
@@ -35,6 +40,12 @@ export function locate(stops: Stop[], target: Target) {
     }
     return item.card === target.card && item.kind === target.kind;
   });
+  // A lone run loses its redundant group heading when Work appears.
+  if (!match && target.kind === "group")
+    return stops.find(
+      (item) => item.kind === "call" && item.card === target.card,
+    );
+  return match;
 }
 
 // Stops are disjoint and ordered. Message controls can use the padding
@@ -46,7 +57,7 @@ export function ownerAt(stops: Stop[], row: number) {
     const mid = Math.floor((low + high) / 2);
     const stop = stops[mid];
     if (!stop) return;
-    if (row < stop.row - (stop.copy?.above ?? 0)) high = mid;
+    if (row < stop.row - (stop.above ?? 0)) high = mid;
     else if (row > stop.lastRow) low = mid + 1;
     else return stop;
   }

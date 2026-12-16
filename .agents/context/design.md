@@ -13,7 +13,7 @@ one chronological transcript with one scroll position.
 | Content       | Marker and alignment                                  | Background                               |
 | ------------- | ----------------------------------------------------- | ---------------------------------------- |
 | User          | `❯` once, centered reading column                     | Subtle user tint, edge to edge           |
-| Progress      | `○` once for standalone updates, aligned with tools   | Terminal background                      |
+| Progress      | `○` once per update, aligned with tools               | Terminal background                      |
 | Tool activity | Use the full transcript width for headers and results | Plain until expanded, hovered or focused |
 | Final reply   | `●` once, same column as the user                     | Subtle reply tint, edge to edge          |
 
@@ -38,6 +38,10 @@ own request. Keep tool lists left-aligned across the full transcript width.
 Indent results under their calls. Neither opening a result nor hovering a row
 should change the list's boundaries. Leave Pi's scrollbar untouched.
 
+Show a skill as `❯ ▸ [skill] /name` in the request panel. Center the expanded
+Markdown in the reading column. Preserve Pi's transformations and expansion
+controls. With arguments, keep the separate user message as the request.
+
 Show a matching Paster preview as a muted image count in the request panel.
 Expand it with Pi's own renderer. Match only the immediately preceding request
 and keep the preview in place when Work opens or closes.
@@ -50,12 +54,13 @@ Work open in reopened sessions too. Never group through native warnings,
 uncertain boundaries, interruptions or a truncated reply. Use visible requests
 and replies, not live agent or turn IDs.
 
-Give **Work** a full-width tinted band with a bold heading and a quiet rule
-before the totals. Keep a blank row above and below the title whether open or
-closed. Make all three rows clickable. Keep failures visible first, then counts,
-changed files and tool time as space permits. A sum of concurrent calls is not
-elapsed time. Show it only when all call durations are known. Never sum repeated
-edits as a net diff. Opening Work restores its child folds.
+Keep **Work** on the terminal background. Put the call count and distinct file
+count beside the heading. Reserve the right edge for failures, including failed
+checks and nested failures. Prefer failures over counts when space is tight.
+Leave filenames, line counts, timing and successful checks with their calls. If
+Work contains only a run of calls and its attached checks, omit the redundant
+group heading unless the reader has used its fold. Keep the heading when there
+is also progress or thinking. Reopening Work restores its child folds.
 
 `/presentable` uses Pi's selector to choose a view. Mark the current view and
 keep the three choices available as direct commands. `conversation` restores the
@@ -66,27 +71,28 @@ folds in memory only.
 ## Tool activity
 
 ```text
- ▾ I’ll check both paths against the local server.            × 1 failed
-   ▸ ≡ Read    client.test.ts
-   ▾ > Bash    npm test -- gateway.test.ts                    × failed
-   │ ECONNREFUSED 127.0.0.1:8080
-   │ The gateway stopped before the first request.
+ ▾ Work · 2 calls                                           × 1 failed
+ │
+ │ ○ I’ll check both paths against the local server.
+ │
+ │ ▾ Read + Bash · 2 calls                                  × 1 failed
+ │ │ ▸ ≡ Read    client.test.ts
+ │ │ ▾ > Bash    npm test -- gateway.test.ts                  × failed
+ │ │ │ ECONNREFUSED 127.0.0.1:8080
+ │ │ │ The gateway stopped before the first request.
 ```
 
 - Group adjacent calls between messages. Prose, visible thinking, native cards,
   images and other visible content end a group. Keep nested work under its
   parent. Add calls as they arrive and update them in place, even if parallel
   calls finish out of order.
-- Use a short, plain progress paragraph as the step title only when it directly
-  precedes calls in the same assistant message. Verify the transformed text
-  against the rendered rows. Keep structured, multiline or ambiguous prose
-  separate. Without a title, show a single call alone and infer a group label
-  for multiple calls. Open steps one level by default. Show one header per call
-  with its result closed. Keep failures, cancellations and running work visible
-  even when the reader folds the group.
+- Keep progress as selectable prose, separate from tool headings. Show single
+  calls alone and infer a factual heading for multiple calls. Open groups one
+  level by default, with each result closed. Keep failures, cancellations and
+  running work visible even when the reader folds the group.
 - Separate groups and messages with space. Put sibling calls on adjacent rows.
   Use `▸` and `▾`, a compact icon and a matching colored verb. Use regular
-  weight and the theme accent for steps. Use Pi's tool colors directly. Mixing
+  weight and the theme accent for groups. Use Pi's tool colors directly. Mixing
   indexed colors converts them to RGB and discards the terminal's palette. Align
   targets. Keep counts beside titles and right-align status and change counts.
   On narrow screens, prioritize failures, filenames and change counts over
@@ -98,13 +104,14 @@ folds in memory only.
   between distinct input and result sections when the renderer supplies no
   separation. Keep questions before their answers where the renderer makes both
   unambiguous.
-- Show nesting with indentation and disclosure arrows. Toggle Work and groups
-  from their headings only. Tint expanded call headers. Draw a quiet guide below
-  the arrow through that call's expanded input and result only. On hover,
-  brighten just the guide. Avoid repeating the title. Preserve diff syntax, old
-  and new line numbers and wrapped continuations. Use a stronger shade of the
-  line background for individual changed tokens. Keep just the line tint for
-  broad rewrites.
+- Indent each level by two columns. Tint expanded call headers. Draw one quiet,
+  continuous guide below each open disclosure in Work, including Work itself,
+  groups and nested tools. Alternate solid and dashed lines by depth. On hover,
+  make just that guide bright and solid. Skip standalone cards, including their
+  padding. Keep guides out of selection and search. Avoid repeating titles.
+  Preserve diff syntax, old and new line numbers and wrapped continuations. Use
+  a stronger shade of the line background for individual changed tokens. Keep
+  just the line tint for broad rewrites.
 - Keep notices in order and never count them as calls. A turn-end check can
   close the preceding activity with its own expandable row. Final checks belong
   at the settle boundary. Other notices interrupt the group and remain visible
@@ -116,8 +123,9 @@ folds in memory only.
   calls and a short tail for slow stock Bash output. Reveal a pending stock
   target in full during a native prompt without taking input from Pi.
 - Distinguish tool failures, failed checks and nested failures. Show recorded
-  check outcomes when folded. Neither a successful command nor a renderer's
-  title establishes that tests passed or that an earlier failure was resolved.
+  check outcomes in folded tool groups. Neither a successful command nor a
+  renderer's title establishes that tests passed or that an earlier failure was
+  resolved.
 - Reveal copy actions in unused cells on hover or inspection. Make hit areas
   larger than the glyphs. Use icons, numbering links that share a row. Align
   local actions to the content and the message icon to the pane’s right edge on
@@ -134,8 +142,8 @@ terminals that do not forward a key.
 
 | Input                                           | Behavior                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Click a group or call header                    | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
-| Click a guide                                   | Collapse only that call, even when its header is offscreen. A drag or click on result text never folds a call.      |
+| Click a Work, group or call heading             | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
+| Click a guide                                   | Collapse its level even if the heading is offscreen. A drag or click beside the guide never activates it.           |
 | `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                |
 | `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                            |
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
@@ -160,9 +168,12 @@ Indicate the direction back to offscreen focus. Never let `Enter` silently
 submit a draft during inspection. Native questions and permissions take priority
 over inspection, previews and shortcuts. Preserve the reader's place and draft.
 
-Keep running commands and offscreen requests off the editor border. When the
-terminal reports focus, mark the first new activity on return, including when
-progress became a step. Never cover text.
+Reserve the left editor border for inspection and copy hints. When the terminal
+reports focus, mark the first new activity with a temporary “New since you left”
+divider in the transcript. Use a plain separator or reserve a row. Leave panel
+padding intact. Remove the divider after it has been visible and scrolled above
+the viewport, or on submission. Jumping past an unseen divider keeps it
+available on scrollback. Keep content, selection and mouse targets aligned.
 
 Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
 restore the previous folds except for the selected match’s path. Never search
@@ -217,8 +228,11 @@ the transformed source is safe and stock Pi renders it identically.
   images, uncertain matches and unsafe layouts in Pi's native view.
 - For stock Codemode, keep Script, Calls and Output under the parent. Each child
   call can expose its recorded argument preview, status, cost, timing and error.
-  Pi does not record a separate result for each child. Never run a script to
-  reconstruct output or promote nested calls into transcript calls.
+  Count successful nested Edit and Write targets once per distinct recorded path
+  alongside direct changes. Require a complete path value, even inside a
+  truncated preview. Show written lines only with complete content. Pi does not
+  record a separate result for each child. Never invent edit statistics, run a
+  script to reconstruct output or count children as top-level calls.
 - Pi records `details.diff` for display and `details.patch` for copying an Edit.
   A Write does not record the previous file. Preserve available live previews.
   On replay show written content when that is all that remains. Never infer
@@ -238,7 +252,8 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    outcome without opening every result. Check chronological order and
    alignment.
 2. Expand a 100-line edit while work continues. Scroll into it, drag across the
-   guide, then collapse from the gutter. Only the click should fold the call.
+   guides, then try each guide and the cells beside it. Only the exact guide
+   cell should collapse its level.
 3. Leave several calls open, expand all twice and resize. Answer a native prompt
    while inspecting older work. Return to Latest and check the draft.
 4. Compare a command alone with the command plus its preceding sentence. Check a
@@ -256,3 +271,9 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
 7. Open the selector, check the current view and cancel. Switch to Native and
    back. Compare a late result that moves its header offscreen by one row with
    an unrelated reply that should keep following.
+8. Hover the first request and reply with the scrollbar visible. Check the
+   message and code copy buttons. Expand both skills and compare the request
+   boundaries and Markdown alignment.
+9. Leave between calls and before a reply. Check the divider above the next
+   activity, including after jumping past it to Latest. Scroll past it and check
+   that the following call stays clickable and the viewport stays put.

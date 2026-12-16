@@ -8,6 +8,7 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import {nativeAnchor, renderChat} from "./frame.js";
+import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
 import {restoreExpansion} from "./native.js";
 import {currentEditor, navigation} from "./navigation.js";
@@ -90,10 +91,12 @@ export function mount({
   }
   const state = new ActivityState();
   const search = searchSession(tui, state.folds);
+  const guides = foldGuides(viewport, state);
+  let all = false;
   const away = bookmark(
     viewport,
     () => nav.stops,
-    () => tui["requestViewRender"](),
+    () => tui.requestRender(),
   );
   const dock = decorate(
     tui,
@@ -101,10 +104,12 @@ export function mount({
     (screen, width, selection) => {
       selectedMarkers(screen, width, viewport, nav.stops, selection);
       const decorateView = selection === undefined && !tui.hasOverlay();
-      if (decorateView)
+      if (decorateView) {
+        away.paint(screen, theme, width);
         paintHover(screen, theme, state, nav.stops, viewport, width);
-      const marker = decorateView ? away.paint(screen, theme, width) : "";
-      return nav.paint(screen, width, theme, selection !== undefined, marker);
+      }
+      guides.paint(screen, width, theme, nav.stops);
+      return nav.paint(screen, width, theme, selection !== undefined);
     },
     fail,
     (incoming) => away.focus(incoming),
@@ -122,7 +127,7 @@ export function mount({
           stop.row += prefix;
           stop.lastRow += prefix;
         }
-        dock.update({...frame, top: prefix});
+        dock.update({...frame, top: prefix, divider: away.insertedRow});
       }
       nav.layout(
         frame?.stops,
@@ -217,21 +222,26 @@ export function mount({
     },
     handleMouse(event) {
       try {
+        const before = state.hover;
+        const guide =
+          current === view && !all ? guides.mouse(event) : undefined;
+        if (guide) {
+          const cleared = nav.clearPointer();
+          if (event.type === "click") state.hover = undefined;
+          else if (cleared || before !== state.hover)
+            tui["requestViewRender"]();
+          return guide;
+        }
         const pointer = nav.pointer(event);
         if (event.type === "release" && pointer?.handled) return pointer;
-        const before = state.hover;
-        const result = current.handleMouse(event);
+        const local = current === view ? away.mouse(event) : event;
+        const result = local && current.handleMouse(local);
         if (event.type === "move") {
           if (!result) state.hover = undefined;
           if (state.hover !== before) tui["requestViewRender"]();
           return result ?? pointer;
         }
-        if (
-          event.type === "wheel" ||
-          event.type === "drag" ||
-          (event.type === "click" && state.hover?.kind === "guide")
-        )
-          clearHover();
+        if (event.type === "wheel" || event.type === "drag") clearHover();
         return result;
       } catch (error) {
         fail(error);
@@ -253,15 +263,16 @@ export function mount({
           frame = {rows, stops: [], spans: [], width};
           return rows;
         }
-        const all = search(nav.stops) || expandAll();
+        all = search(nav.stops) || expandAll();
         if (all) state.hover = undefined;
         const visible = exchanges(
           project(chat.children, builtins(), theme),
-          width,
           showWork ? state.folds : undefined,
           all,
         );
         frame = renderChat(view, visible, state, all, theme, width, nav.focus);
+        away.place(frame);
+        measureGuides(frame.stops);
         releaseFocus(frame.spans);
         current = view;
         return frame.rows;

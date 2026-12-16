@@ -12,7 +12,7 @@ import {
   type ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import {type Component, Container, Text} from "@earendil-works/pi-tui";
-import type {Body, Call} from "./activity.js";
+import {type Body, type Call, writtenLines} from "./activity.js";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
 import {describeCall} from "./conversation.js";
@@ -90,12 +90,6 @@ export const changeCache = new WeakMap<
   Component,
   {source: string; path: string; colors: Theme["colors"]; change: Change}
 >();
-
-function writtenLines(content: string) {
-  if (content === "") return "empty file";
-  const count = content.replace(/\n$/u, "").split("\n").length;
-  return `${count} ${count === 1 ? "line" : "lines"}`;
-}
 
 function changeDetail(
   card: ToolExecutionComponent,

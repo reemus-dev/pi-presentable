@@ -9,6 +9,7 @@ import {
   AssistantMessageComponent,
   createReadToolDefinition,
   initTheme,
+  SkillInvocationMessageComponent,
   ToolExecutionComponent,
   UserMessageComponent,
   VERSION,
@@ -72,6 +73,14 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
     new AssistantMessageComponent(fauxAssistantMessage("Both match")),
   );
 
+  const skill = new SkillInvocationMessageComponent({
+    name: "review",
+    location: "/demo/review/SKILL.md",
+    content: "Check **both** files.",
+    userMessage: undefined,
+  });
+  chat.addChild(skill);
+
   const failed = t.mock.fn();
   const view = mount({
     tui,
@@ -87,7 +96,12 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
     "viewport decoration hook",
   );
   assert.ok(Object.hasOwn(tui, "getActiveSelectionText"), "selection hook");
-  const text = document.render(80).map(stripTerminalSequences).join("\n");
+  const render = () =>
+    document.render(80).map(stripTerminalSequences).join("\n");
+  const text = render();
+  assert.match(text, /❯ +▸ \[skill\] \/review/u);
+  skill.setExpanded(true);
+  assert.match(render(), /❯ +▾ \[skill\] \/review.*Check both files\./su);
   // Projection failures are reported by microtask.
   await Promise.resolve();
   assert.deepEqual(failed.mock.calls, [], "projection fell back to native Pi");

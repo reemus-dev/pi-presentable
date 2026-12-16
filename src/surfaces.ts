@@ -75,7 +75,6 @@ function derive(theme: Theme) {
     progress: {bg: undefined, codeBg: reply.bg},
     user: message(colorToOkhsl(userMessageBg), 0.1),
     expanded: reply.bg,
-    work: okhslColor(h, tint(s, 0.065), panel + direction * 0.014),
     guide: mixColors(
       okhslColor(base.h, base.s, base.l),
       theme.colors.dim,

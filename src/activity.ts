@@ -21,31 +21,36 @@ export type Body = {
 // both their preview and their available actions when expanded.
 export type Call = Activity & {
   card: Component;
-  owner?: Component;
   failure?: string;
   timeout?: number;
   startedAt?: number;
   tail?: string[];
   nested?: boolean;
+  nestedFiles?: readonly string[];
   note?: string;
   attachment?: boolean;
   children?: () => Call[];
 } & (Body | {view: (open: boolean, expandedHere: WeakSet<Component>) => Body});
 
-// Key by recorded path, not the compact display label. Repeated edits
-// identify one file but do not establish a net diff.
-export function workTotals(calls: readonly Call[]) {
-  const files = new Map<string, Activity["changes"]>();
-  let toolTime: number | undefined = 0;
-  for (const call of calls) {
-    if (call.verb === "Notice") continue;
-    if (call.durationMs === undefined) toolTime = undefined;
-    else if (toolTime !== undefined) toolTime += call.durationMs;
-    if (call.state !== "done" || call.nested || !("target" in call)) continue;
-    if (call.verb !== "Edit" && call.verb !== "Write") continue;
-    const path = call.target;
-    if (path && path !== "…")
-      files.set(path, files.has(path) ? undefined : call.changes);
+export function writtenLines(content: string) {
+  if (content === "") return "empty file";
+  const count = content.replace(/\n$/u, "").split("\n").length;
+  return `${count} ${count === 1 ? "line" : "lines"}`;
+}
+
+// Count distinct recorded targets, not basenames or repeated edits.
+export function changedFileCount(calls: readonly Call[]) {
+  const files = new Set<string>();
+  function record(path: string) {
+    if (path && path !== "…") files.add(path);
   }
-  return {files, toolTime};
+  for (const call of calls) {
+    if (call.nested) continue;
+    if (call.nestedFiles) {
+      for (const path of call.nestedFiles) record(path);
+    }
+    if (call.state !== "done" || !("target" in call)) continue;
+    if (call.verb === "Edit" || call.verb === "Write") record(call.target);
+  }
+  return files.size;
 }

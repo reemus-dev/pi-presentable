@@ -131,7 +131,12 @@ return send(request)`,
   ask(`Catalog refresh failed right after the deploy. A second click worked. Trace the timeout before changing anything.
 
 - Check whether the gateway or the client retries.
-- Compare the mobile cooldown with the panel.`);
+- Compare the mobile cooldown with the panel.
+
+\`\`\`text
+12:01 r012 GET /catalog → 504
+12:02 r013 GET /catalog → 200
+\`\`\``);
   const reads = Object.entries(files).map(([path, text]) => {
     writeFileSync(join(home, path), `${text}\n`);
     return {call: fauxToolCall("read", {path}), text};
@@ -154,7 +159,14 @@ return send(request)`,
 Keep 429 separate. Mobile schedules a new sync after the cooldown. The panel waits for another click.`),
   );
 
-  ask("Can the second send loop? What if a timeout is followed by a 401?");
+  ask(`<skill name="trace-retry" location="/demo/trace-retry/SKILL.md">
+## Follow the request
+
+- Trace each call to \`send\` back to its caller.
+- Compare request IDs before counting a second click as a retry.
+</skill>
+
+Can the second send loop? What if a timeout is followed by a 401?`);
   // Pi stores the nested arguments for replay and a compact preview for its renderer.
   const paths = ["request.ts", "transport.ts", "session.ts"];
   const script = fauxToolCall("codemode", {
@@ -229,9 +241,13 @@ for (const path of paths) {
 | 429 | Panel shows cooldown | No change | Retry-After from the first response |`),
   );
 
-  ask(
-    "Add the regression cases first. Show me the baseline before you change the client.",
-  );
+  ask(`<skill name="retry-baseline" location="/demo/retry-baseline/SKILL.md">
+## Establish the baseline
+
+Add the regression cases first. Show me the baseline before you change the client.
+
+Check **both** the send count and the final status for each GET sequence.
+</skill>`);
   const cases = [
     [200],
     [204],

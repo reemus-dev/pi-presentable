@@ -12,8 +12,6 @@ export type Span = {
   height: number;
   left: number;
   kind?: string;
-  rule?: boolean;
-  textWidth?: number;
   source?: string;
   markdown?: string;
   gutters?: number[];
@@ -29,6 +27,7 @@ export type SelectionFrame = {
   top: number;
   width: number;
   rows: readonly string[];
+  divider?: number;
   spans: (Span & {owner: Component})[];
 };
 
@@ -215,14 +214,7 @@ function blockPieces(
 ): Piece[] {
   const visible: Row[] = lines.map((line, i) => {
     const left = span.left + (span.gutters?.[i] ?? 0);
-    const text = stripTerminalSequences(line).slice(left);
-    return {
-      left,
-      text: (span.textWidth === undefined
-        ? text
-        : sliceByColumn(text, 0, span.textWidth, true)
-      ).trimEnd(),
-    };
+    return {left, text: stripTerminalSequences(line).slice(left).trimEnd()};
   });
   const table =
     span.kind === "table" && visible[0]?.text.startsWith("┌") === true;
@@ -283,7 +275,6 @@ function fragments(
     const range = columns(i);
     if (!range || (table && !content(row, true))) continue;
     let text = fragment(row, range);
-    if (span.rule) text = text.replace(/─+/u, " ");
     if (span.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
     if (table)
       text = text
@@ -348,6 +339,10 @@ export function selectedText(
   let row = first - top;
   function plainUntil(end: number) {
     while (row < end) {
+      if (row === frame.divider) {
+        row++;
+        continue;
+      }
       const line = rows[row] ?? "";
       const {start, end: right} = columns(line, top + row);
       const text = sliceByColumn(line, start, Math.max(0, right - start), true);

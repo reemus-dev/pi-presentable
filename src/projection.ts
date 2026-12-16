@@ -2,6 +2,7 @@ import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {
   AssistantMessageComponent,
+  SkillInvocationMessageComponent,
   type Theme,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -219,11 +220,8 @@ function assistantItems(
     const item = callItem(part, siblings[next++], stopReason, builtins, theme);
     if (!item) return false;
     ids.add(part.id);
-    if ("call" in item) {
-      item.call.owner = assistant;
-      if (item.call.state === "running")
-        item.call.startedAt = observedStart(item.call.card);
-    }
+    if ("call" in item && item.call.state === "running")
+      item.call.startedAt = observedStart(item.call.card);
     items.push(item);
     return true;
   }
@@ -385,6 +383,15 @@ function panel(item: Item | undefined) {
     return item.other;
 }
 
+function needsSpacer(prior: Item) {
+  if (
+    "other" in prior &&
+    prior.other instanceof SkillInvocationMessageComponent
+  )
+    return false;
+  return !panel(prior);
+}
+
 export function project(
   children: readonly Component[],
   builtins: ReadonlySet<string>,
@@ -410,7 +417,8 @@ export function project(
       }
       // Keep Pi's spacer between exchanges, not between a folded Work row and its reply.
       for (const item of batch.items) {
-        if (panel(item) && items.length > 0 && !panel(items.at(-1))) {
+        const prior = items.at(-1);
+        if (panel(item) && prior && needsSpacer(prior)) {
           items.push({other: new Spacer(1)});
         }
         items.push(item);

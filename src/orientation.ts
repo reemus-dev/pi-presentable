@@ -4,12 +4,15 @@ import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   compositeTuiLine,
   type ScrollView,
+  sliceByColumn,
   stripTerminalSequences,
   type TuiAltScreen,
+  type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Folds} from "./folds.js";
-import {locate, ownerAt, type Stop} from "./stops.js";
+import type {SelectionFrame} from "./selection.js";
+import {locate, ownerAt, panelPadding, type Stop} from "./stops.js";
 
 // Search uses Pi's rendered lines and Pi's own matching, never raw payloads.
 // On exit, keep only the selected result's path open in addition to prior folds.
@@ -76,6 +79,10 @@ function requestAt(stops: Stop[], row: number) {
   if (turn?.kind === "message" && turn.role === "user") return turn;
 }
 
+function dividerRow(item: Stop) {
+  return item.row - panelPadding(item) - 1;
+}
+
 // A focus report is only a reading bookmark. Keep no timestamps or second
 // timeline. A terminal without focus reporting simply never shows the marker.
 export function bookmark(
@@ -85,6 +92,8 @@ export function bookmark(
 ) {
   let left: Stop | undefined;
   let marker: Stop | undefined;
+  let seen = false;
+  let inserted: number | undefined;
   return {
     focus(incoming: boolean) {
       const current = stops();
@@ -93,16 +102,13 @@ export function bookmark(
         return;
       }
       if (!left) return;
-      const last = left;
+      const prior = locate(current, left);
       left = undefined;
-      const prior = locate(current, last);
       if (!prior) return;
-      const first =
-        prior.kind === "group" && last.kind === "message"
-          ? prior
-          : current[current.indexOf(prior) + 1];
+      const first = current[current.indexOf(prior) + 1];
       if (first) {
         marker = first;
+        seen = false;
         redraw();
       }
     },
@@ -110,31 +116,76 @@ export function bookmark(
       marker = undefined;
       left = undefined;
     },
+    // Use existing spacing when possible. Adjacent calls need one blank
+    // document row, with the divider itself painted outside search and copy.
+    place(frame: Pick<SelectionFrame, "rows" | "spans"> & {stops: Stop[]}) {
+      inserted = undefined;
+      if (!marker) return;
+      const item = locate(frame.stops, marker);
+      if (!item) return;
+      const row = dividerRow(item);
+      if (frame.rows[row] === "") return;
+      const at = row + 1;
+      inserted = at;
+      frame.rows = frame.rows.toSpliced(at, 0, "");
+      for (const stop of frame.stops) {
+        if (stop.row < at) {
+          for (const gap of stop.guideGaps ?? []) {
+            if (stop.row + gap.start >= at) {
+              gap.start++;
+              gap.end++;
+            }
+          }
+          continue;
+        }
+        stop.row++;
+        stop.lastRow++;
+      }
+      for (const span of frame.spans) {
+        if (span.at >= at) span.at++;
+      }
+    },
+    get insertedRow() {
+      return inserted;
+    },
+    // Pi dispatches against the view's original measured child rows.
+    mouse(event: TuiMouseEvent) {
+      if (inserted === undefined || event.y < inserted) return event;
+      if (event.y > inserted)
+        return {...event, y: event.y - 1, height: event.height - 1};
+    },
     paint(screen: string[], theme: Theme, width: number) {
       const item = marker && locate(stops(), marker);
-      if (!item) return "";
-      const row = item.row - view.scrollTop - 1;
-      const text = "── Since you were away";
+      if (!item) return;
+      const row = dividerRow(item) - view.scrollTop;
+      if (row < 0 && seen) {
+        marker = undefined;
+        if (inserted !== undefined) redraw();
+        return;
+      }
       const line = screen[row];
       if (
-        row >= 0 &&
-        row < view.viewportHeight &&
-        line !== undefined &&
-        !stripTerminalSequences(line).trim() &&
-        width > visibleWidth(text) + 4
-      ) {
-        screen[row] = compositeTuiLine(
-          line,
-          theme.fg("muted", text),
-          2,
-          visibleWidth(text),
-          width,
-        );
-        return "";
-      }
-      return row >= 0 && row < view.viewportHeight
-        ? " Since you were away"
-        : "";
+        row < 0 ||
+        row >= view.viewportHeight ||
+        line === undefined ||
+        stripTerminalSequences(sliceByColumn(line, 0, width - 1, true)).trim()
+      )
+        return;
+      const text = width >= 32 ? " New since you left " : " New ";
+      const room = width - 6;
+      const length = Math.floor((room - visibleWidth(text)) / 2);
+      if (length < 1) return;
+      const rule = "─".repeat(length);
+      const divider =
+        theme.fg("dim", rule) + theme.fg("muted", text) + theme.fg("dim", rule);
+      screen[row] = compositeTuiLine(
+        line,
+        divider,
+        3,
+        visibleWidth(divider),
+        width,
+      );
+      seen = true;
     },
   };
 }

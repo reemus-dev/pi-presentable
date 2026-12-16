@@ -11,7 +11,7 @@ import {
   replaceControlCharacters,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import type {Call} from "./activity.js";
+import {type Call, writtenLines} from "./activity.js";
 import {describeCall} from "./conversation.js";
 import {blockText, type CopyAction, outputText} from "./copy.js";
 import {failureLine, observedStart} from "./native.js";
@@ -35,6 +35,7 @@ export function identifyCodemode(pi: ExtensionAPI) {
 }
 
 const Nested = Type.Object({
+  id: Type.Optional(Type.String()),
   name: Type.String(),
   args: Type.String(),
   status: Type.Union([
@@ -53,7 +54,23 @@ const Details = Compile(
     fullOutputPath: Type.Optional(Type.String()),
   }),
 );
-const Args = Compile(Type.Record(Type.String(), Type.Unknown()));
+const Arguments = Type.Record(Type.String(), Type.Unknown());
+const Args = Compile(Arguments);
+const Saved = Compile(
+  Type.Object({
+    calls: Type.Array(
+      Type.Object({
+        id: Type.String(),
+        name: Type.String(),
+        status: Type.String(),
+        arguments: Type.Optional(Arguments),
+      }),
+    ),
+  }),
+);
+type NestedCall = Type.Static<typeof Nested> & {
+  label?: ReturnType<typeof nestedLabel>;
+};
 
 // A running nested call has a placeholder ID until it finishes. Pi appends
 // snapshots in start order, so its ordinal is stable across parallel updates.
@@ -89,38 +106,106 @@ function textBody(text: string, script = false) {
   };
 }
 
-function nestedLabel(name: string, args: string) {
+function parseArgs(args: string) {
   try {
     const input: unknown = JSON.parse(args);
-    if (!Args.Check(input)) return;
-    const label = describeCall(name, input);
-    if (!label) return;
-    const [value, ...rest] = Object.values(input);
-    return {
-      ...label,
-      timeout:
-        name === "bash" && typeof input.timeout === "number"
-          ? input.timeout
-          : undefined,
-      complete:
-        rest.length === 0 &&
-        value === label.target &&
-        (input.path === value ||
-          input.file_path === value ||
-          input.command === value),
-    };
+    if (Args.Check(input)) return input;
   } catch {
     // Pi records a bounded preview, not necessarily complete JSON.
   }
 }
 
-function nestedCall(
-  parent: Component,
-  item: Type.Static<typeof Nested>,
-  index: number,
-): Call {
-  const {name, args, status, error, cost} = item;
-  const label = nestedLabel(name, args);
+function previewPath(args: string) {
+  if (args.length > 200 || !args.endsWith("...")) return;
+  // Only a top-level field boundary can close the root object here. Never
+  // accept a path inside an edit, a string, or the cut-off value itself.
+  const text = args.slice(0, -3);
+  for (const match of text.matchAll(/"(?=,|$)/gu)) {
+    const prefix = parseArgs(text.slice(0, match.index + 1) + "}");
+    const path = prefix?.file_path ?? prefix?.path;
+    if (typeof path === "string") return path;
+  }
+}
+
+function nestedLabel(
+  name: string,
+  args: string,
+  saved?: Record<string, unknown>,
+) {
+  const change = name === "edit" || name === "write";
+  const input: Record<string, unknown> | undefined =
+    saved ??
+    parseArgs(args) ??
+    (change ? {path: previewPath(args)} : undefined);
+  if (!input) return;
+  const label = describeCall(name, input);
+  if (!label) return;
+  const [value, ...rest] = Object.values(input);
+  return {
+    ...label,
+    written:
+      name === "write" && typeof input.content === "string"
+        ? writtenLines(input.content)
+        : undefined,
+    timeout:
+      name === "bash" && typeof input.timeout === "number"
+        ? input.timeout
+        : undefined,
+    complete:
+      !change &&
+      rest.length === 0 &&
+      value === label.target &&
+      (input.path === value ||
+        input.file_path === value ||
+        input.command === value),
+  };
+}
+
+// On replay Pi may also retain full arguments, independently of the short
+// preview. Use them for file metadata only, never as the displayed excerpt.
+function nestedSummary(
+  previews: Type.Static<typeof Nested>[],
+  snapshot: unknown,
+) {
+  const recorded = Saved.Check(snapshot) ? snapshot.calls : [];
+  const nestedFiles: string[] = [];
+  let failures = 0;
+  const calls = previews.map((item): NestedCall => {
+    const {id, name, args, status} = item;
+    if (status === "error") failures++;
+    let saved;
+    if (
+      id &&
+      status === "ok" &&
+      (name === "edit" || name === "write") &&
+      args.endsWith("...")
+    ) {
+      const matches = recorded.filter((call) => call.id === id);
+      const [match] = matches;
+      if (
+        matches.length === 1 &&
+        match?.name === name &&
+        match.status === status
+      )
+        saved = match.arguments;
+    }
+    const label = nestedLabel(name, args, saved);
+    if (status === "ok" && (label?.verb === "Edit" || label?.verb === "Write"))
+      nestedFiles.push(label.target);
+    return {...item, label};
+  });
+  return {calls, failures, nestedFiles};
+}
+
+function nestedNote(item: Type.Static<typeof Nested>, written?: string) {
+  const cost =
+    item.cost === undefined ? undefined : `$${item.cost.toPrecision(3)}`;
+  if (item.status !== "ok" || !written) return cost;
+  return cost ? `${written} · ${cost}` : written;
+}
+
+function nestedCall(parent: Component, item: NestedCall, index: number): Call {
+  const {name, args, status, error, label} = item;
   const state = {
     ok: "done",
     error: "failed",
@@ -146,7 +231,7 @@ function nestedCall(
     state: state[status],
     durationMs: item.durationMs,
     nested: true,
-    note: cost === undefined ? undefined : `$${cost.toPrecision(3)}`,
+    note: nestedNote(item, label?.written),
     actions: text ? [{label: "excerpt", text}] : [],
     detail: detail ? textBody(detail) : undefined,
   };
@@ -159,7 +244,12 @@ type Fields = {
     renderShell?: string;
   };
   isPartial: boolean;
-  result?: {content: {text?: string}[]; details?: unknown; durationMs?: number};
+  result?: {
+    content: {text?: string}[];
+    details?: unknown;
+    nestedCalls?: unknown;
+    durationMs?: number;
+  };
 };
 
 function verified(
@@ -188,7 +278,7 @@ function scriptOutput(blocks: {text?: string}[]) {
 
 function callsSection(
   card: Component,
-  calls: Type.Static<typeof Nested>[],
+  calls: NestedCall[],
   failures: number,
 ): Call {
   const cost = calls.reduce((total, call) => total + (call.cost ?? 0), 0);
@@ -232,8 +322,10 @@ export function codemode(
   if (!verified(toolDefinition, code)) return;
   const details = result?.details;
   if (details !== undefined && !Details.Check(details)) return;
-  const calls = details?.calls ?? [];
-  const failures = calls.filter((call) => call.status === "error").length;
+  const {calls, failures, nestedFiles} = nestedSummary(
+    details?.calls ?? [],
+    result?.nestedCalls,
+  );
   const count = `${calls.length} nested ${calls.length === 1 ? "call" : "calls"}`;
   const output =
     isPartial || state === "not run" ? "" : scriptOutput(result?.content ?? []);
@@ -248,6 +340,7 @@ export function codemode(
   return {
     verb: "Codemode",
     nestedFailures: failures,
+    nestedFiles,
     card,
     ...scriptOutcome(state, output),
     actions,

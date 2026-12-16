@@ -13,6 +13,10 @@ export class Folds {
     return this[kind].get(card) ?? kind !== "call";
   }
 
+  hasGroupChoice(card: Component) {
+    return this.group.has(card);
+  }
+
   reveal({kind, card}: Header) {
     this[kind].set(card, true);
   }

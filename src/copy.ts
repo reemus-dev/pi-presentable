@@ -11,7 +11,7 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import {ownerAt, type Stop} from "./stops.js";
+import {ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
 export type CopyAction = {
@@ -36,7 +36,6 @@ export type CopyArea = {
   actions: CopyAction[];
   message?: CopyAction;
   end: number;
-  above: number;
 };
 
 const Details = Compile(
@@ -286,7 +285,7 @@ export function copyControls(
     choice: number,
   ) {
     if (!stop.copy) return;
-    const {actions, end, above} = stop.copy;
+    const {actions, end} = stop.copy;
     function paintRow(
       y: number,
       line: string,
@@ -298,8 +297,12 @@ export function copyControls(
       let x = right - size;
       if (x < 1 || right > width) return;
       if (stop.kind === "message") {
-        // Only use trailing space, never a gap inside code or a wide glyph.
-        if (visibleWidth(stripTerminalSequences(line).trimEnd()) > x) return;
+        // Pi paints its scrollbar before our buttons. Only the transcript
+        // needs trailing space, not the scrollbar in the final column.
+        const content = view.isScrollbarVisible
+          ? sliceByColumn(line, 0, width - 1)
+          : line;
+        if (visibleWidth(stripTerminalSequences(content).trimEnd()) > x) return;
       } else if (
         stripTerminalSequences(sliceByColumn(line, x, size, true)).trim()
       ) {
@@ -334,8 +337,7 @@ export function copyControls(
       stop.kind === "call"
         ? row
         : Math.min(view.viewportHeight - 1, stop.lastRow - view.scrollTop);
-    const padding =
-      stop.kind === "message" && stop.role === "progress" ? 0 : above;
+    const padding = panelPadding(stop);
     for (let y = Math.max(0, row - padding); y <= bottom; y++) {
       const line = screen[y];
       if (line === undefined) continue;

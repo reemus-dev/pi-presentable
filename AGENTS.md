@@ -20,10 +20,11 @@ review cases.
   `src/codemode.ts` projects nested calls for the stock renderer only. Leave
   images and ambiguous matches native.
 - `src/conversation.ts` classifies activity independently of Pi.
-  `src/history.ts` groups steps and exchanges. `src/folds.ts` owns fold choices.
+  `src/history.ts` groups calls and exchanges. `src/folds.ts` owns fold choices.
   `src/frame.ts` measures rows and reuses settled activity. Keep live results
   and custom renderers out of the settled cache. Use `src/stops.ts` for measured
-  ownership and ancestry. Native rows can belong to no stop.
+  ownership and ancestry. Native rows can belong to no stop. `src/guides.ts`
+  paints collapse guides and handles clicks only on their visible cells.
 - `src/orientation.ts` handles search and the return marker. `src/navigation.ts`
   handles inspection and anchors the reader to measured rows. Apply scroll
   corrections after Pi updates its viewport bounds. Guard input by the current
@@ -31,7 +32,8 @@ review cases.
   reload dialog has focus.
 - `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
   writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
-  `src/surfaces.ts` derives panel colors from Pi's terminal report and theme.
+  `src/skill.ts` presents Pi's skill card as a request. `src/surfaces.ts`
+  derives panel colors from Pi's terminal report and theme.
 - `src/copy.ts` handles explicit copy actions. Paint buttons in the viewport
   pass in `src/screen.ts`, not in document rows that Pi searches and selects.
   Keep actions usable without hover or special fonts. Never expose hidden

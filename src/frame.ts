@@ -1,6 +1,9 @@
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
-import type {Theme} from "@earendil-works/pi-coding-agent";
+import {
+  SkillInvocationMessageComponent,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
 import {
   type Component,
   type Container,
@@ -8,7 +11,7 @@ import {
   Spacer,
 } from "@earendil-works/pi-tui";
 import type {Call} from "./activity.js";
-import {type Group, requestOwner} from "./history.js";
+import {type Group, requestOwner, ThinkingBox} from "./history.js";
 import {message, type MessageLayout, type Prose} from "./messages.js";
 import {
   activity,
@@ -16,6 +19,7 @@ import {
   type ActivityState,
 } from "./presentation.js";
 import type {SelectionFrame} from "./selection.js";
+import {skillView} from "./skill.js";
 import type {Stop} from "./stops.js";
 
 // Adjacent parts share one stop. Local actions survive unsafe or invisible
@@ -52,8 +56,9 @@ function messageStops(stops: Stop[]) {
         parent,
         marker: meta.marker,
         row: top + above,
+        above,
         lastRow,
-        copy: {actions: [...meta.local], end: meta.end, above},
+        copy: {actions: [...meta.local], end: meta.end},
       };
       stops.push(stop);
       markdown = block.first ? meta.markdown : undefined;
@@ -119,7 +124,8 @@ export function nativeAnchor(
 type CachedActivity = {
   state: ActivityState;
   calls: readonly Call[];
-  step?: string;
+  base: number;
+  flat?: boolean;
   open: boolean;
   width: number;
   colors: Theme["colors"];
@@ -136,7 +142,7 @@ function sameBatch(
   group: Extract<Group, {calls: Call[]}>,
 ) {
   return (
-    previous.step === group.step?.title &&
+    previous.flat === group.flat &&
     group.calls.length === previous.calls.length &&
     group.calls.every((call, i) => call === previous.calls[i])
   );
@@ -151,7 +157,7 @@ function activityView(
   focus?: Stop,
 ) {
   const {calls, work} = group;
-  const step = group.step?.title;
+  const base = group.parent ? 3 : 1;
   const key = work ?? calls[0]?.card;
   if (!key) throw new Error("An activity needs an owning card");
   const selected = focus?.kind === "message" ? undefined : focus;
@@ -174,6 +180,7 @@ function activityView(
       previous &&
       previous.state === state &&
       previous.width === width &&
+      previous.base === base &&
       previous.colors === theme.colors &&
       previous.open === open &&
       sameBatch(previous, group)
@@ -189,7 +196,8 @@ function activityView(
     meta,
     selected,
     work,
-    step,
+    base,
+    group.flat,
   );
   if (reusable) {
     const rows = component.render(width);
@@ -200,7 +208,8 @@ function activityView(
       meta,
       width,
       calls,
-      step,
+      base,
+      flat: group.flat,
       open,
       colors: theme.colors,
     });
@@ -224,10 +233,8 @@ function addActivity(
       kind: group.work ? "work" : "group",
       card: group.work ?? head,
       row,
-      lastRow: row + meta.heading.height - 1,
-      marker: 1,
-      progress: group.step,
-      copy: meta.heading.copy,
+      lastRow: row,
+      marker: meta.heading.marker,
       parent,
     };
 
@@ -249,6 +256,21 @@ function addActivity(
   return root;
 }
 
+// Standalone cards stay visible when Work closes. Exclude their entire
+// measured height from its guide, including native rows without stops.
+function trackWork(
+  work: Stop | undefined,
+  group: Group,
+  top: number,
+  height: number,
+) {
+  if (!work || group.parent) return work;
+  if ("other" in group && !("render" in group.other)) return;
+  const start = top - work.row;
+  (work.guideGaps ??= []).push({start, end: start + height});
+  return work;
+}
+
 export function renderChat(
   view: Container,
   groups: Group[],
@@ -263,6 +285,12 @@ export function renderChat(
   view.children = groups.map((group, index) => {
     if ("other" in group) {
       const block = group.other;
+      if (block instanceof SkillInvocationMessageComponent) {
+        const meta: MessageLayout = {end: 0, local: [], spans: []};
+        messages.set(index, meta);
+        return skillView(block, theme, meta.spans);
+      }
+      if (block instanceof ThinkingBox) block.setNested(!!group.parent);
       if ("render" in block) return block;
       const focused =
         focus?.kind === "message" &&
@@ -270,7 +298,7 @@ export function renderChat(
         focus.part === block.part;
       const meta: MessageLayout = {end: 0, local: [], spans: []};
       messages.set(index, meta);
-      return message(block, theme, focused, meta);
+      return message(block, theme, focused, meta, group.parent ? 2 : 0);
     }
     const item = activityView(group, state, all, theme, width, focus);
     activities.set(index, item.meta);
@@ -291,17 +319,19 @@ export function renderChat(
     const part = parts[index];
     if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
     const height = part.length;
-    const parent =
-      group.parent && work?.card === group.parent ? work : undefined;
+    work = trackWork(work, group, top, height);
+    const parent = group.parent ? work : undefined;
     if ("other" in group) {
       const block = group.other;
       const meta = messages.get(index);
+      if (meta) {
+        const owner = "render" in block ? block : block.owner;
+        for (const span of meta.spans)
+          spans.push({...span, owner, at: top + span.at});
+      }
       if (!("render" in block) && meta) {
         addMessage(block, meta, top, height, parent);
-        for (const span of meta.spans)
-          spans.push({...span, owner: block.owner, at: top + span.at});
       } else {
-        // Leave Pi's native skill card and its expansion control intact.
         const card = requestOwner(group);
         if (card)
           stops.push({
@@ -310,6 +340,7 @@ export function renderChat(
             part: 0,
             card,
             row: top + 1,
+            above: 1,
             lastRow: top + height - 1,
           });
       }
