@@ -23,16 +23,36 @@ when mapping is uncertain. Repeated text alone cannot identify a source row.
 
 ## Explicit actions
 
-Offer explicit actions for message Markdown, quoted Markdown, link destinations,
-code, the original Bash command, output, the recorded unified edit patch and
-written content. Preview the URL on the editor border before copying. Only offer
-sources that exist. Label truncated output as an excerpt. For an open extension
-body, copy displayed text without terminal controls. Offer Markdown only when
-the transformed source is safe and stock Pi renders it identically.
+Offer only sources that exist. Use the tool sources below only for verified
+stock renderers. Strip terminal controls from output. Label truncated output and
+partial reads as excerpts.
+
+| Content               | Copy source                                                      |
+| --------------------- | ---------------------------------------------------------------- |
+| Message               | Complete, safe Markdown after Pi's transformations.              |
+| Block quote           | Quoted Markdown, including the `>` markers.                      |
+| Link                  | Destination URL. Preview it on the editor border before copying. |
+| Code block            | Code without fences.                                             |
+| Bash                  | Original command and output as separate actions.                 |
+| Read, List and Search | Recorded output.                                                 |
+| Edit                  | Recorded unified patch.                                          |
+| Write                 | Written content.                                                 |
+| Codemode              | Script and output as separate actions.                           |
+| Nested Codemode call  | Recorded argument preview and error, as an excerpt.              |
+
+Offer whole-message Markdown only when every part is available and safe.
+Preserve independently safe local actions even when the whole message cannot be
+copied. Never include hidden instructions or bypass redactions.
+
+For an open extension body, copy displayed text without terminal controls. Offer
+Markdown only when the transformed source is safe and stock Pi renders it
+identically. Respect the renderer's redactions.
+
+## Controls
 
 Reveal copy actions in unused cells on hover or inspection. Make hit areas
-larger than the glyphs. Use icons, numbering links that share a row. Align local
-actions to the content and the message icon to the pane’s right edge on a
+larger than the glyphs. Use icons. Number link icons that share a row. Align
+local actions to the content and the message icon to the pane's right edge on a
 separate row even mid-reply. Name the action on the editor border. Keep controls
 out of selection and search. Never shift text to show them or require special
 fonts or mouse motion.

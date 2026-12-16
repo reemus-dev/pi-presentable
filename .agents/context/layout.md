@@ -21,23 +21,27 @@ When the provider gives no phase, start streaming prose in the reading column. A
 later tool call can establish that it was progress. Keep a long answer in place
 when streaming ends so the reader doesn't lose their line.
 
-Keep the header rule on tables. If cells wrap, keep the row dividers too.
-Otherwise, use subtle alternating backgrounds from six body rows onward so the
-reader can track a row across columns without adding height.
+### Tables
 
-## Alignment and color
+Keep the header rule. When cells wrap, keep the row dividers too. For unwrapped
+tables with six or more body rows, alternate subtle backgrounds so readers can
+track rows across columns without adding height.
 
-Align visible thinking and progress with tool headings on the left. Give them
-the full transcript width and the terminal background. Give messages one small
-step in lightness from that background, lighter in dark themes and darker in
-light themes. Give code one more step from its parent, keeping the same hue.
-Keep saturation low. Use the active Pi theme for tints, not text or link colors
-as backgrounds.
+## Alignment and spacing
 
-Keep the gap before a new request so each reply reads with its own request. Keep
-tool lists left-aligned across the full transcript width. Indent results under
-their calls. Neither opening a result nor hovering a row should change the
-list's boundaries. Keep Pi's scrollbar width, thumb and visibility settings.
+Keep the gap before a new request so each reply reads with its own request.
+Align visible thinking, progress and tool headings on the left across the full
+transcript width. Indent results under their calls. Neither opening a result nor
+hovering a row should change the list's boundaries. Keep Pi's scrollbar width,
+thumb and visibility settings.
+
+## Panel colors
+
+Use the terminal background for visible thinking and progress. Give requests and
+final replies one small step in lightness from that background, lighter in dark
+themes and darker in light themes. Give code one more step from its parent,
+keeping the same hue. Keep saturation low. Use the active Pi theme for tints,
+not text or link colors as backgrounds.
 
 `src/messages.ts` lays out Pi's parsed Markdown blocks. `src/surfaces.ts`
 derives panel colors from Pi's terminal report and theme. See
@@ -50,6 +54,7 @@ Center the expanded Markdown in the reading column. Preserve Pi's
 transformations and expansion controls. With arguments, keep the separate user
 message as the request.
 
-Show a matching Paster preview as a muted image count in the request panel.
-Expand it with Pi's own renderer. Match only the immediately preceding request
-and keep the preview in place when Work opens or closes.
+Show a matching Paster preview (custom type `paster-preview`) as a muted image
+count in the request panel. Expand it with Pi's own renderer. Match only the
+immediately preceding request and keep the preview in place when Work opens or
+closes.

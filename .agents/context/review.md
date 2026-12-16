@@ -19,38 +19,56 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
 
 ## Cross-feature scenarios
 
-1. Scan a 14-call group, fold and reopen it. Find an earlier failure and a later
-   outcome without opening every result. Check chronological order and
-   alignment.
-2. Expand a 100-line edit while work continues. Scroll into it, drag across the
-   guides, then try each guide and the cells beside it. Only the exact guide
-   cell should collapse its level.
-3. Leave several calls open, expand all twice and resize. Answer a native prompt
-   while inspecting older work. Return to Latest and check the draft.
-4. Compare a command alone with the command plus its preceding sentence. Check a
-   list, table, wrapped line, tab, repeated lines, wide and combining
-   characters, and a recorded patch. A payload preview does not prove clipboard
-   delivery.
-5. Compare the two running assignments. Expand Web Fetch, click its body, then
-   use the guide. Open a failed Filehooks report without changing either
-   neighboring group. Inside Codemode, inspect the failed child and return to
-   Calls with the keyboard. Check the same gestures on an unfamiliar renderer.
-6. Queue a request, then let Pi display it. Check that earlier Work stays open.
-   Close Work and search for `ENOENT`. Close search and inspect the match.
-   Switch to activity and back halfway down a result. Keep the same line in
-   view.
-7. Open the selector, check the current view and cancel. Switch to Native and
-   back. Compare a late result that moves its header offscreen by one row with
-   an unrelated reply that should keep following.
-8. Hover the first request and reply with the scrollbar visible. Check the
-   message and code copy buttons. Expand both skills and compare the request
-   boundaries and Markdown alignment.
-9. Leave between calls and before a reply. Check the divider above the next
-   activity, including after jumping past it to Latest. Scroll past it and check
-   that the following call stays clickable and the viewport stays put.
-10. Jump to a request and a reply from the scrollbar. Fold Work and resize.
-    Check the new positions and drag from a marker and the thumb. In a dense
-    transcript, scroll a shared preview and choose a message. Keep the draft.
+1. **Scanning.** Fold and reopen the 14-call group. Check chronological order
+   and alignment. Across the conversation, find an earlier failure and a later
+   outcome without opening every result.
+
+2. **Guides.** Expand a 100-line edit while work continues. Scroll into it, drag
+   across the guides, then click each guide and the cells beside it. Only a
+   click on the exact guide cell should collapse its level.
+
+3. **Folds and focus.** Leave several calls open. Press `Ctrl+O` twice and
+   resize. The original folds should return. Answer a native prompt while
+   inspecting older work. Return to Latest with the draft intact.
+
+4. **Copy fidelity.** Drag across the entire shell block alone, then include the
+   preceding sentence. Expect plain code first and fenced Markdown second. Check
+   that only complete inline code spans retain backticks. Try a list, a table,
+   wrapping, tabs, repeated lines, wide and combining characters, and a recorded
+   patch. A payload preview does not prove clipboard delivery.
+
+5. **Renderer controls.** Distinguish the two running subagents by their
+   assignments. Expand Web Fetch. Clicking ordinary text should leave it open.
+   Clicking its guide should collapse it. Open a failed Filehooks report without
+   changing either neighboring group. In Codemode, inspect the failed child and
+   return to Calls with the keyboard. Check the same gestures on an unfamiliar
+   renderer.
+
+6. **Search and view changes.** Queue a request and let Pi display it. Earlier
+   Work should stay open. Close Work and search for `ENOENT`. Exit search and
+   inspect the selected match. Its enclosing folds should remain open while
+   unrelated folds return to their previous state. Switch to activity and back
+   halfway down a result. Keep the same line in view.
+
+7. **View selection and following.** The selector should mark the current view
+   and leave it unchanged on cancel. Switch to Native and back. While following,
+   let an expanded result grow enough to push its header one row offscreen. Keep
+   that header visible. An unrelated reply should not interrupt following.
+
+8. **Message layout.** With the scrollbar visible, hover the first request and
+   reply. Check that message and code copy buttons appear without shifting text.
+   Expand both skills and check request boundaries and Markdown alignment.
+
+9. **Returning.** Leave between calls and before a reply. Jump past the unseen
+   divider to Latest and scroll back. It should still appear above the first new
+   activity. Scroll it above the viewport. It should disappear without moving
+   the viewport or breaking clicks on the following call.
+
+10. **Scrollbar navigation.** Jump to a request and a reply from the scrollbar.
+    Fold Work and resize. Markers should follow rendered positions. Drag from a
+    marker and the thumb. Both should scroll normally. In a dense transcript,
+    scroll a shared preview without moving the transcript, then choose a
+    message. Keep the draft intact.
 
 ## Checks beyond the demo
 

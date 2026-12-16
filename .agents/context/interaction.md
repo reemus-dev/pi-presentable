@@ -1,9 +1,20 @@
 # Interaction
 
 Reading requires no selection. Keep hover, keyboard focus, expansion and
-execution independent. Plain arrows belong to the editor until the reader enters
-inspection. These are reference bindings. Respect Pi's shortcuts and allow for
-terminals that do not forward a key.
+execution independent.
+
+## Input precedence
+
+1. Give native questions, permissions, overlays and autocomplete priority.
+   Preserve the reader's place and draft.
+2. During inspection, arrows navigate the transcript. `Tab` and `C` act on the
+   selected row. Never let an inspection key or submission shortcut silently
+   submit a draft.
+3. Otherwise, leave plain arrows with the editor.
+
+## Reference bindings
+
+Respect Pi's shortcuts and allow for terminals that do not forward a key.
 
 | Input                                           | Behavior                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -14,21 +25,18 @@ terminals that do not forward a key.
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
 | `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                      |
 | `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                         |
-| `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                     |
+| `Ctrl+Alt+↑/↓`                                  | Jump between requests and final replies, skipping progress. Leave Pi's prompt jumps alone.                          |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                      |
 
 ## Inspection and focus
 
 `Alt+I` also enters or leaves inspection. Use `--presentable-inspect` to change
 that alternate key. Typing a draft or clicking the editor returns to editing.
-While inspecting, `C` and `Tab` belong to the selected row.
 
 Use free space on the editor border for Latest and contextual hints. Reserve the
 left side for inspection and copy hints. When the border is unavailable, keep
 Pi's floating indicator. Reserve no extra row. Indicate the direction back to
-offscreen focus. Never let `Enter` silently submit a draft during inspection.
-Native questions and permissions take priority over inspection, previews and
-shortcuts. Preserve the reader's place and draft.
+offscreen focus.
 
 Guard input by the current editor's identity, not the focus at startup. Pi can
 mount the widget while a reload dialog has focus. See [copying](copying.md) for
@@ -49,10 +57,10 @@ row ownership and ancestry. Native rows can belong to no stop.
 ## Scrollbar markers
 
 In `src/markers.ts`, mark requests and final replies with dim dots (`•`) on the
-scrollbar. Hover anywhere on the scrollbar to distinguish user messages (`❯`),
-final replies (`●`) and shared positions (`◇`). Highlight only the active
-marker. Leave the thumb clear. Use positions in the rendered transcript so
-folding changes the map and compacted history has no unreachable targets.
+scrollbar. Hover anywhere on the scrollbar to distinguish requests (`❯`), final
+replies (`●`) and shared positions (`◇`). Highlight only the active marker.
+Leave the thumb clear. Use positions in the rendered transcript so folding
+changes the map and compacted history has no unreachable targets.
 
 Hover a marker to preview the rendered text. Click to jump as with
 `Ctrl+Alt+↑/↓`. When several messages share a cell, show them in order. Click a
@@ -61,17 +69,22 @@ transcript. Keep track clicks outside markers and all scrollbar drags native.
 
 ## Returning to a session
 
-When the terminal reports focus, mark the first new activity with a temporary
-“New since you left” divider in the transcript. Use a plain separator or reserve
-a row. Leave panel padding intact. Remove the divider after it has been visible
-and scrolled above the viewport, or on submission. Jumping past an unseen
-divider keeps it available on scrollback. Keep content, selection and mouse
-targets aligned.
+When the terminal reports focus returning, mark the first new activity with a
+temporary “New since you left” divider. Reuse the blank row above the activity
+or insert one if none exists, as between adjacent calls. Leave panel padding
+intact. Keep content, selection and mouse targets aligned.
+
+Remove the divider when either:
+
+- It has been visible and then scrolls above the viewport.
+- The reader submits a prompt.
+
+Jumping past an unseen divider keeps it available on scrollback.
 
 ## Search
 
 Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
-restore the previous folds except for the selected match’s path. Never search
+restore the previous folds except for the selected match's path. Never search
 raw payloads or reveal hidden thinking.
 
 `src/orientation.ts` handles search and the return divider.

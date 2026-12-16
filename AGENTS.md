@@ -2,12 +2,15 @@
 
 A conversation view for fullscreen Pi.
 
-## Integration boundaries
+## Boundaries
 
 Pi owns the transcript, editor, prompts, selection and scroll position. Change
 presentation only. Never modify messages, execute a tool or persist presentation
 state to make the view work. Never expose hidden thinking. When composition is
 unsafe, preserve Pi's native content and controls.
+
+Use only synthetic fixtures. Get approval before adding automated tests,
+installing into a daily Pi profile or using a live provider.
 
 ## Design and implementation
 
@@ -16,43 +19,43 @@ Include refactors and optimizations that could affect the experience.
 
 - [Layout](.agents/context/layout.md): reading width, Markdown, spacing, themes,
   skills and attachments. Start with `src/messages.ts` and `src/surfaces.ts`.
-- [Activity](.agents/context/activity.md): Work, folds, groups, tool and notice
-  rendering, diffs and nested calls. Start with `src/history.ts` and
+- [Activity](.agents/context/activity.md): Work, views, folds, groups, tool and
+  notice rendering, diffs and nested calls. Start with `src/history.ts` and
   `src/presentation.ts`.
 - [Interaction](.agents/context/interaction.md): inspection, input, navigation,
-  scrolling, search and returning to a session. Start with `src/navigation.ts`.
+  scrolling, scrollbar markers, search and returning to a session. Start with
+  `src/navigation.ts`.
 - [Copying](.agents/context/copying.md): selection, source fidelity and copy
-  controls. See `src/selection.ts` and `src/copy.ts`.
+  controls. Start with `src/selection.ts` and `src/copy.ts`.
 - [Pi integration](.agents/context/pi.md): mounting, projection, renderer
-  compatibility, lifecycle and Pi upgrades. Start with `src/transcript.ts`.
+  compatibility, lifecycle, Pi upgrades and proposed Pi hooks. Start with
+  `src/transcript.ts`.
 - [Review](.agents/context/review.md): use the cross-feature scenarios when
   changing the demo, evaluating the experience or supporting a new Pi version.
 
 ## Development
 
 Use `mise install`, then `mise run install`. `.mise.toml` is the authority for
-commands and tool versions. `mise run check` includes types, lint, formatting
-and the offline selection and Pi contract checks. Run those two checks alone
-with `mise run test`. `mise run fix` applies safe lint fixes and formats files.
-npm installs exact versions published at least 3 days ago, set in `.npmrc`.
+commands and tool versions. `mise run check` runs all automated checks.
+
+npm saves exact versions and enforces a three-day release age by default. See
+`.npmrc` for exemptions.
 
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided
 peers, with exact versions for development.
 
-Run `mise run demo` in a terminal. It mixes real Read, Edit and Write calls in
-an isolated workspace with simulated subagents, Web Fetch and Filehooks. Bash
-and Codemode are historical. The demo never runs their command or script. Use
-`mise run demo -- --compat` for the interrupted turn and unfamiliar policy
-review card.
+### Offline demo
 
-For either scenario, add `--light` or `--theme <file.json>` after `--` to
-preview a theme without loading the rest of a Pi profile. `/quit` reopens the
-same session. A second `/quit` exits and prints the session path. `/presentable`
-opens the view selector. Choose Native to compare with Pi without replacing the
-session.
+Run `mise run demo` in an interactive terminal. The demo runs Read, Edit and
+Write in an isolated workspace. It simulates subagents, Web Fetch and Filehooks.
+It displays historical Bash and Codemode calls without executing them.
 
-Use only synthetic fixtures. Get approval before adding automated tests,
-installing into a daily Pi profile or using a live provider.
+- Run `mise run demo -- --compat` for an interrupted turn and an unfamiliar
+  policy review card.
+- For either scenario, add `--light` or `--theme <file.json>` after `--` to
+  preview a theme without loading the rest of a Pi profile.
+- Choose Native in `/presentable` to compare with Pi in the same session.
+- Use `/quit` once to reopen the session and again to exit and print its path.
 
 ---
 

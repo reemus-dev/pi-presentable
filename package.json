@@ -2,7 +2,7 @@
   "name": "pi-presentable",
   "version": "0.0.0",
   "private": true,
-  "description": "A reading column and expandable tool groups for fullscreen Pi",
+  "description": "A conversation-first view for fullscreen Pi, with compact activity and inline inspection.",
   "keywords": [
     "pi-package"
   ],

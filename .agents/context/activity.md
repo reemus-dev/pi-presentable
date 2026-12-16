@@ -2,8 +2,23 @@
 
 Readers should see what the agent did without opening every group. They should
 be able to inspect a result, copy part of it and return to their draft without
-losing their place. Preserve the experience without relying on a scripted
-conversation.
+losing their place.
+
+The same rules must work in live and reopened sessions without relying on demo
+fixtures.
+
+## Views
+
+`/presentable` opens Pi's selector. Mark the current view and accept each view
+name as a command argument.
+
+| View           | Behavior                                   |
+| -------------- | ------------------------------------------ |
+| `conversation` | Group completed work under Work (default). |
+| `activity`     | Keep exchanges open without Work headings. |
+| `native`       | Restore Pi's transcript.                   |
+
+`--presentable-activity` starts in activity view.
 
 ## Grouping completed work
 
@@ -21,15 +36,12 @@ count beside the heading. Reserve the right edge for failures, including failed
 checks and nested failures. Prefer failures over counts when space is tight.
 Leave filenames, line counts, timing and successful checks with their calls.
 
-If Work contains only a run of calls and its attached checks, omit the redundant
-group heading unless the reader has used its fold. Keep the heading when there
-is also progress or thinking. Reopening Work restores its child folds.
+Single calls need no group heading. For multiple calls, omit the group heading
+only when Work contains a single run of calls and its attached checks, and the
+reader has never used that group's fold. Keep the heading when Work also
+contains progress or thinking.
 
-`/presentable` uses Pi's selector to choose a view. Mark the current view and
-keep the three choices available as direct commands. `conversation` restores the
-default. `activity` or the startup flag `--presentable-activity` keeps all
-exchanges open without Work headings. `native` restores Pi's transcript. Keep
-folds in memory only.
+Keep folds in memory only. Reopening Work restores its child folds.
 
 `src/conversation.ts` classifies activity independently of Pi. `src/history.ts`
 groups calls and exchanges. `src/folds.ts` owns fold choices.
@@ -61,19 +73,22 @@ running work visible even when the reader folds the group.
 ## Composing renderers
 
 Group verified text calls by default, regardless of renderer. Renderer
-recognition enables richer labels and copy actions, not grouping. A custom call
-can contain the entire script or redact sensitive arguments. Preserve both call
-and result, including their interactions. Use the tool label alone when a safe
-heading is absent. Never infer a custom tool's preview or copy actions from its
-raw payload. Pi's compact fallback heading is a valid preview when a tool has no
-call renderer.
+recognition enables richer labels and copy actions, not grouping.
+
+A renderer may show the entire script in the call or redact sensitive arguments.
+Preserve both call and result, including their interactions.
+
+- Never infer a custom tool's preview or copy actions from its raw payload.
+- If a tool has no call renderer, Pi's compact fallback heading is a valid
+  preview.
+- If no safe heading exists, use the tool label alone.
+- Leave images, uncertain matches and unsafe layouts in Pi's native view.
 
 Give each fold one owner. Pi wraps both call and result in click-to-toggle
-regions. Bypass those regions, not controls installed by the extension. Lift
-matching plain titles into the header with their useful context. Drop only the
-title's own separator. Avoid repeating titles. Keep the body and its real
-controls together. Leave images, uncertain matches and unsafe layouts in Pi's
-native view.
+regions. Bypass those regions, not controls installed by the tool's extension.
+Avoid duplicate titles. Lift matching plain titles into the header with their
+useful context. Drop only the title's own separator. Keep the body and its
+controls together.
 
 Use `src/native.ts` to compose Pi's call, result and notice components. See
 [Pi integration](pi.md) for card matching and [copying](copying.md) for safe
@@ -98,11 +113,14 @@ between distinct input and result sections when the renderer supplies no
 separation. Keep questions before their answers where the renderer makes both
 unambiguous.
 
-Indent each level by two columns. Tint expanded call headers. Draw one quiet,
-continuous guide below each open disclosure in Work, including Work itself,
-groups and nested tools. Alternate solid and dashed lines by depth. On hover,
-make just that guide bright and solid. Skip standalone cards, including their
-padding. Keep guides out of selection and search.
+Indent each level by two columns. Tint expanded call headers.
+
+## Collapse guides
+
+Draw one quiet, continuous guide below each open disclosure in Work, including
+Work itself, groups and nested tools. Alternate solid and dashed lines by depth.
+On hover, make just that guide bright and solid. Skip standalone cards,
+including their padding. Keep guides out of selection and search.
 
 Use `src/presentation.ts` for groups and `src/guides.ts` for guides. Only the
 visible guide cells collapse that level. A wider hit area would make adjacent
