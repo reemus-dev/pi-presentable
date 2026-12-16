@@ -1,10 +1,47 @@
-# Proposal: let extensions present Pi’s fullscreen transcript
+# Pi integration
 
+## Mounting and disposal
+
+`src/index.ts` registers the extension. Use a named widget for TUI access and
+disposal so the user keeps their own footer. `src/transcript.ts` mounts and
+restores the version-checked fullscreen layout.
+
+Keep private Pi access version-checked and reversible. Pi can switch renderers
+before disposal. Restore only what the extension owns without assuming the old
+renderer is still active. Warn once on an unsupported version. On uncertainty
+prefer native content and input. Never replay a failed inspection key as an
+editor action.
+
+## Projecting the transcript
+
+Pi already matches results by ID. `src/projection.ts` verifies adjacent cards. A
+slow first call must stay first even when a later call finishes earlier.
+
+Pi's tool renderer handles one call at a time. A visible card adds spacing. Use
+a single group component for adjacent rows. Use Pi's ordered assistant content
+and matching cards for live and reopened sessions, never paint order, a parallel
+event history or fixture metadata. Pi can insert a status while streaming, for
+example when restoring queued input. Leave it visible between groups and verify
+the next card as usual.
+
+`src/stock.ts` recognizes stock renderers for specialized presentation. See
+[activity](activity.md) for how to compose renderers and when to leave content
+native.
+
+`src/frame.ts` reuses settled activity. Keep live results and custom renderers
+out of the settled cache. Their visible content can change independently of the
+recorded result.
+
+Before supporting a new version, run the [compatibility review](review.md).
+
+## Proposed Pi hooks
+
+These are requests for upstream changes, not APIs the extension can use today.
 Start with transcript composition. Pi should keep ownership of messages, tool
 execution, input and scrolling. Make each hook optional and disposable. Restore
 native behavior when the extension declines a change or unloads.
 
-## 1. Present adjacent items together
+### 1. Present adjacent items together
 
 **Pi 1.10.0:** `registerToolRenderer` handles one tool at a time. A widget can
 access the TUI, but `src/transcript.ts` has to locate the chat by child index.
@@ -19,7 +56,7 @@ range with one component. For tools, expose the rendered call and result without
 Pi’s fold handler. Keep renderer controls and redactions intact. A slow first
 call must stay first even if the second finishes first.
 
-## 2. Decorate the viewport
+### 2. Decorate the viewport
 
 **Pi 1.10.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
 to anchor rows after reflow. `src/screen.ts` replaces
@@ -33,7 +70,7 @@ decorations with hit areas. Supply the viewport and active editor bounds and let
 a decoration host Pi’s jump-to-end action. Expose the scrollbar track and thumb
 bounds. Let track decorations handle clicks without taking over dragging.
 
-## 3. Expose Markdown blocks
+### 3. Expose Markdown blocks
 
 **Pi 1.10.0:** `registerMarkdownTransformer` runs before parsing. For wide
 tables and code, `src/messages.ts` reads `cachedTokens` and `blocks` afterward.
@@ -42,7 +79,7 @@ tables and code, `src/messages.ts` reads `cachedTokens` and `blocks` afterward.
 transformed source ranges and rendered lines. Let callers render a block at a
 different width without repeating the transform.
 
-## 4. Expose the reported background
+### 4. Expose the reported background
 
 **Pi 1.10.0:** `Theme.colors` resolves defaults and guesses missing colors.
 `src/surfaces.ts` reads `resolvedColors.terminal.background` to distinguish an
@@ -51,7 +88,7 @@ actual report from a guess.
 **Request:** Add an optional read-only RGB background to `Theme`, updated with
 `colors`. Return `undefined` without a report. Avoid a second terminal query.
 
-## 5. Map selected cells to text
+### 5. Map selected cells to text
 
 **Pi 1.10.0:** `copyActiveSelectionToClipboard()` copies the current selection.
 To omit guides and soft wraps, we replace `getActiveSelectionText`.
@@ -60,7 +97,7 @@ To omit guides and soft wraps, we replace `getActiveSelectionText`.
 text to a mapper. Accept replacement text, native fallback or cancellation for
 stale rows. Pi should still handle gestures, copy-on-select and delivery.
 
-## Follow-up: search inside folds
+### Follow-up: search inside folds
 
 `TuiAltScreen.refreshSearch` indexes `scrollContentLines`. Offscreen rows count,
 but folded rows do not. Let a presenter supply searchable text for folded items

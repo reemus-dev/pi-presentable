@@ -1,43 +1,32 @@
 # pi-presentable
 
-A conversation view for fullscreen Pi. Pi owns the transcript, editor, prompts,
-selection and scroll position. Change presentation only. Never modify messages,
-execute a tool or persist presentation state to make the view work.
+A conversation view for fullscreen Pi.
 
-Before changing layout, grouping, interaction, copying or the demo, read the
-[conversation design](.agents/context/design.md) for the target behavior and
-review cases.
+## Integration boundaries
 
-## Where to work
+Pi owns the transcript, editor, prompts, selection and scroll position. Change
+presentation only. Never modify messages, execute a tool or persist presentation
+state to make the view work. Never expose hidden thinking. When composition is
+unsafe, preserve Pi's native content and controls.
 
-- `src/index.ts` registers the extension. Use a named widget for the TUI and
-  disposal so the user keeps their own footer.
-- `src/transcript.ts` mounts and restores the version-checked Pi layout.
-  `src/projection.ts` verifies adjacent cards against ordered assistant content
-  in live and restored sessions. Pi already matches results by ID. Group
-  verified text calls regardless of renderer. `src/stock.ts` recognizes stock
-  renderers. `src/native.ts` composes Pi's call, result and notice components.
-  `src/codemode.ts` projects nested calls for the stock renderer only. Leave
-  images and ambiguous matches native.
-- `src/conversation.ts` classifies activity independently of Pi.
-  `src/history.ts` groups calls and exchanges. `src/folds.ts` owns fold choices.
-  `src/frame.ts` measures rows and reuses settled activity. Keep live results
-  and custom renderers out of the settled cache. Use `src/stops.ts` for measured
-  ownership and ancestry. Native rows can belong to no stop. `src/guides.ts`
-  paints collapse guides and handles clicks only on their visible cells.
-- `src/orientation.ts` handles search and the return marker. `src/navigation.ts`
-  handles inspection and anchors the reader to measured rows. Apply scroll
-  corrections after Pi updates its viewport bounds. Guard input by the current
-  editor's identity, not the focus at startup. Pi can mount the widget while a
-  reload dialog has focus.
-- `src/presentation.ts` renders tool groups, `src/changes.ts` renders edits and
-  writes, and `src/messages.ts` lays out Pi's parsed Markdown blocks.
-  `src/skill.ts` presents Pi's skill card as a request. `src/surfaces.ts`
-  derives panel colors from Pi's terminal report and theme.
-- `src/copy.ts` handles explicit copy actions. Paint buttons in the viewport
-  pass in `src/screen.ts`, not in document rows that Pi searches and selects.
-  Keep actions usable without hover or special fonts. Never expose hidden
-  thinking.
+## Design and implementation
+
+Before proposing, changing or reviewing behavior, read each relevant guide.
+Include refactors and optimizations that could affect the experience.
+
+- [Layout](.agents/context/layout.md): reading width, Markdown, spacing, themes,
+  skills and attachments. Start with `src/messages.ts` and `src/surfaces.ts`.
+- [Activity](.agents/context/activity.md): Work, folds, groups, tool and notice
+  rendering, diffs and nested calls. Start with `src/history.ts` and
+  `src/presentation.ts`.
+- [Interaction](.agents/context/interaction.md): inspection, input, navigation,
+  scrolling, search and returning to a session. Start with `src/navigation.ts`.
+- [Copying](.agents/context/copying.md): selection, source fidelity and copy
+  controls. See `src/selection.ts` and `src/copy.ts`.
+- [Pi integration](.agents/context/pi.md): mounting, projection, renderer
+  compatibility, lifecycle and Pi upgrades. Start with `src/transcript.ts`.
+- [Review](.agents/context/review.md): use the cross-feature scenarios when
+  changing the demo, evaluating the experience or supporting a new Pi version.
 
 ## Development
 
@@ -62,13 +51,78 @@ same session. A second `/quit` exits and prints the session path. `/presentable`
 opens the view selector. Choose Native to compare with Pi without replacing the
 session.
 
-Before changing Pi integration, read the
-[hook proposal](.agents/context/pi-integration.md). Before supporting a new Pi
-version, compare live and reopened output at 54, 80 and 130+ columns. Check that
-the slow first call stays first, the failure stays visible when folded and the
-policy review opens inside the four-call group with both its call and result.
-Inspect with `F4` and a draft in place. Check paging away and returning with
-`Enter`, the native prompt, `↓ Latest`, reload and return to native rendering.
-
 Use only synthetic fixtures. Get approval before adding automated tests,
 installing into a daily Pi profile or using a live provider.
+
+---
+
+## Vision
+
+> I don't necessarily want less information. I want control over how much
+> information demands my attention at any given time.
+
+### The problem
+
+A single turn can generate more activity than the reader wants to follow. Most
+of it matters little most of the time, but any of it can become important.
+
+Readers switch between several concurrent sessions on unrelated tasks. At a
+glance, they should be able to answer:
+
+- What did I ask for?
+- What has the agent communicated to me?
+- What's it currently doing?
+- Does it need anything from me?
+- What was the outcome?
+
+Understanding **how** the agent arrived at that outcome should be just as easy,
+without competing for attention by default.
+
+### The conversation is the unit of design
+
+Beautifully presenting every tool call can still produce an overwhelming
+conversation. Keep the conversation primary, show activity for context and let
+readers inspect details inline without losing their place or draft.
+
+Organize information around what it means to the reader, rather than the
+internal structure of the systems that produced it.
+
+Judge changes in a busy conversation while following live work, reviewing a
+completed exchange and returning after time away.
+
+### Universal support
+
+An extension we've never encountered should still feel like it belongs in
+Presentable. Give arbitrary tools, messages and notices a coherent presentation
+without requiring individual integrations. Specialize where knowing more about
+an entry improves an already useful experience.
+
+Presentable owns the visual hierarchy and interaction model. Extensions provide
+content and specialized functionality. Preserve both.
+
+### Restraint and craftsmanship
+
+- Prefer density without clutter. Make boundaries easy to see at a glance.
+  Choose spacing, alignment, typography, color or symbols to suit the content.
+- Give important distinctions enough visual weight to stand out. Restraint means
+  removing unnecessary visual competition, not making everything equally quiet.
+- Keep routine activity quiet. Make failures and requests for input easy to
+  spot.
+- Treat readable diffs, comfortable reading widths, accurate copying, stable
+  scrolling and effortless inspection as fundamental features.
+- Prefer removing a feature to keeping one that feels awkward or makes readers
+  manage the interface itself.
+
+### The desired result
+
+> Make Pi feel like a carefully designed application, not just a terminal
+> application with a collection of formatting.
+
+Deliver an excellent experience on a fresh Pi installation without requiring
+companion extensions, a particular harness or extensive configuration. Give
+readers thoughtful defaults so they don't have to design the experience
+themselves.
+
+Preserve Pi's minimalism, extensibility and native workflows. Keep the extension
+focused and sustainable to maintain. Replace existing presentation features only
+when we can match or improve their quality.
