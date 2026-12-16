@@ -95,12 +95,6 @@ function survivingStop(next: Stop[], stop: Stop) {
   }
 }
 
-function readingOwner(stop: Stop | undefined) {
-  let item = stop;
-  while (item?.parent) item = item.parent;
-  return item?.card;
-}
-
 function isTurn(stop: Stop) {
   return (
     stop.kind === "message" && (stop.role === "user" || stop.role === "reply")
@@ -486,13 +480,6 @@ export function navigation(
     get anchor() {
       if (!view.isFollowingEnd || focus)
         return anchorAt(view.scrollTop, view.viewportHeight);
-    },
-    get reading() {
-      const {scrollTop, viewportHeight, isFollowingEnd} = view;
-      const result = isFollowingEnd
-        ? openResult(stops, scrollTop, viewportHeight, state)
-        : anchorAt(scrollTop, viewportHeight);
-      return readingOwner(focus ?? result);
     },
     get focus() {
       return focus;

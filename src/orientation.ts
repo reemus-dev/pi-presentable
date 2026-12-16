@@ -83,30 +83,24 @@ export function bookmark(
   stops: () => Stop[],
   redraw: () => void,
 ) {
-  let left: {last: Stop; request?: Stop} | undefined;
+  let left: Stop | undefined;
   let marker: Stop | undefined;
   return {
     focus(incoming: boolean) {
       const current = stops();
       if (!incoming) {
-        const last = current.at(-1);
-        left = last && {last, request: requestAt(current, last.row)};
+        left = current.at(-1);
         return;
       }
       if (!left) return;
-      const {last, request} = left;
+      const last = left;
       left = undefined;
       const prior = locate(current, last);
-      let first: Stop | undefined;
-      if (prior) {
-        first =
-          prior.kind === "group" && last.kind === "message"
-            ? prior
-            : current[current.indexOf(prior) + 1];
-      } else if (request) {
-        // A queued follow-up can settle Work and hide the last tool.
-        first = locate(current, {kind: "work", card: request.card});
-      }
+      if (!prior) return;
+      const first =
+        prior.kind === "group" && last.kind === "message"
+          ? prior
+          : current[current.indexOf(prior) + 1];
       if (first) {
         marker = first;
         redraw();

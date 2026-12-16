@@ -13,13 +13,6 @@ export class Folds {
     return this[kind].get(card) ?? kind !== "call";
   }
 
-  // Decide once when the next request becomes visible. An earlier explicit
-  // choice wins, even if the reader made it while this was the latest work.
-  settle(card: Component, latest: boolean, inspected: boolean) {
-    if (!latest && !this.work.has(card)) this.work.set(card, inspected);
-    return this.work.get(card) ?? true;
-  }
-
   reveal({kind, card}: Header) {
     this[kind].set(card, true);
   }

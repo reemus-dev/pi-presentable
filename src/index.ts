@@ -9,13 +9,12 @@ import {mount, SUPPORTED_PI} from "./transcript.js";
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
-  let settle = true;
+  let showWork = true;
   let view: ReturnType<typeof mount>;
   let warned = false;
   pi.registerFlag("presentable-activity", {
     type: "boolean",
-    description:
-      "Keep all past activity open instead of folding completed exchanges",
+    description: "Show activity without Work headings",
   });
   pi.registerFlag("presentable-inspect", {
     type: "string",
@@ -56,7 +55,7 @@ export default function presentable(pi: ExtensionAPI) {
                   .map((tool) => tool.name),
               ),
             expandAll: () => ctx.ui.getToolsExpanded(),
-            settle,
+            showWork,
             failed(reason) {
               ctx.ui.setWidget(key, undefined);
               ctx.ui.notify(
@@ -98,13 +97,13 @@ export default function presentable(pi: ExtensionAPI) {
   pi.on("ui_prompt_start", () => view?.prompt(true));
   pi.on("ui_prompt_end", () => view?.prompt(false));
   pi.on("session_start", (_event, ctx) => {
-    settle = pi.getFlag("presentable-activity") !== true;
+    showWork = pi.getFlag("presentable-activity") !== true;
     enable(ctx);
   });
 
   const views = [
-    {value: "conversation", label: "Conversation · fold completed work"},
-    {value: "activity", label: "Activity · keep work open"},
+    {value: "conversation", label: "Conversation · group completed work"},
+    {value: "activity", label: "Activity · hide Work headings"},
     {value: "native", label: "Native · turn Presentable off"},
   ];
   pi.registerCommand("presentable", {
@@ -127,9 +126,9 @@ export default function presentable(pi: ExtensionAPI) {
         mode = choice.value;
       }
       if (mode === "conversation" || mode === "activity") {
-        settle = mode === "conversation";
+        showWork = mode === "conversation";
         if (!enabled) enable(ctx);
-        view?.conversation(settle);
+        view?.conversation(showWork);
       } else if (mode === "native") {
         view?.disable();
         ctx.ui.setWidget(key, undefined);

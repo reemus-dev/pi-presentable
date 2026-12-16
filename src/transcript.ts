@@ -40,7 +40,7 @@ type Host = {
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
-  settle?: boolean;
+  showWork?: boolean;
 };
 
 function inspectHost(tui: TUI) {
@@ -75,9 +75,9 @@ export function mount({
   builtins,
   expandAll,
   failed,
-  settle: initialSettle = true,
+  showWork: initialShowWork = true,
 }: Host) {
-  let settle = initialSettle;
+  let showWork = initialShowWork;
   const host = inspectHost(tui);
   if (!host || !(tui instanceof TuiAltScreen)) return;
   const {document, chat, viewport, root} = host;
@@ -258,9 +258,8 @@ export function mount({
         const visible = exchanges(
           project(chat.children, builtins(), theme),
           width,
-          settle ? state.folds : undefined,
+          showWork ? state.folds : undefined,
           all,
-          initial?.card ?? nav.reading,
         );
         frame = renderChat(view, visible, state, all, theme, width, nav.focus);
         releaseFocus(frame.spans);
@@ -276,7 +275,7 @@ export function mount({
   return {
     get mode() {
       if (disposed || tui.mode !== "fullscreen") return "native";
-      return settle ? "conversation" : "activity";
+      return showWork ? "conversation" : "activity";
     },
     prompt(active: boolean) {
       if (disposed) return;
@@ -284,9 +283,9 @@ export function mount({
       tui.requestRender();
     },
     conversation(enabled: boolean) {
-      if (disposed || enabled === settle) return;
+      if (disposed || enabled === showWork) return;
       if (enabled) keepReadingOpen(nav.stops, nav.anchor, state.folds);
-      settle = enabled;
+      showWork = enabled;
       clearHover();
       tui.resetTextSelection();
       tui.requestRender();

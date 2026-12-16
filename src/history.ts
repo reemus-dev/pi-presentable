@@ -109,59 +109,43 @@ function standalone(group: Group | undefined) {
   );
 }
 
-function collect(
-  groups: Group[],
-  start: number,
-  folds: Folds,
-  reading?: Component,
-) {
+function workCalls(groups: Group[], start: number) {
   const calls: Call[] = [];
-  let inspected = false;
   for (let i = start + 1; i < groups.length; i++) {
     const child = groups[i];
     if (!child) return;
     if (standalone(child)) continue;
     if ("other" in child) {
-      if ("render" in child.other) {
-        if (
-          !(child.other instanceof Spacer) &&
-          !(child.other instanceof ThinkingBox)
-        )
-          return;
-      } else if (child.other.owner === reading) inspected = true;
+      if (
+        "render" in child.other &&
+        !(child.other instanceof Spacer) &&
+        !(child.other instanceof ThinkingBox)
+      )
+        return;
       continue;
     }
     for (const call of child.calls) {
       if (call.milestone || (call.state !== "done" && call.state !== "failed"))
         return;
-      if (
-        call.card === reading ||
-        folds.isOpen({kind: "call", card: call.card})
-      )
-        inspected = true;
       calls.push(call);
     }
   }
   if (!calls.some((call) => call.verb !== "Notice")) return;
-  return {calls, inspected};
+  return calls;
 }
 
 function foldExchange(
   groups: Group[],
   start: number,
-  latest: boolean,
   folds: Folds,
   all: boolean,
-  reading?: Component,
 ) {
   const work = requestOwner(groups[start]);
   if (!work) return;
-  const content = collect(groups, start, folds, reading);
-  if (!content) return;
-  const {calls, inspected} = content;
-  const open = folds.settle(work, latest, inspected || reading === work);
+  const calls = workCalls(groups, start);
+  if (!calls) return;
   const heading = {work, calls};
-  if (all || open) {
+  if (all || folds.isOpen({kind: "work", card: work})) {
     // Leading notices, including attachment previews, stay with the request.
     let at = start + 1;
     while (standalone(groups[at])) at++;
@@ -187,20 +171,17 @@ export function exchanges(
   width: number,
   folds: Folds | undefined,
   all: boolean,
-  reading?: Component,
 ) {
   const groups = steps(items, width);
   if (!folds) return groups;
   const result: Group[] = [];
-  const latest = groups.findLastIndex(requestOwner);
   let start = -1;
-  for (const [index, group] of groups.entries()) {
+  for (const group of groups) {
     const block = prose(group);
     if (requestOwner(group)) start = result.length;
     else if (block && block.role !== "progress") {
-      if (start >= 0 && block.completeReply) {
-        foldExchange(result, start, index > latest, folds, all, reading);
-      }
+      if (start >= 0 && block.completeReply)
+        foldExchange(result, start, folds, all);
       start = -1;
     }
     result.push(group);

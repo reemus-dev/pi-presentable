@@ -42,13 +42,13 @@ Show a matching Paster preview as a muted image count in the request panel.
 Expand it with Pi's own renderer. Match only the immediately preceding request
 and keep the preview in place when Work opens or closes.
 
-## How an exchange settles
+## Grouping completed work
 
-Keep the latest exchange open, even after the reply finishes. Fold completed
-work when Pi displays the next request, not when the user queues it. On replay,
-apply the same rule. Preserve explicit folds and work the reader is inspecting.
-Never fold through native warnings, uncertain boundaries, interruptions or a
-truncated reply. Use visible requests and replies, not live agent or turn IDs.
+Group intermediate activity under Work once a reply finishes. Keep Work open
+until the reader closes it. A new request leaves earlier folds alone. Start with
+Work open in reopened sessions too. Never group through native warnings,
+uncertain boundaries, interruptions or a truncated reply. Use visible requests
+and replies, not live agent or turn IDs.
 
 Give **Work** a full-width tinted band with a bold heading and a quiet rule
 before the totals. Keep a blank row above and below the title whether open or
@@ -162,7 +162,7 @@ over inspection, previews and shortcuts. Preserve the reader's place and draft.
 
 Keep running commands and offscreen requests off the editor border. When the
 terminal reports focus, mark the first new activity on return, including when
-progress became a step or the last call folded into Work. Never cover text.
+progress became a step. Never cover text.
 
 Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
 restore the previous folds except for the selected match’s path. Never search
@@ -249,8 +249,8 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
    use the guide. Open a failed Filehooks report without changing either
    neighboring group. Inside Codemode, inspect the failed child and return to
    Calls with the keyboard. Check the same gestures on an unfamiliar renderer.
-6. Queue a request, then let Pi display it. Check when the prior exchange folds.
-   Search for `ENOENT` in folded Work. Close search and inspect the match.
+6. Queue a request, then let Pi display it. Check that earlier Work stays open.
+   Close Work and search for `ENOENT`. Close search and inspect the match.
    Switch to activity and back halfway down a result. Keep the same line in
    view.
 7. Open the selector, check the current view and cancel. Switch to Native and
