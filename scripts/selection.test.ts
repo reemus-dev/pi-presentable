@@ -55,7 +55,7 @@ const frame: SelectionFrame = {
 };
 
 for (const [name, first, start, last, end, expected] of [
-  ["inline command alone", 10, 6, 10, 10, "make"],
+  ["inline command alone", 10, 6, 10, 10, "`make`"],
   ["prose across a soft wrap", 10, 6, 11, 5, "`make` and ret"],
   ["code with blank padding", 12, 0, 15, 16, "\tmake\n\ttest"],
   [

@@ -166,7 +166,7 @@ function renderBlock(
       theme,
       codeBg,
     ).flatMap((row) => wrapTextWithAnsi(row, wide));
-    return {rows};
+    return {rows, source: stripTerminalSequences(rows.join("\n"))};
   }
   const rendered = renderer.renderToken(token, prose);
   const rows = rendered.flatMap((row) => wrapTextWithAnsi(row, prose));
@@ -448,57 +448,11 @@ function nestedCode(
   return result;
 }
 
-// Check the whole inline sequence against Pi's logical text. Content alone
-// cannot distinguish a code span from an identical path elsewhere in prose.
-function inlineCode(token: Block, source: string | undefined) {
-  if (
-    !source ||
-    !token.raw.includes("`") ||
-    (token.type !== "paragraph" && token.type !== "heading")
-  )
-    return;
-  const spans: NonNullable<Span["inline"]> = [];
-  let text =
-    token.type === "heading" ? (/^#{3,6} /u.exec(source)?.[0] ?? "") : "";
-  function visit(parent: Block): boolean {
-    const children: unknown = Reflect.get(parent, "tokens");
-    if (!Children.Check(children)) return false;
-    for (const child of children) {
-      if (child.type === "br") text += "\n";
-      else if (child.type === "codespan" && child.text) {
-        const start = text.length;
-        text += child.text;
-        spans.push({start, end: text.length, raw: child.raw});
-      } else if (Reflect.has(child, "tokens")) {
-        if (!visit(child)) return false;
-        if (
-          child.type === "link" &&
-          child.href &&
-          !getCapabilities().hyperlinks &&
-          child.text !== child.href
-        )
-          text += ` (${child.href})`;
-      } else if (child.text === undefined) {
-        return false;
-      } else {
-        text += child.text;
-      }
-    }
-    return true;
-  }
-  if (visit(token) && text === source && spans.length > 0) return spans;
-}
-
-// Use Pi's parsed destinations, not control sequences found in arbitrary
-// output. A link can appear in a table cell or inside a list or quote.
-function collectLinks(token: Block, links: Block[]) {
-  if (token.type === "link") {
-    if (token.raw !== token.href) links.push(token);
-    return;
-  }
+function visitTokens(token: Block, visit: (child: Block) => void) {
+  visit(token);
   if (token.type === "table" && Table.Check(token)) {
     for (const cell of [...token.header, ...token.rows.flat()])
-      for (const child of cell.tokens) collectLinks(child, links);
+      for (const child of cell.tokens) visitTokens(child, visit);
     return;
   }
   const children: unknown = Reflect.get(
@@ -506,7 +460,42 @@ function collectLinks(token: Block, links: Block[]) {
     token.type === "list" ? "items" : "tokens",
   );
   if (Children.Check(children))
-    for (const child of children) collectLinks(child, links);
+    for (const child of children) visitTokens(child, visit);
+}
+
+// Let Pi place code inside lists, headings and table cells. Mark the starts
+// only in a private render and require the entire unmarked text to match.
+// Searching for the code itself would confuse repeated paths with plain text.
+function inlineCode(
+  token: Block,
+  source: string | undefined,
+  render: (token: Block) => {source?: string},
+) {
+  const marker = "\u200B";
+  if (!source || !token.raw.includes("`") || source.includes(marker)) return;
+  const copy = structuredClone(token);
+  const codes: {text: string; raw: string}[] = [];
+  visitTokens(copy, (child) => {
+    if (child.type !== "codespan" || !child.text) return;
+    codes.push({text: child.text, raw: child.raw});
+    child.text = marker + child.text;
+  });
+  if (codes.length === 0) return;
+  const chunks = render(copy).source?.split(marker);
+  if (
+    !chunks ||
+    chunks.length !== codes.length + 1 ||
+    chunks.join("") !== source
+  )
+    return;
+  const spans: NonNullable<Span["inline"]> = [];
+  let start = 0;
+  for (const [i, {text, raw}] of codes.entries()) {
+    start += chunks[i]?.length ?? 0;
+    if (chunks[i + 1]?.startsWith(text))
+      spans.push({start, end: start + text.length, raw});
+  }
+  return spans;
 }
 
 // Preserve the structure of a fully selected list or table. If a link also
@@ -535,6 +524,7 @@ function proseCopy(
   markdown: string | undefined,
   rows: string[],
   source: string | undefined,
+  render: (token: Block) => {source?: string},
   {local, markdown: whole}: MessageLayout,
   position: ReturnType<typeof placement>,
 ): Pick<Span, "markdown" | "inline"> {
@@ -548,7 +538,9 @@ function proseCopy(
     });
   const links: Block[] = [];
   if (markdown.includes("[") || markdown.includes("<"))
-    collectLinks(token, links);
+    visitTokens(token, (child) => {
+      if (child.type === "link" && child.raw !== child.href) links.push(child);
+    });
   const urls = new Set<string>();
   for (const {href: url, text} of links) {
     if (
@@ -566,10 +558,10 @@ function proseCopy(
     urls.add(url);
     local.push({label: "URL", text: url, ...position});
   }
-  const inline = inlineCode(token, source);
-  const onlyCode = inline?.length === 1 && inline[0]?.raw === markdown;
-  if (quote || onlyCode) return {inline};
-  return {markdown: labelledBlock(markdown, links), inline};
+  return {
+    markdown: quote ? undefined : labelledBlock(markdown, links),
+    inline: inlineCode(token, source, render),
+  };
 }
 
 function layout(
@@ -645,7 +637,6 @@ function layout(
     const {code, markdown, nested} = blocks.get(token) ?? {};
     const position = placement(block, lines.length);
     if (code) meta.local.push({label: "code", text: code, ...position});
-    const copy = proseCopy(token, markdown, rows, source, meta, position);
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -675,7 +666,7 @@ function layout(
       height: rows.length,
       kind: token.type,
       source: code ?? source,
-      ...copy,
+      ...proseCopy(token, markdown, rows, source, render, meta, position),
     });
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {

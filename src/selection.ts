@@ -224,7 +224,7 @@ function blockPieces(
   if (span.markdown && covered(rows, table, false, columns))
     return [{text: span.markdown}];
   const parts = fragments(span, rows, visible, table, columns);
-  if (!matched || !span.inline || !span.source) return parts;
+  if (table || !matched || !span.inline || !span.source) return parts;
   return inlinePieces(span.source, span.inline, parts);
 }
 
@@ -244,7 +244,6 @@ function inlinePieces(
     if (code.start < start || code.end > end) continue;
     const before = text.slice(0, code.start - start);
     const after = text.slice(code.end - start);
-    if (!before.trim() && !after.trim()) return parts;
     text = before + code.raw + after;
   }
   return [{text}];
@@ -276,17 +275,21 @@ function fragments(
     if (!range || (table && !content(row, true))) continue;
     let text = fragment(row, range);
     if (span.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
-    if (table)
-      text = text
-        .split("│")
-        .map((cell) => cell.trim())
-        .join("\t")
-        .trim();
     const part: Piece = {text, before: row.before};
     if (span.inline && row.sourceAt !== undefined) {
       const prefix = Math.max(0, range.start - row.left);
       part.sourceAt =
         row.sourceAt + sliceByColumn(row.text, 0, prefix, true).length;
+    }
+    // Restore syntax at the original cell offsets before removing table borders.
+    if (table) {
+      if (span.inline && span.source)
+        text = joinPieces(inlinePieces(span.source, span.inline, [part]));
+      part.text = text
+        .split("│")
+        .map((cell) => cell.trim())
+        .join("\t")
+        .trim();
     }
     parts.push(part);
   }
