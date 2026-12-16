@@ -23,12 +23,15 @@ call must stay first even if the second finishes first.
 
 **Pi 1.10.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
 to anchor rows after reflow. `src/screen.ts` replaces
-`compositeScrollToEndIndicator` to paint controls outside searchable text.
+`compositeScrollToEndIndicator` to paint controls outside searchable text. Pi
+handles scrollbar presses before component input. We intercept
+`handleViewportInput` to distinguish a marker click from a native drag.
 
 **Request:** Provide measured item rows and a scroll correction callback after
 layout. After search highlighting and before overlays and selection, accept cell
 decorations with hit areas. Supply the viewport and active editor bounds and let
-a decoration host Pi’s jump-to-end action.
+a decoration host Pi’s jump-to-end action. Expose the scrollbar track and thumb
+bounds. Let track decorations handle clicks without taking over dragging.
 
 ## 3. Expose Markdown blocks
 

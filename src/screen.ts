@@ -8,7 +8,6 @@ import {
   TuiAltScreen,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import {observeFocus} from "./orientation.js";
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
 import type {Stop} from "./stops.js";
 
@@ -189,12 +188,41 @@ type Paint = (
   selection: unknown,
 ) => Labels | undefined;
 
+// [UNTIL] Pi exposes focus and scrollbar events. The viewport consumes
+// both before extension listeners. A marker can defer a press until drag.
+type ViewportInput = (data: string) => boolean;
+
+function observeViewport(
+  renderer: TuiAltScreen,
+  input: ViewportInput,
+  fail: (error: unknown) => void,
+) {
+  const key = "handleViewportInput";
+  const original: unknown = renderer[key];
+  if (typeof original !== "function" || Object.hasOwn(renderer, key)) return;
+  const observe = (data: string): unknown => {
+    try {
+      if (input(data)) return {consume: true};
+    } catch (error) {
+      fail(error);
+    }
+    return Reflect.apply(original, renderer, [data]);
+  };
+  if (!Reflect.set(renderer, key, observe)) return;
+  return {
+    active: () => renderer[key] === observe,
+    restore() {
+      if (renderer[key] === observe) Reflect.deleteProperty(renderer, key);
+    },
+  };
+}
+
 function attach(
   tui: TuiAltScreen,
   view: ScrollView,
   paint: Paint,
   fail: (error: unknown) => void,
-  focus: (incoming: boolean) => void,
+  input: ViewportInput,
 ) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
   // that instance, even if Pi switches renderers before widget disposal.
@@ -244,11 +272,12 @@ function attach(
   if (!Reflect.set(renderer, key, composite)) return;
   Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
   const projection = projectSelection(renderer, host, view, fail);
-  const unobserve = observeFocus(renderer, focus);
+  const viewport = observeViewport(renderer, input, fail);
   return {
     renderer,
     update: (frame: SelectionFrame) => projection?.update(frame),
     active,
+    viewport: viewport?.active,
     inEditor(row: number) {
       return (
         editorRows &&
@@ -267,7 +296,7 @@ function attach(
         Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
         Reflect.deleteProperty(renderer, key);
       }
-      unobserve?.();
+      viewport?.restore();
       projection?.restore();
     },
   };
@@ -279,19 +308,20 @@ export function decorate(
   view: ScrollView,
   paint: Paint,
   fail: (error: unknown) => void,
-  focus: (incoming: boolean) => void,
+  input: ViewportInput,
 ) {
-  let current = attach(tui, view, paint, fail, focus);
+  let current = attach(tui, view, paint, fail, input);
   return {
     sync() {
       if (current?.renderer === tui.valueOf()) return;
       current?.restore();
       current =
         tui.mode === "fullscreen"
-          ? attach(tui, view, paint, fail, focus)
+          ? attach(tui, view, paint, fail, input)
           : undefined;
     },
     active: () => current?.active() ?? false,
+    viewport: () => current?.viewport?.() ?? false,
     inEditor: (row: number) => current?.active() && current.inEditor(row),
     copy: (text: string) => current?.copy(text),
     update: (frame: SelectionFrame) => current?.update(frame),

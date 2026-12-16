@@ -36,7 +36,8 @@ Keep saturation low. Use the active Pi theme for tints, not text or link colors
 as backgrounds. Keep the gap before a new request so each reply reads with its
 own request. Keep tool lists left-aligned across the full transcript width.
 Indent results under their calls. Neither opening a result nor hovering a row
-should change the list's boundaries. Leave Pi's scrollbar untouched.
+should change the list's boundaries. Keep Pi's scrollbar width, thumb and
+visibility settings.
 
 Show a skill as `❯ ▸ [skill] /name` in the request panel. Center the expanded
 Markdown in the reading column. Preserve Pi's transformations and expansion
@@ -151,6 +152,17 @@ terminals that do not forward a key.
 | `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                         |
 | `Ctrl+Alt+↑/↓`                                  | Jump between user messages and final replies, skipping progress. Leave Pi's prompt jumps alone.                     |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                      |
+
+Mark message positions with dim dots (`•`) on the scrollbar. Hover anywhere on
+the scrollbar to distinguish user messages (`❯`), final replies (`●`) and shared
+positions (`◇`). Highlight only the active marker. Leave the thumb clear. Use
+positions in the rendered transcript so folding changes the map and compacted
+history has no unreachable targets.
+
+Hover a marker to preview the rendered text. Click to jump as with
+`Ctrl+Alt+↑/↓`. When several messages share a cell, show them in order. Click a
+preview row to choose one. Scroll inside a long preview without moving the
+transcript. Keep track clicks outside markers and all scrollbar drags native.
 
 Enter inspection in place, even halfway through a long result. Show the
 beginning of an expanded result, not its tail. Keep following if the header
@@ -277,3 +289,6 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
 9. Leave between calls and before a reply. Check the divider above the next
    activity, including after jumping past it to Latest. Scroll past it and check
    that the following call stays clickable and the viewport stays put.
+10. Jump to a request and a reply from the scrollbar. Fold Work and resize.
+    Check the new positions and drag from a marker and the thumb. In a dense
+    transcript, scroll a shared preview and choose a message. Keep the draft.

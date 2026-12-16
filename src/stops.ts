@@ -22,6 +22,14 @@ export type Stop = Target & {
   copy?: CopyArea;
 };
 
+export type Turn = Extract<Stop, {kind: "message"}> & {role: "user" | "reply"};
+
+export function isTurn(stop: Stop): stop is Turn {
+  return (
+    stop.kind === "message" && (stop.role === "user" || stop.role === "reply")
+  );
+}
+
 // Progress starts with a plain separator, not a tinted panel row.
 export function panelPadding(stop: Stop) {
   return stop.kind === "message" && stop.role !== "progress"

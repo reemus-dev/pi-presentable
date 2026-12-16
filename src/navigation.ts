@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {copyControls} from "./copy.js";
 import type {ActivityState} from "./presentation.js";
-import {locate, type Stop} from "./stops.js";
+import {isTurn, locate, type Stop, type Turn} from "./stops.js";
 
 type Frame = {stops: Stop[]; top: number};
 
@@ -95,12 +95,6 @@ function survivingStop(next: Stop[], stop: Stop) {
   }
 }
 
-function isTurn(stop: Stop) {
-  return (
-    stop.kind === "message" && (stop.role === "user" || stop.role === "reply")
-  );
-}
-
 export function currentEditor(tui: TuiAltScreen) {
   const dock = tui.children[4];
   const editor = dock instanceof Container ? dock.children[0] : undefined;
@@ -162,7 +156,7 @@ function inspectionHint(
 
 function available(tui: TuiAltScreen) {
   const editor = draftEditor(tui);
-  return editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
+  return !!editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
 }
 
 function actionHint(
@@ -237,14 +231,17 @@ export function navigation(
     select(stops[index + (down ? 1 : -1)] ?? focus);
   }
 
+  function jumpTo(turn: Turn) {
+    if (focus) select(turn);
+    view.scrollTo(turn.row - 1);
+  }
+
   function jump(down: boolean) {
     const row = focus?.row ?? view.scrollTop + 1;
-    const next = down
-      ? stops.find((stop) => isTurn(stop) && stop.row > row)
-      : stops.findLast((stop) => isTurn(stop) && stop.row < row);
-    if (!next) return;
-    if (focus) select(next);
-    view.scrollTo(next.row - 1);
+    const candidate = (stop: Stop): stop is Turn =>
+      isTurn(stop) && (down ? stop.row > row : stop.row < row);
+    const next = down ? stops.find(candidate) : stops.findLast(candidate);
+    if (next) jumpTo(next);
   }
 
   function act(stop: Stop, key: "left" | "right" | "enter") {
@@ -447,6 +444,8 @@ export function navigation(
     input,
     edit,
     layout,
+    jumpTo,
+    available: () => available(tui) && !state.prompt,
     submitted() {
       if (!inspecting && tui.mode === "fullscreen") view.scrollToEnd();
     },

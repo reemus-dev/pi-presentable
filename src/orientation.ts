@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Folds} from "./folds.js";
 import type {SelectionFrame} from "./selection.js";
-import {locate, ownerAt, panelPadding, type Stop} from "./stops.js";
+import {isTurn, locate, ownerAt, panelPadding, type Stop} from "./stops.js";
 
 // Search uses Pi's rendered lines and Pi's own matching, never raw payloads.
 // On exit, keep only the selected result's path open in addition to prior folds.
@@ -70,12 +70,7 @@ export function keepReadingOpen(
 }
 
 function requestAt(stops: Stop[], row: number) {
-  const turn = stops.findLast(
-    (item) =>
-      item.row <= row &&
-      item.kind === "message" &&
-      (item.role === "user" || item.role === "reply"),
-  );
+  const turn = stops.findLast((item) => item.row <= row && isTurn(item));
   if (turn?.kind === "message" && turn.role === "user") return turn;
 }
 
@@ -187,25 +182,5 @@ export function bookmark(
       );
       seen = true;
     },
-  };
-}
-
-// [UNTIL] Pi reports terminal focus to extensions. Pi's first input listener
-// consumes both reports before onTerminalInput. Forward every input unchanged.
-export function observeFocus(
-  renderer: TuiAltScreen,
-  focus: (incoming: boolean) => void,
-) {
-  const key = "handleViewportInput";
-  const original: unknown = renderer[key];
-  if (typeof original !== "function" || Object.hasOwn(renderer, key)) return;
-  const observe = (data: string) => {
-    const result: unknown = Reflect.apply(original, renderer, [data]);
-    if (data === "\u001B[I" || data === "\u001B[O") focus(data === "\u001B[I");
-    return result;
-  };
-  if (!Reflect.set(renderer, key, observe)) return;
-  return () => {
-    if (renderer[key] === observe) Reflect.deleteProperty(renderer, key);
   };
 }

@@ -10,6 +10,7 @@ import {
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
+import {conversationMarkers} from "./markers.js";
 import {restoreExpansion} from "./native.js";
 import {currentEditor, navigation} from "./navigation.js";
 import {bookmark, keepReadingOpen, searchSession} from "./orientation.js";
@@ -109,10 +110,20 @@ export function mount({
         paintHover(screen, theme, state, nav.stops, viewport, width);
       }
       guides.paint(screen, width, theme, nav.stops);
-      return nav.paint(screen, width, theme, selection !== undefined);
+      const labels = nav.paint(screen, width, theme, selection !== undefined);
+      markers.paint(
+        screen,
+        width,
+        decorateView && dock.viewport() && nav.available(),
+      );
+      return labels;
     },
     fail,
-    (incoming) => away.focus(incoming),
+    (data): boolean => {
+      if (data === "\u001B[I" || data === "\u001B[O")
+        away.focus(data === "\u001B[I");
+      return markers.input(data, dock.active() && nav.available());
+    },
   );
   const nav = navigation(tui, viewport, state, expandAll, dock);
   let frame: ReturnType<typeof renderChat> | undefined;
@@ -128,6 +139,7 @@ export function mount({
           stop.lastRow += prefix;
         }
         dock.update({...frame, top: prefix, divider: away.insertedRow});
+        markers.layout(frame.stops, height, frame.rows);
       }
       nav.layout(
         frame?.stops,
@@ -154,6 +166,13 @@ export function mount({
     state.hover = undefined;
     tui["requestViewRender"]();
   };
+  const markers = conversationMarkers(
+    tui,
+    viewport,
+    theme,
+    nav.jumpTo,
+    clearHover,
+  );
   // Pi sends moves only to the layout beneath the pointer, with no leave
   // event. Observe unhandled moves over the editor and footer at the root.
   const leave = (event: TuiMouseEvent): undefined => {
@@ -211,6 +230,7 @@ export function mount({
     if (document.children[2] === wrapper) {
       document.children[2] = chat;
     }
+    markers.dismiss();
     dock.restore();
     releaseFocus([]);
     releaseCards();
@@ -254,6 +274,7 @@ export function mount({
         dock.sync();
         if (tui.mode !== "fullscreen" || width < 18) {
           if (current === view) {
+            markers.dismiss();
             state.hover = undefined;
             releaseFocus([]);
             releaseCards();

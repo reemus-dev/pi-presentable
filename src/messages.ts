@@ -37,7 +37,7 @@ export type MessageLayout = {
 
 export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
-const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
+export const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
 function proseWidth(role: Role, width: number) {
   return role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
