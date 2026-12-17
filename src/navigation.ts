@@ -13,8 +13,10 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import {copyControls} from "./copy.js";
+import {controlPress} from "./controls.js";
+import {buttonControls} from "./copy.js";
 import {actionCount, imageChoice, imageControls} from "./image-controls.js";
+import {opener} from "./opening.js";
 import type {ActivityState} from "./presentation.js";
 import {isTurn, locate, type Stop, type Turn} from "./stops.js";
 
@@ -160,6 +162,67 @@ function available(tui: TuiAltScreen) {
   return !!editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
 }
 
+function pointerControls(
+  tui: TuiAltScreen,
+  view: ScrollView,
+  state: ActivityState,
+  cwd: string,
+  dock: {active: () => boolean; copy: (text: string) => void},
+) {
+  const controls = buttonControls(tui, view);
+  const images = imageControls(tui, view, state);
+  const press = controlPress(
+    tui,
+    view,
+    (event) => controls.buttonAt(event) ?? images.imageAt(event),
+    dock.copy,
+    opener(tui, cwd, dock.active),
+  );
+  function blocked() {
+    return (
+      state.prompt ||
+      tui.hasOverlay() ||
+      currentEditor(tui)?.isShowingAutocomplete()
+    );
+  }
+  function pointer(event: TuiMouseEvent, all: boolean, stops: Stop[]) {
+    if (!dock.active() || blocked()) {
+      press.cancel();
+      return;
+    }
+    const activation = press.mouse(event, stops);
+    if (activation) return activation;
+    // Zoom is a transcript fold, independent of the installed editor.
+    const button = draftEditor(tui) ? controls.mouse(event, stops) : undefined;
+    return images.mouse(event, all) ?? button;
+  }
+  function paint(
+    screen: string[],
+    width: number,
+    theme: Theme,
+    stops: Stop[],
+    focus: Stop | undefined,
+    selected: boolean,
+    choice: number,
+  ) {
+    const active = available(tui);
+    if (blocked()) press.cancel();
+    else press.reconcile(stops);
+    const enabled = active && !selected;
+    controls.paint(
+      screen,
+      width,
+      theme,
+      enabled ? stops : undefined,
+      focus,
+      choice,
+    );
+    images.paint(screen, width, theme, stops, enabled ? focus : undefined);
+    return active;
+  }
+  return {controls, images, pointer, paint};
+}
+
 function actionHint(
   focus: Stop | undefined,
   choice: number,
@@ -171,7 +234,7 @@ function actionHint(
   const cycle = actionCount(focus) > 1;
   if (image)
     return ` ${image.label}${cycle ? "  Tab next" : ""}${all || focus.expandable === false ? "" : "  Enter toggle"}  Esc edit`;
-  const actions = focus.copy?.actions;
+  const actions = focus.buttons?.copies;
   const action = actions?.[choice];
   if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
   if (actions && action)
@@ -189,9 +252,15 @@ export function navigation(
   state: ActivityState,
   expandAll: () => boolean,
   dock: {active: () => boolean; copy: (text: string) => void},
+  cwd: string,
 ) {
-  const controls = copyControls(tui, view, dock.copy);
-  const images = imageControls(tui, view, state);
+  const {controls, images, pointer, paint} = pointerControls(
+    tui,
+    view,
+    state,
+    cwd,
+    dock,
+  );
   let choice = 0;
   let stops: Stop[] = [];
   let focus: Stop | undefined;
@@ -203,7 +272,7 @@ export function navigation(
   function readingRow(stop: Stop) {
     const offset =
       stop === focus
-        ? (stop.copy?.actions[choice]?.offset ??
+        ? (stop.buttons?.copies[choice]?.offset ??
           imageChoice(stop, choice)?.offset)
         : undefined;
     return stop.row + (offset ?? 0);
@@ -290,7 +359,7 @@ export function navigation(
     if (!cycle && !matchesKey(data, "c") && !matchesKey(data, "shift+c"))
       return false;
     if (isKeyRepeat(data)) return true;
-    const actions = focus?.copy?.actions;
+    const actions = focus?.buttons?.copies;
     const action = actions?.[choice];
     if (focus && !reveal && !visible(focus)) select(focus, choice);
     else if (focus && cycle && actionCount(focus) > 0) {
@@ -466,29 +535,17 @@ export function navigation(
       return controls.clear() || cleared;
     },
     pointer(event: TuiMouseEvent, all: boolean) {
-      if (!dock.active() || state.prompt || tui.hasOverlay()) return;
-      // Zoom is a transcript fold, independent of the installed editor.
-      const editor = draftEditor(tui);
-      if (editor?.isShowingAutocomplete()) return;
-      const copy = editor ? controls.mouse(event, stops) : undefined;
-      return images.mouse(event, all) ?? copy;
+      return pointer(event, all, stops);
     },
     paint(screen: string[], width: number, theme: Theme, selected: boolean) {
-      const active = available(tui);
-      controls.paint(
-        screen,
-        width,
-        theme,
-        active && !selected ? stops : undefined,
-        focus,
-        choice,
-      );
-      images.paint(
+      const active = paint(
         screen,
         width,
         theme,
         stops,
-        active && !selected ? focus : undefined,
+        focus,
+        selected,
+        choice,
       );
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";

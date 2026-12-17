@@ -35,6 +35,8 @@ Include refactors and optimizations that could affect the experience.
   `src/navigation.ts`.
 - [Copying](.agents/context/copying.md): selection, source fidelity and copy
   controls. Start with `src/selection.ts` and `src/copy.ts`.
+- [Opening](.agents/context/opening.md): transcript links, file and image
+  actions, terminal gestures and external openers. Start with `src/opening.ts`.
 - [Pi integration](.agents/context/pi.md): mounting, projection, renderer
   compatibility, lifecycle, Pi upgrades and proposed Pi hooks. Start with
   `src/transcript.ts`.

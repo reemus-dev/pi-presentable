@@ -99,6 +99,18 @@ To omit guides and soft wraps, we replace `getActiveSelectionText`.
 text to a mapper. Accept replacement text, native fallback or cancellation for
 stale rows. Pi should still handle gestures, copy-on-select and delivery.
 
+### 6. Open hyperlinks
+
+**Pi 1.10.0:** `TuiAltScreen` captures an OSC 8 destination on press and calls
+its private `openUrl` callback before dispatching a component `click`. The
+callback receives only the URL. It cannot distinguish modifiers, identify the
+originating component or verify that the destination hasn't changed.
+
+**Request:** Let Pi own hyperlink gestures and expose a configurable opener.
+Allow a presenter to handle or decline an activation with its destination,
+origin and modifiers. Verify the target on release. Preserve native handling
+when the presenter declines. See [opening](opening.md).
+
 ### Follow-up: search inside folds
 
 `TuiAltScreen.refreshSearch` indexes `scrollContentLines`. Offscreen rows count,

@@ -5,6 +5,7 @@ import {
   type Color,
   type Component,
   getCapabilities,
+  hyperlink,
   Markdown,
   stripTerminalSequences,
   visibleWidth,
@@ -29,6 +30,7 @@ export type Prose = {
 
 export type MessageLayout = {
   marker?: number;
+  links?: Map<number, string>;
   end: number;
   markdown?: string;
   local: CopyAction[];
@@ -463,6 +465,55 @@ function visitTokens(token: Block, visit: (child: Block) => void) {
     for (const child of children) visitTokens(child, visit);
 }
 
+// Without OSC 8 Pi prints the URL after the label. Mark link tokens only in
+// a private render so Pi still places and wraps the label, even if repeated.
+function linkRows(
+  token: Block,
+  rows: string[],
+  render: (block: Block) => {rows: string[]},
+) {
+  if (token.type === "code" || token.raw.includes("\u001B")) return;
+  if (getCapabilities().hyperlinks) return rows;
+  if (!/[[:<@]/u.test(token.raw)) return;
+  const copy = structuredClone(token);
+  let marked = false;
+  visitTokens(copy, (child) => {
+    if (child.type !== "link" || !child.href || /\p{Cc}/u.test(child.href))
+      return;
+    const tokens: unknown = Reflect.get(child, "tokens");
+    if (!Children.Check(tokens)) return;
+    const [before, after] = hyperlink("\0", child.href).split("\0");
+    if (!before || !after) return;
+    tokens.unshift({type: "text", text: before, raw: before});
+    tokens.push({type: "text", text: after, raw: after});
+    marked = true;
+  });
+  if (!marked) return;
+  const linked = render(copy).rows;
+  if (
+    linked.length === rows.length &&
+    linked.every(
+      (line, i) =>
+        stripTerminalSequences(line) === stripTerminalSequences(rows[i] ?? ""),
+    )
+  )
+    return linked;
+}
+
+function recordLinks(
+  meta: MessageLayout,
+  linked: string[] | undefined,
+  top: number,
+  left: number,
+) {
+  if (!linked) return;
+  for (const [i, line] of linked.entries()) {
+    if (!line.includes("\u001B]8;")) continue;
+    meta.links ??= new Map();
+    meta.links.set(top + i, " ".repeat(left) + line);
+  }
+}
+
 // Let Pi place code inside lists, headings and table cells. Mark the starts
 // only in a private render and require the entire unmarked text to match.
 // Searching for the code itself would confuse repeated paths with plain text.
@@ -668,6 +719,12 @@ function layout(
       source: code ?? source,
       ...proseCopy(token, markdown, rows, source, render, meta, position),
     });
+    recordLinks(
+      meta,
+      linkRows(token, rows, render),
+      lines.length + Number(first),
+      left,
+    );
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {
       const leading = first && lines.length === 0;

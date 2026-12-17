@@ -30,6 +30,7 @@ export type Body = {
 // both their preview and their available actions when expanded.
 export type Call = Activity & {
   card: Component;
+  openPath?: string;
   failure?: string;
   timeout?: number;
   startedAt?: number;

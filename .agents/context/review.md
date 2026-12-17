@@ -76,6 +76,12 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
     Output. Fold Work. Only the request images should remain, at the chosen
     size.
 
+12. **[Opening](opening.md).** Click the “policy check” link in the reply about
+    the second send. Hover a Read heading. Click `↗` to open the file and the
+    filename to fold. Compare opening `desktop/coast.png` from the heading with
+    opening its recorded image from the thumbnail. Drag across each target.
+    Expect selection without opening. The demo inherits `TERMINAL_OPENER`.
+
 ## Checks beyond the demo
 
 - Stream prose without provider phase metadata. A long reply should stay in

@@ -41,6 +41,7 @@ function diagnostic(error: unknown) {
 type Host = {
   tui: TUI;
   theme: Theme;
+  cwd?: string;
   records?: ImageRecords;
   imageSettings?: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
@@ -78,6 +79,7 @@ function inspectHost(tui: TUI) {
 export function mount({
   tui,
   theme,
+  cwd = process.cwd(),
   records,
   imageSettings,
   builtins,
@@ -140,7 +142,7 @@ export function mount({
       return markers.input(data, dock.active() && nav.available());
     },
   );
-  const nav = navigation(tui, viewport, state, expandAll, dock);
+  const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
   let frame: ReturnType<typeof renderChat> | undefined;
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;

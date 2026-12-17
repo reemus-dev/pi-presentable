@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {type Body, type Call, changedFileCount} from "./activity.js";
 import {type Activity, groupTitle} from "./conversation.js";
-import {buttonWidth, type CopyArea} from "./copy.js";
+import {type ButtonArea, buttonWidth, callButtons} from "./copy.js";
 import {Folds, type Header} from "./folds.js";
 import type {ImageArea, ImagePreviews} from "./images.js";
 import {validImages} from "./native.js";
@@ -186,7 +186,7 @@ export type ActivityLayout = {
     number,
     {
       card: Component;
-      copy?: CopyArea;
+      buttons?: ButtonArea;
       images?: ImageArea;
       parentIndex?: number;
       marker: number;
@@ -340,7 +340,8 @@ function callRow(
   const {card, verb, label = verb} = call;
   const {icon, fg} = TOOLS[verb];
   const space =
-    buttonWidth(body.actions) || (expanded && "view" in call ? 5 : 0);
+    buttonWidth(body.actions, call.openPath) ||
+    (expanded && "view" in call ? 5 : 0);
   const right = status(call, theme, width, expanded);
   const hasBody = hasDetail(call);
   // Cache only the painted string and geometry. Always obtain the current
@@ -726,12 +727,11 @@ export function activity(
       if (extra) actions.push(extra);
     }
     const images = appendImages(lines, call, row, indent, expanded);
-    const copy = actions.length > 0 ? {actions, end: left} : undefined;
     const metadata = {
       card,
       images,
       expandable,
-      copy,
+      buttons: callButtons(actions, left, call.openPath),
       marker: indent,
       bodyRows: lines.length - row - 1,
       guideRows: expanded ? lines.length - row - 1 : undefined,

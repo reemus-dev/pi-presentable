@@ -12,7 +12,7 @@ import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
 export function actionCount(stop: Stop) {
-  const count = stop.copy?.actions.length ?? 0;
+  const count = stop.buttons?.copies.length ?? 0;
   return (
     stop.images?.strips.reduce((n, strip) => n + strip.tiles.length, count) ??
     count
@@ -22,7 +22,7 @@ export function actionCount(stop: Stop) {
 export function imageChoice(stop: Stop, choice: number) {
   const images = stop.images;
   if (!images) return;
-  let index = choice - (stop.copy?.actions.length ?? 0);
+  let index = choice - (stop.buttons?.copies.length ?? 0);
   if (index < 0) return;
   for (const strip of images.strips) {
     const tile = strip.tiles[index];
@@ -54,7 +54,7 @@ type Hit = {
   y: number;
   width: number;
   height: number;
-  action: "toggle" | number;
+  action: "toggle" | {tile: Strip["tiles"][number]; strip: Strip};
 };
 
 type Point = Pick<TuiMouseEvent, "screenX" | "screenY">;
@@ -165,7 +165,7 @@ export function imageControls(
             y,
             width: tile.columns,
             height,
-            action: tile.index,
+            action: {tile, strip},
           });
       }
     }
@@ -193,6 +193,27 @@ export function imageControls(
       pointer = undefined;
       return changed;
     },
+    imageAt(point: Point) {
+      const target = hit(point);
+      if (!target || target.action === "toggle") return;
+      const {tile, strip} = target.action;
+      const before = target.stop.images;
+      return {
+        action: {image: tile.source.image},
+        matches({images}: Stop) {
+          // The strip key identifies the ordered sources and their fitted sizes.
+          return (
+            !!images &&
+            images.left === before?.left &&
+            images.offset === before.offset &&
+            images.expanded === before.expanded &&
+            images.strips.some(
+              (next) => next.offset === strip.offset && next.key === strip.key,
+            )
+          );
+        },
+      };
+    },
     mouse(event: TuiMouseEvent, all: boolean) {
       const target = hit(event);
       if (event.type === "move") {
@@ -213,7 +234,7 @@ export function imageControls(
       const {stop, action} = target;
       if (action === "toggle")
         return stop.images?.expanded ? " Collapse images" : " Expand images";
-      return ` Image ${action + 1} of ${stop.images?.count}`;
+      return ` Image ${action.tile.index + 1} of ${stop.images?.count}`;
     },
   };
 }

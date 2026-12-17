@@ -30,6 +30,13 @@ import {skillView} from "./skill.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
+function addLinks(stop: Stop, meta: MessageLayout, top: number) {
+  if (!meta.links) return;
+  stop.links ??= new Map();
+  for (const [offset, line] of meta.links)
+    stop.links.set(top + offset - stop.row, line);
+}
+
 // Adjacent parts share one stop. Local actions survive unsafe or invisible
 // parts, but only a complete run can supply whole-message Markdown.
 function messageStops(stops: Stop[]) {
@@ -66,7 +73,7 @@ function messageStops(stops: Stop[]) {
         row: top + above,
         above,
         lastRow,
-        copy: {actions: [...meta.local], end: meta.end},
+        buttons: {copies: [...meta.local], end: meta.end},
       };
       stops.push(stop);
       markdown = block.first ? meta.markdown : undefined;
@@ -78,17 +85,18 @@ function messageStops(stops: Stop[]) {
             ? undefined
             : markdown + "\n\n" + meta.markdown;
       for (const action of meta.local)
-        stop.copy?.actions.push({
+        stop.buttons?.copies.push({
           ...action,
           offset: top - stop.row + (action.offset ?? 0),
         });
     }
-    if (!block.last || !stop.copy) return;
+    addLinks(stop, meta, top);
+    if (!block.last || !stop.buttons) return;
     if (markdown !== undefined) {
-      stop.copy.message = {label: "Markdown", text: markdown};
-      stop.copy.actions.unshift(stop.copy.message);
+      stop.buttons.message = {label: "Markdown", text: markdown};
+      stop.buttons.copies.unshift(stop.buttons.message);
     }
-    if (stop.copy.actions.length === 0) stop.copy = undefined;
+    if (stop.buttons.copies.length === 0) stop.buttons = undefined;
   };
 }
 

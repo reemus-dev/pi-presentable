@@ -1,9 +1,12 @@
+import {pathToFileURL} from "node:url";
 import {stripVTControlCharacters} from "node:util";
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   compositeTuiLine,
+  getCapabilities,
+  hyperlink,
   type ScrollView,
   sliceByColumn,
   stripTerminalSequences,
@@ -32,8 +35,9 @@ export type CopyAction = {
   offset?: number;
   paddingAbove?: boolean;
 };
-export type CopyArea = {
-  actions: CopyAction[];
+export type ButtonArea = {
+  copies: CopyAction[];
+  openPath?: string;
   message?: CopyAction;
   end: number;
 };
@@ -122,8 +126,23 @@ function button({label}: CopyAction) {
   return " ⧉ ";
 }
 
-export function buttonWidth(actions: CopyAction[]) {
-  return actions.reduce((size, action) => size + button(action).length + 1, 0);
+const OPEN_BUTTON = " ↗ ";
+type Action = CopyAction | {label: "open"; text: string};
+
+export function buttonWidth(actions: CopyAction[], openPath?: string) {
+  const space = openPath ? OPEN_BUTTON.length + 1 : 0;
+  return actions.reduce(
+    (size, action) => size + button(action).length + 1,
+    space,
+  );
+}
+
+export function callButtons(
+  copies: CopyAction[],
+  end: number,
+  openPath?: string,
+) {
+  if (copies.length > 0 || openPath) return {copies, end, openPath};
 }
 
 // A long sources list can have more links than fit on the padding row.
@@ -132,14 +151,18 @@ function fit(
   slot: CopyAction[],
   end: number,
   selected: CopyAction | undefined,
+  openPath?: string,
 ) {
   const urls = slot.filter((action) => action.label === "URL");
   const fixed =
     urls.length < 2 ? slot : slot.filter((action) => action.label !== "URL");
-  const controls = fixed.map((action) => ({
-    action,
-    label: button(action),
-  }));
+  const controls: {action: Action; label: string}[] = [];
+  if (openPath)
+    controls.push({
+      action: {label: "open", text: openPath},
+      label: OPEN_BUTTON,
+    });
+  for (const action of fixed) controls.push({action, label: button(action)});
   if (urls.length < 2) return controls;
   const room = Math.max(0, end - buttonWidth(fixed));
   const count = Math.floor(room / (4 + String(urls.length).length));
@@ -155,7 +178,7 @@ function fit(
 
 type Hit = {
   stop: Stop;
-  action: CopyAction;
+  action: Action;
   x: number;
   y: number;
   width: number;
@@ -172,19 +195,21 @@ function contains(hit: Hit, point: Point) {
 
 function target(stops: Stop[], row: number) {
   const stop = ownerAt(stops, row);
-  if (!stop?.copy || stop.copy.actions.length === 0) return;
+  if (!stop?.buttons) return;
   // A tool action belongs to the header, not its expanded result.
   if (stop.kind !== "call" || row === stop.row) return stop;
 }
 
-function sameAction(hit: Hit, stop: Stop | undefined) {
-  const index = hit.stop.copy?.actions.indexOf(hit.action) ?? -1;
-  const action = stop?.copy?.actions[index];
+function sameAction(hit: Hit, stop: Stop) {
+  if (stop.buttons?.end !== hit.stop.buttons?.end) return false;
+  if (hit.action.label === "open")
+    return (
+      stop.buttons?.openPath === hit.action.text &&
+      stop.buttons.copies.length === hit.stop.buttons?.copies.length
+    );
+  const index = hit.stop.buttons?.copies.indexOf(hit.action) ?? -1;
+  const action = stop.buttons?.copies[index];
   return (
-    stop?.card === hit.stop.card &&
-    stop.kind === hit.stop.kind &&
-    stop.row === hit.stop.row &&
-    stop.copy?.end === hit.stop.copy?.end &&
     (stop.kind !== "message" ||
       (hit.stop.kind === "message" &&
         stop.part === hit.stop.part &&
@@ -196,15 +221,10 @@ function sameAction(hit: Hit, stop: Stop | undefined) {
   );
 }
 
-export function copyControls(
-  tui: TuiAltScreen,
-  view: ScrollView,
-  deliver: (text: string) => void,
-) {
+export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
   let pointer: Point | undefined;
   let hits: Hit[] = [];
   let paintedTop = 0;
-  let pressed: {hit: Hit; point: Point; top: number} | undefined;
 
   function hitAt(point: Point) {
     return hits.find((hit) => contains(hit, point));
@@ -216,7 +236,8 @@ export function copyControls(
     return changed;
   }
 
-  function move(event: Point, stops: Stop[]) {
+  function mouse(event: TuiMouseEvent, stops: Stop[]) {
+    if (event.type !== "move") return;
     const next = target(stops, event.screenY + view.scrollTop);
     const previous = pointer && target(stops, pointer.screenY + view.scrollTop);
     const changed =
@@ -226,43 +247,15 @@ export function copyControls(
     if (next) return {handled: true, render: false};
   }
 
-  function mouse(event: TuiMouseEvent, stops: Stop[]) {
-    if (event.type === "move") return move(event, stops);
-    if (event.type === "wheel" && pressed) {
-      if (stationary()) tui.resetTextSelection();
-      pressed = undefined;
-    }
-    if (event.button !== "left") return;
-    // Leave the press to Pi so a drag can start even on a button.
-    if (event.type === "press") {
-      const hit = hitAt(event);
-      pressed = hit && {hit, point: event, top: paintedTop};
-      // Adjacent buttons sit on one word of whitespace in Pi's document.
-      // A quick second click must not turn into a double-click selection.
-      if (pressed) tui.resetTextSelection();
-    }
-    if (event.type === "drag") pressed = undefined;
-    // Pi compares document cells on release, so following output can turn
-    // a stationary click into a selection (and trigger copy-on-select).
-    if (event.type !== "release" || !pressed) return;
-    const {point, hit, top} = pressed;
-    pressed = undefined;
-    if (
-      event.screenX !== point.screenX ||
-      event.screenY !== point.screenY ||
-      !stationary()
-    )
-      return;
-    tui.resetTextSelection();
-    if (validPress(stops, hit, top)) deliver(hit.action.text);
-    return {handled: true, render: true};
-  }
-
-  function slotsFor(stop: Stop, {actions, message}: CopyArea) {
+  function slotsFor(
+    stop: Stop,
+    {copies: actions, message, openPath}: ButtonArea,
+  ) {
     const slots = new Map<number, CopyAction[]>();
     // Actions follow their content rows. Skip offscreen blocks even in a
     // single reply with a long list of links or code samples.
     const start = view.scrollTop - stop.row;
+    if (openPath) slots.set(-start, []);
     let low = 0;
     let high = actions.length;
     while (low < high) {
@@ -291,15 +284,15 @@ export function copyControls(
     stop: Stop,
     choice: number,
   ) {
-    if (!stop.copy) return;
-    const {actions, end} = stop.copy;
+    if (!stop.buttons) return;
+    const {copies: actions, end, openPath} = stop.buttons;
     function paintRow(
       y: number,
       line: string,
       slot: CopyAction[],
       right: number,
     ) {
-      const controls = fit(slot, right, actions[choice]);
+      const controls = fit(slot, right, actions[choice], openPath);
       const size = controls.reduce((n, {label}) => n + label.length + 1, -1);
       let x = right - size;
       if (x < 1 || right > width) return;
@@ -320,7 +313,11 @@ export function copyControls(
         const hot = pointer
           ? contains(hit, pointer)
           : actions[choice] === action;
-        const text = theme.style(label, {
+        const linked =
+          action.label === "open" && getCapabilities().hyperlinks
+            ? hyperlink(label, pathToFileURL(action.text).href)
+            : label;
+        const text = theme.style(linked, {
           fg: hot ? "accent" : "muted",
           bg: hot ? "selectedBg" : surfaces(theme).hover,
         });
@@ -337,8 +334,8 @@ export function copyControls(
       return true;
     }
 
-    const slots = slotsFor(stop, stop.copy);
-    let message = stop.copy.message;
+    const slots = slotsFor(stop, stop.buttons);
+    let message = stop.buttons.message;
     const row = stop.row - view.scrollTop;
     const bottom =
       stop.kind === "call"
@@ -378,32 +375,25 @@ export function copyControls(
     }
   }
 
-  function stationary() {
-    return (
-      tui["selectionPressActive"] === true && tui["selectionDragged"] === false
-    );
-  }
-
-  function validPress(stops: Stop[], hit: Hit, top: number) {
-    return (
-      (top === view.scrollTop ||
-        (view.isFollowingEnd && top < view.scrollTop)) &&
-      sameAction(hit, target(stops, top + hit.y))
-    );
-  }
-
-  function reconcilePress(stops: Stop[] | undefined) {
-    if (!pressed) return;
-    if (!stationary()) pressed = undefined;
-    else if (!stops || !validPress(stops, pressed.hit, pressed.top)) {
-      tui.resetTextSelection();
-      pressed = undefined;
-    }
-  }
-
   return {
     clear,
     mouse,
+    buttonAt(point: Point) {
+      if (paintedTop !== view.scrollTop) return;
+      const hit = hitAt(point);
+      if (!hit) return;
+      const matches = (stop: Stop) => sameAction(hit, stop);
+      if (hit.action.label !== "open")
+        return {action: {copy: hit.action.text}, matches};
+      // Flashes composite after the buttons. Don't open a covered target.
+      const line = tui.getScreenLines()[hit.y];
+      if (
+        line &&
+        stripTerminalSequences(sliceByColumn(line, hit.x, hit.width)) ===
+          OPEN_BUTTON
+      )
+        return {action: {path: hit.action.text}, matches};
+    },
     paint(
       screen: string[],
       width: number,
@@ -423,12 +413,11 @@ export function copyControls(
       } else {
         clear();
       }
-      reconcilePress(stops);
     },
     hint(focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);
-      if (!hover) return;
-      const keyboard = focus?.copy?.actions[choice];
+      if (!hover || hover.action.label === "open") return;
+      const keyboard = focus?.buttons?.copies[choice];
       if (hover.action.label === "URL")
         return ` Click to copy URL: ${hover.action.text}`;
       const hint = ` Click to copy ${hover.action.label}`;

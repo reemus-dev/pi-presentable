@@ -58,11 +58,16 @@ function readRange(offset: unknown, limit: number | undefined) {
   return start > 1 ? `:${start}` : "";
 }
 
+export function toolPath(name: string, args: Record<string, unknown>) {
+  if (name === "ls") return args.path === "" ? "." : (args.path ?? ".");
+  return args.path ?? args.file_path;
+}
+
 export function describeCall(
   name: string,
   args: Record<string, unknown>,
 ): BuiltinLabel | undefined {
-  const file = args.file_path ?? args.path;
+  const file = toolPath(name, args);
   const path = typeof file === "string" ? file : "…";
   const limit = typeof args.limit === "number" ? args.limit : undefined;
   const suffix = limit === undefined ? "" : ` (limit ${limit})`;

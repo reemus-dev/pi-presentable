@@ -1,3 +1,6 @@
+import {homedir} from "node:os";
+import {join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {
@@ -20,7 +23,7 @@ import {
 } from "./activity.js";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
-import {describeCall} from "./conversation.js";
+import {describeCall, toolPath} from "./conversation.js";
 import {blockText, resultText, toolActions} from "./copy.js";
 import {expand, failureLine} from "./native.js";
 import type {CardFields, ToolPart} from "./projection.js";
@@ -170,6 +173,49 @@ function bashTail(name: string, state: Call["state"], fields: CardFields) {
   return text.slice(previous + 1).split("\n");
 }
 
+// Match Pi's tool path expansion without probing the filesystem on render.
+function openPath(
+  part: ToolPart,
+  card: ToolExecutionComponent,
+  state: Call["state"],
+) {
+  // Interrupted streams can have a synthesized final result but partial args.
+  if (state === "not run" || state === "cancelled" || state === "queued")
+    return;
+  const {name, arguments: args} = part;
+  if (!["read", "edit", "write", "ls"].includes(name)) return;
+  const raw = toolPath(name, args);
+  const cwd: unknown = card["cwd"];
+  if (typeof raw === "string" && raw && typeof cwd === "string")
+    return resolveToolPath(raw, cwd);
+}
+
+function resolveToolPath(raw: string, cwd: string) {
+  const path = raw
+    .replace(/^@/u, "")
+    .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ");
+  if (!path || path.includes("\0")) return;
+  if (path.startsWith("file://")) {
+    try {
+      return fileURLToPath(path);
+    } catch {
+      return;
+    }
+  }
+  if (path === "~") return homedir();
+  if (
+    path.startsWith("~/") ||
+    (process.platform === "win32" && path.startsWith("~\\"))
+  )
+    return join(homedir(), path.slice(2));
+  if (process.platform === "win32" && !path.includes("\\")) {
+    const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/iu.exec(path);
+    if (drive?.[1])
+      return resolve(`${drive[1].toUpperCase()}:/${drive[2] ?? ""}`);
+  }
+  return resolve(cwd, path);
+}
+
 export function stockCall(
   part: ToolPart,
   card: ToolExecutionComponent,
@@ -188,6 +234,7 @@ export function stockCall(
     : undefined;
   const header = {
     ...label,
+    openPath: openPath(part, card, state),
     tail: bashTail(part.name, state, fields),
     ...stockOutcome(state, error, part.name === "bash", part.arguments.timeout),
     card,

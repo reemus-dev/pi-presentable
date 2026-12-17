@@ -49,6 +49,7 @@ export default function presentable(pi: ExtensionAPI) {
           view = mount({
             tui,
             theme,
+            cwd: ctx.cwd,
             records: images.records,
             imageSettings: () => pi.getSettings().terminal,
             builtins: () =>

@@ -1,6 +1,6 @@
 import type {Component} from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
-import type {CopyArea} from "./copy.js";
+import type {ButtonArea} from "./copy.js";
 import type {Header} from "./folds.js";
 import type {ImageArea} from "./images.js";
 
@@ -21,7 +21,8 @@ export type Stop = Target & {
   guideGaps?: {start: number; end: number}[];
   expandable?: boolean;
   images?: ImageArea;
-  copy?: CopyArea;
+  buttons?: ButtonArea;
+  links?: Map<number, string>;
 };
 
 export type Turn = Extract<Stop, {kind: "message"}> & {role: "user" | "reply"};

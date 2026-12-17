@@ -54,10 +54,9 @@ restores child folds. Don't repeat thumbnails on the folded heading.
   Give the request strip its own inspection stop. Use the usual fold keys and
   expand-all behavior. Keep `Enter` on the message itself for returning to its
   beginning.
-- Clicking a thumbnail requests **Open** for that recorded image, never the
-  composite, a reduced copy or today's file. Use the shared opening behavior for
-  mouse and keyboard. Leave routing and temporary files to the opener. Expansion
-  works independently.
+- Clicking a thumbnail requests [Open](opening.md) for that recorded image,
+  never the composite, a reduced copy or today's file. Expansion works
+  independently.
 - For hover and keyboard inspection, identify the target as `Image 2 of 3` in
   the usual action hint. This is its position within this request or result, not
   a claim about a number in the prose. Don't cover pixels or shift content.

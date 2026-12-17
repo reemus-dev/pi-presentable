@@ -161,10 +161,12 @@ function seedPrintReview() {
     pine,
     peaks,
   );
-  const desktop = Object.entries({coast, pine, peaks}).map(([name, image]) => ({
-    call: fauxToolCall("read", {path: `desktop/${name}.png`}),
-    image,
-  }));
+  mkdirSync(join(home, "desktop"));
+  const desktop = Object.entries({coast, pine, peaks}).map(([name, image]) => {
+    const path = `desktop/${name}.png`;
+    writeFileSync(join(home, path), image.data, "base64");
+    return {call: fauxToolCall("read", {path}), image};
+  });
   work(
     "I’ll compare the desktop exports first.",
     ...desktop.map(({call}) => call),
@@ -332,7 +334,7 @@ for (const path of paths) {
   });
   recordResult(auth, {content: [fauxText(files["auth.ts"])]});
   history.appendMessage(
-    fauxAssistantMessage(`No. Both calls go straight to \`send\`. The second response goes back to the caller without another policy check.
+    fauxAssistantMessage(`No. Both calls go straight to \`send\`. The second response goes back to the caller without another [policy check](./policy.md).
 
 | GET sequence | Current behavior | After the change | What the caller receives |
 | :--- | :--- | :--- | :--- |
@@ -500,6 +502,10 @@ function run(...prompt: string[]) {
         PRESENTABLE_DEMO: home,
         PRESENTABLE_COMPAT: compat ? "1" : "0",
         PATH: process.env.PATH,
+        TMPDIR: process.env.TMPDIR,
+        TERMINAL_OPENER: process.env.TERMINAL_OPENER,
+        REX_BLOCK: process.env.REX_BLOCK,
+        REX_SERVER: process.env.REX_SERVER,
         TERM: process.env.TERM,
         TERM_PROGRAM: process.env.TERM_PROGRAM,
         LANG: process.env.LANG,
