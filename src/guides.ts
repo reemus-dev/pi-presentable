@@ -46,7 +46,8 @@ export function foldGuides(view: ScrollView, state: ActivityState) {
           guideRows === undefined ||
           guideRows === 0 ||
           marker === undefined ||
-          stop.kind === "message"
+          stop.kind === "message" ||
+          stop.kind === "images"
         )
           continue;
         const first = stop.row - top + 1;

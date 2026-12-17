@@ -68,7 +68,7 @@ export function outputText(output: string) {
 
 // Pi reprojects history on every frame. Avoid scanning earlier results again
 // while another call streams, but never reuse text after an in-place update.
-type OutputBlock = {text?: string};
+export type OutputBlock = {type: string; text?: string};
 const outputs = new WeakMap<OutputBlock, {raw: string; text: string}>();
 export function blockText(block: OutputBlock) {
   const raw = block.text ?? "";
@@ -79,9 +79,16 @@ export function blockText(block: OutputBlock) {
   return text;
 }
 
+export function resultText(content: OutputBlock[]) {
+  return content
+    .filter((block) => block.type === "text")
+    .map(blockText)
+    .join("\n");
+}
+
 export function toolActions(
   {name, arguments: args}: {name: string; arguments: Record<string, unknown>},
-  result: {details?: unknown; content: {text?: string}[]},
+  result: {details?: unknown; content: OutputBlock[]},
 ): CopyAction[] {
   const details = Details.Check(result.details) ? result.details : undefined;
   if (name === "edit")
@@ -97,7 +104,7 @@ export function toolActions(
     actions.push({label: "command", text: args.command});
   // Match Pi's text renderer: do not copy invisible OSC targets or binary
   // controls from recorded output. Keep source patches and writes intact.
-  const text = result.content.map(blockText).join("\n");
+  const text = resultText(result.content);
   if (text) {
     const excerpt =
       truncated(details) ||

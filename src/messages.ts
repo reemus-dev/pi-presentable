@@ -694,7 +694,7 @@ function padded(
 }
 
 // Pi uses OSC 133 zones for prompt navigation. Progress isn't a stop.
-function markPrompt(lines: string[], {role, first, last}: Prose) {
+export function markPrompt(lines: string[], {role, first, last}: Prose) {
   if (lines.length === 0 || (role !== "user" && role !== "reply")) {
     return;
   }

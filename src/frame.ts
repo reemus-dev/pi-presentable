@@ -12,7 +12,14 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Call} from "./activity.js";
 import {type Group, requestOwner, ThinkingBox} from "./history.js";
-import {message, type MessageLayout, type Prose} from "./messages.js";
+import type {ImageArea} from "./images.js";
+import {
+  markPrompt,
+  message,
+  type MessageLayout,
+  type Prose,
+  readingInset,
+} from "./messages.js";
 import {
   activity,
   type ActivityLayout,
@@ -21,6 +28,7 @@ import {
 import type {SelectionFrame} from "./selection.js";
 import {skillView} from "./skill.js";
 import type {Stop} from "./stops.js";
+import {fill, surfaces} from "./surfaces.js";
 
 // Adjacent parts share one stop. Local actions survive unsafe or invisible
 // parts, but only a complete run can supply whole-message Markdown.
@@ -271,6 +279,55 @@ function trackWork(
   return work;
 }
 
+// Extend the request inside its last padding row, without changing cached
+// Markdown, prompt zones, or the native skill's mouse coordinates.
+function requestPanel(
+  group: Group,
+  content: Component,
+  state: ActivityState,
+  all: boolean,
+  theme: Theme,
+  panels: Map<Component, ImageArea>,
+): Component {
+  const card = requestOwner(group);
+  const images = card && state.previews.records?.request(card);
+  if (!card || !images || images.length === 0) return content;
+  const expanded = all || state.folds.isOpen({kind: "images", card});
+  let height = 0;
+  return {
+    invalidate: () => content.invalidate(),
+    handleMouse(event) {
+      if (event.y < height) return content.handleMouse?.({...event, height});
+    },
+    render(width) {
+      const rows = content.render(width);
+      height = rows.length;
+      const inset = readingInset(width);
+      const left = inset + 2;
+      const area = state.previews.layout(
+        images,
+        left,
+        width - left - inset,
+        0,
+        expanded,
+        theme,
+      );
+      panels.set(card, area);
+      const bg = surfaces(theme).user.bg;
+      const blank = fill(theme, "", width, bg);
+      const pictures = area.rows.map((line) =>
+        fill(theme, " ".repeat(left) + line, width, bg),
+      );
+      if (height === 0 && "other" in group && !("render" in group.other)) {
+        const panel = [blank, ...pictures, blank];
+        markPrompt(panel, group.other);
+        return panel;
+      }
+      return rows.toSpliced(height - 1, 0, blank, ...pictures);
+    },
+  };
+}
+
 export function renderChat(
   view: Container,
   groups: Group[],
@@ -282,13 +339,21 @@ export function renderChat(
 ) {
   const activities = new Map<number, ActivityLayout>();
   const messages = new Map<number, MessageLayout>();
+  const panels = new Map<Component, ImageArea>();
   view.children = groups.map((group, index) => {
     if ("other" in group) {
       const block = group.other;
       if (block instanceof SkillInvocationMessageComponent) {
         const meta: MessageLayout = {end: 0, local: [], spans: []};
         messages.set(index, meta);
-        return skillView(block, theme, meta.spans);
+        return requestPanel(
+          group,
+          skillView(block, theme, meta.spans),
+          state,
+          all,
+          theme,
+          panels,
+        );
       }
       if (block instanceof ThinkingBox) block.setNested(!!group.parent);
       if ("render" in block) return block;
@@ -298,7 +363,14 @@ export function renderChat(
         focus.part === block.part;
       const meta: MessageLayout = {end: 0, local: [], spans: []};
       messages.set(index, meta);
-      return message(block, theme, focused, meta, group.parent ? 2 : 0);
+      return requestPanel(
+        group,
+        message(block, theme, focused, meta, group.parent ? 2 : 0),
+        state,
+        all,
+        theme,
+        panels,
+      );
     }
     const item = activityView(group, state, all, theme, width, focus);
     activities.set(index, item.meta);
@@ -307,6 +379,43 @@ export function renderChat(
   const rows = view.render(width);
   const stops: Stop[] = [];
   const addMessage = messageStops(stops);
+  function addPanel(
+    group: Extract<Group, {other: unknown}>,
+    meta: MessageLayout | undefined,
+    top: number,
+    height: number,
+    parent?: Stop,
+  ) {
+    const block = group.other;
+    const card = requestOwner(group);
+    const images = card && panels.get(card);
+    const textHeight = images ? height - images.rows.length - 1 : height;
+    if (!("render" in block) && meta && (!images || textHeight > 1)) {
+      addMessage(block, meta, top, textHeight, parent);
+    } else if (card && textHeight > 1) {
+      stops.push({
+        kind: "message",
+        role: "user",
+        part: 0,
+        card,
+        row: top + 1,
+        above: 1,
+        lastRow: top + textHeight - 1,
+      });
+    }
+    if (card && images) {
+      stops.push({
+        kind: "images",
+        card,
+        images,
+        expandable: images.resizable,
+        row: top + textHeight,
+        parent: textHeight > 1 ? stops.at(-1) : undefined,
+        lastRow: top + height - 1,
+        marker: images.left - 2,
+      });
+    }
+  }
   const spans: SelectionFrame["spans"] = [];
   // Use the heights Pi measured, including native cards we don't project.
   const layout: unknown = view["childLines"];
@@ -329,21 +438,7 @@ export function renderChat(
         for (const span of meta.spans)
           spans.push({...span, owner, at: top + span.at});
       }
-      if (!("render" in block) && meta) {
-        addMessage(block, meta, top, height, parent);
-      } else {
-        const card = requestOwner(group);
-        if (card)
-          stops.push({
-            kind: "message",
-            role: "user",
-            part: 0,
-            card,
-            row: top + 1,
-            above: 1,
-            lastRow: top + height - 1,
-          });
-      }
+      addPanel(group, meta, top, height, parent);
     } else {
       const meta = activities.get(index);
       if (meta) {

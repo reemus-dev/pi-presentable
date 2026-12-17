@@ -11,9 +11,14 @@ import {
   replaceControlCharacters,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import {type Call, writtenLines} from "./activity.js";
+import {type Call, type ResultImages, writtenLines} from "./activity.js";
 import {describeCall} from "./conversation.js";
-import {blockText, type CopyAction, outputText} from "./copy.js";
+import {
+  type CopyAction,
+  type OutputBlock,
+  outputText,
+  resultText,
+} from "./copy.js";
 import {failureLine, observedStart} from "./native.js";
 
 // Pi exports the extension factory but not the renderer pair. Capture its
@@ -245,7 +250,7 @@ type Fields = {
   };
   isPartial: boolean;
   result?: {
-    content: {text?: string}[];
+    content: OutputBlock[];
     details?: unknown;
     nestedCalls?: unknown;
     durationMs?: number;
@@ -269,11 +274,12 @@ function verified(
   );
 }
 
-function scriptOutput(blocks: {text?: string}[]) {
+function scriptOutput(blocks: OutputBlock[]) {
   const header =
     /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/u;
-  const start = header.test(blocks[0]?.text ?? "") ? 1 : 0;
-  return blocks.slice(start).map(blockText).join("\n");
+  const first = blocks[0];
+  const start = first?.type === "text" && header.test(first.text ?? "") ? 1 : 0;
+  return resultText(blocks.slice(start));
 }
 
 function callsSection(
@@ -317,6 +323,7 @@ export function codemode(
   code: unknown,
   state: Call["state"],
   fields: Fields,
+  images?: ResultImages,
 ): Call | undefined {
   const {toolDefinition, result, isPartial} = fields;
   if (!verified(toolDefinition, code)) return;
@@ -339,6 +346,7 @@ export function codemode(
     : [script, response].filter((action) => action.text);
   return {
     verb: "Codemode",
+    images,
     nestedFailures: failures,
     nestedFiles,
     card,
@@ -362,17 +370,18 @@ export function codemode(
         });
       }
       if (calls.length > 0) rows.push(callsSection(card, calls, failures));
-      if (output)
+      if (output || images)
         rows.push({
           verb: "Section",
           label: "Output",
+          images,
           target: details?.fullOutputPath
             ? `Excerpt · Full output: ${details.fullOutputPath}`
             : "",
           card: key(card, "output"),
           state: "done",
-          actions: isPartial ? [] : [response],
-          detail: textBody(output),
+          actions: isPartial || !output ? [] : [response],
+          detail: output ? textBody(output) : undefined,
         });
       return rows;
     },

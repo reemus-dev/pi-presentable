@@ -4,6 +4,7 @@ import {
   VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {identifyCodemode} from "./codemode.js";
+import {imageRecords} from "./image-records.js";
 import {mount, SUPPORTED_PI} from "./transcript.js";
 
 export default function presentable(pi: ExtensionAPI) {
@@ -11,6 +12,7 @@ export default function presentable(pi: ExtensionAPI) {
   let enabled = false;
   let showWork = true;
   let view: ReturnType<typeof mount>;
+  let images: ReturnType<typeof imageRecords>;
   let warned = false;
   pi.registerFlag("presentable-activity", {
     type: "boolean",
@@ -47,6 +49,8 @@ export default function presentable(pi: ExtensionAPI) {
           view = mount({
             tui,
             theme,
+            records: images.records,
+            imageSettings: () => pi.getSettings().terminal,
             builtins: () =>
               new Set(
                 pi
@@ -80,6 +84,7 @@ export default function presentable(pi: ExtensionAPI) {
           invalidate: attach,
           dispose() {
             unsubscribe?.();
+            images.end();
             view?.restore();
             view = undefined;
             enabled = false;
@@ -96,7 +101,14 @@ export default function presentable(pi: ExtensionAPI) {
   });
   pi.on("ui_prompt_start", () => view?.prompt(true));
   pi.on("ui_prompt_end", () => view?.prompt(false));
+  pi.on("message_start", ({message}) => {
+    if (view && message.role === "user") images.start(view.chat, message);
+  });
+  pi.on("message_end", ({message}) => {
+    if (view) images.end(message.role === "user" ? view.chat : undefined);
+  });
   pi.on("session_start", (_event, ctx) => {
+    images = imageRecords(ctx.sessionManager);
     showWork = pi.getFlag("presentable-activity") !== true;
     enable(ctx);
   });

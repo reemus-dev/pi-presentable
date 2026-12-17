@@ -7,7 +7,8 @@ import {
   backgroundAnsi,
   type Component,
   compositeTuiLine,
-  type Container,
+  Container,
+  getCapabilities,
   replaceControlCharacters,
   type ScrollView,
   sliceByColumn,
@@ -21,7 +22,8 @@ import {type Body, type Call, changedFileCount} from "./activity.js";
 import {type Activity, groupTitle} from "./conversation.js";
 import {buttonWidth, type CopyArea} from "./copy.js";
 import {Folds, type Header} from "./folds.js";
-import {readingInset} from "./messages.js";
+import type {ImageArea, ImagePreviews} from "./images.js";
+import {validImages} from "./native.js";
 import type {Span} from "./selection.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
@@ -185,6 +187,7 @@ export type ActivityLayout = {
     {
       card: Component;
       copy?: CopyArea;
+      images?: ImageArea;
       parentIndex?: number;
       marker: number;
       bodyRows: number;
@@ -194,12 +197,6 @@ export type ActivityLayout = {
   >;
   spans: (Span & {owner: Component})[];
 };
-type Hover = Header | {kind: "attachment"; card: Component};
-
-function headerKind(kind: Hover["kind"]) {
-  return kind === "attachment" ? "call" : kind;
-}
-
 type FoldedRow = {
   inputs: readonly unknown[];
   row: {
@@ -212,8 +209,12 @@ type FoldedRow = {
 };
 
 export class ActivityState {
+  readonly previews: ImagePreviews;
+  constructor(previews: ImagePreviews) {
+    this.previews = previews;
+  }
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
-  hover: Hover | {kind: "guide"; target: Header} | undefined;
+  hover: Header | {kind: "guide"; target: Header} | undefined;
   prompt = false;
   readonly folds = new Folds();
   readonly expandedHere = new WeakSet<Component>();
@@ -302,25 +303,12 @@ export function paintHover(
   const hover = state.hover;
   if (!hover || hover.kind === "guide") return;
   const {scrollTop: top, viewportHeight: height} = viewport;
-  const {card} = hover;
-  const kind = headerKind(hover.kind);
+  const {card, kind} = hover;
   const index = stops.findIndex(
     (stop) => stop.card === card && stop.kind === kind,
   );
   const stop = stops[index];
   if (!stop) return;
-  if (hover.kind === "attachment") {
-    const y = stop.row - top;
-    const line = screen[y];
-    if (!line || y >= height || stop.marker === undefined) return;
-    const arrow = stripTerminalSequences(sliceByColumn(line, stop.marker, 1));
-    const caret = theme.style(arrow, {
-      fg: "accent",
-      bg: surfaces(theme).user.bg,
-    });
-    screen[y] = compositeTuiLine(line, caret, stop.marker, 1, width);
-    return;
-  }
   const start = stop.row - top;
   const {hover: bg, expanded} = surfaces(theme);
   const expandedAnsi = backgroundAnsi(expanded, theme.getColorMode());
@@ -428,7 +416,7 @@ function callRow(
 }
 
 function hasDetail(call: Call) {
-  return "view" in call || !!call.detail || !!call.children;
+  return "view" in call || !!call.detail || !!call.children || !!call.images;
 }
 
 function failurePreview(call: Call, expanded: boolean) {
@@ -469,7 +457,7 @@ function activityMouse(
   state: ActivityState,
   expandAll: boolean,
   results: ResultArea[],
-  hit: (event: TuiMouseEvent) => Hover | undefined,
+  hit: (event: TuiMouseEvent) => Header | undefined,
 ): NonNullable<Component["handleMouse"]> {
   function forward(event: TuiMouseEvent, body: ResultArea) {
     if (event.x >= body.left + body.width) return;
@@ -506,79 +494,8 @@ function activityMouse(
       return {handled: true, render: false};
     }
     if (event.button !== "left") return;
-    state.toggle({kind: headerKind(kind), card});
+    state.toggle(target);
     return {handled: true, render: true};
-  };
-}
-
-function attachmentPreview(
-  call: Call,
-  label: string,
-  state: ActivityState,
-  expandAll: boolean,
-  theme: Theme,
-  layout: ActivityLayout,
-  focus?: Header,
-): Component {
-  const {card} = call;
-  const results: ResultArea[] = [];
-  const focused = focus?.kind === "call" && focus.card === card;
-  return {
-    invalidate() {},
-    render(width) {
-      const expanded = expandAll || state.folds.isOpen({kind: "call", card});
-      const body =
-        "view" in call ? call.view(expanded, state.expandedHere) : call;
-      const detail = expanded
-        ? body.detail?.(width, state.expandedHere)
-        : undefined;
-      const left = readingInset(width);
-      const bg = surfaces(theme).user.bg;
-      const arrow = theme.style(expanded ? "▾" : "▸", {
-        fg: "muted",
-        inverse: focused,
-      });
-      const text =
-        " ".repeat(left - 2) + arrow + " " + theme.fg("muted", label);
-      const lines = [fill(theme, truncateToWidth(text, width), width, bg)];
-      layout.spans = [{owner: card, at: 0, height: 1, left, kind: "header"}];
-      results.length = 0;
-      if (detail) {
-        // Preserve the renderer's own coordinates and inline image sequences.
-        lines.push(...detail.rows);
-        layout.spans.push({
-          owner: card,
-          at: 1,
-          height: detail.rows.length,
-          left: 0,
-        });
-        if (detail.content)
-          results.push({
-            card,
-            at: 1,
-            end: lines.length,
-            left: 0,
-            width,
-            content: detail.content,
-          });
-      }
-      layout.headers.set(0, {
-        card,
-        marker: left - 2,
-        expandable: true,
-        bodyRows: lines.length - 1,
-        copy: detail?.action
-          ? {actions: [detail.action], end: width - 2}
-          : undefined,
-      });
-      lines.push(fill(theme, "", width, bg));
-      return lines;
-    },
-    handleMouse: activityMouse(state, expandAll, results, ({x, y}) => {
-      const row = layout.headers.get(y);
-      if (row && x >= row.marker && x < row.marker + 2 + visibleWidth(label))
-        return {card, kind: "attachment"};
-    }),
   };
 }
 
@@ -596,16 +513,6 @@ export function activity(
   const {headers, spans} = layout;
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
-  if (head.attachment && head.label)
-    return attachmentPreview(
-      head,
-      head.label,
-      state,
-      expandAll,
-      theme,
-      layout,
-      focus,
-    );
   const tools = calls.filter((call) => call.verb !== "Notice");
   let group: Header | undefined;
   if (work) group = {kind: "work", card: work};
@@ -700,7 +607,7 @@ export function activity(
     const start = lines.length;
     if (detail && detail.rows.length > 0)
       append(detail.rows, detail.gutter, detail.source);
-    else if (render && !fullTarget) {
+    else if (render && !fullTarget && !call.images) {
       const waiting = call.state === "queued" || call.state === "running";
       append([theme.fg("muted", waiting ? "Waiting…" : "No output")], 0);
     }
@@ -716,6 +623,39 @@ export function activity(
     return detail?.action;
   }
 
+  function appendImages(
+    lines: string[],
+    call: Call,
+    row: number,
+    indent: number,
+    expanded: boolean,
+  ) {
+    if (!call.images || (call.verb === "Codemode" && expanded)) return;
+    const settings = validImages(call.images);
+    if (!settings) return;
+    const left = indent + 2;
+    const area = state.previews.layout(
+      call.images.blocks,
+      left,
+      width - left - 2,
+      lines.length - row,
+      expanded,
+      theme,
+      settings,
+    );
+    if (
+      expanded &&
+      area.strips.length === 0 &&
+      call.images.nativeFallback &&
+      (!settings.showImages || !getCapabilities().images)
+    )
+      return;
+    for (const line of area.rows) lines.push(" ".repeat(left) + line);
+    if (!expanded && call.compact)
+      appendResult(lines, call, call.compact, indent);
+    return area;
+  }
+
   function appendCall(
     lines: string[],
     call: Call,
@@ -724,9 +664,29 @@ export function activity(
     parentIndex?: number,
   ) {
     const {card} = call;
+    // Moving the strip into Codemode's Output should not require opening
+    // a second fold just to see the larger images.
+    if (call.verb === "Section" && call.images) state.folds.openByDefault(card);
     const requested = expandAll || state.folds.isOpen({kind: "call", card});
     const body =
       "view" in call ? call.view(requested, state.expandedHere) : call;
+    if (!body) {
+      // Expansion changed the renderer's structure. Preserve the whole
+      // native card immediately, including its original mouse coordinates.
+      const at = lines.length;
+      for (const line of card.render(width)) lines.push(line);
+      spans.push({owner: card, at, left: 0, height: lines.length - at});
+      if (card instanceof Container)
+        results.push({
+          card,
+          at,
+          end: lines.length,
+          left: 0,
+          width,
+          content: card,
+        });
+      return;
+    }
     const {header, left, glyph, full, expandable} = callRow(
       theme,
       state,
@@ -762,9 +722,11 @@ export function activity(
       const extra = appendResult(lines, call, render, indent, input);
       if (extra) actions.push(extra);
     }
+    const images = appendImages(lines, call, row, indent, expanded);
     const copy = actions.length > 0 ? {actions, end: left} : undefined;
     const metadata = {
       card,
+      images,
       expandable,
       copy,
       marker: indent,
@@ -782,7 +744,7 @@ export function activity(
     }
   }
 
-  function hit({x, y}: TuiMouseEvent): Hover | undefined {
+  function hit({x, y}: TuiMouseEvent): Header | undefined {
     if (x < base || x >= width) return;
     if (y === layout.heading?.row) return group;
     const row = headers.get(y);

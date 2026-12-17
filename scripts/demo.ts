@@ -15,6 +15,7 @@ import {
   fauxAssistantMessage,
   fauxText,
   fauxToolCall,
+  type ImageContent,
   type ToolCall,
   type ToolResultMessage,
 } from "@earendil-works/pi-ai";
@@ -23,6 +24,7 @@ import {
   createEditTool,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import {PhotonImage} from "@silvia-odwyer/photon-node";
 
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   throw new Error("Run the demo in an interactive terminal.");
@@ -74,10 +76,10 @@ writeFileSync(
 );
 
 const history = SessionManager.open(session, home, home);
-function ask(text: string) {
+function ask(text: string, ...images: ImageContent[]) {
   history.appendMessage({
     role: "user",
-    content: [fauxText(text)],
+    content: [fauxText(text), ...images],
     timestamp: Date.now(),
   });
 }
@@ -105,6 +107,99 @@ function recordResult(
     isError: false,
     ...result,
   });
+}
+
+function printImage(
+  width: number,
+  height: number,
+  color: (x: number, y: number) => number,
+): ImageContent {
+  const pixels = new Uint8Array(width * height * 4);
+  const rgba = new DataView(pixels.buffer);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      rgba.setUint32((y * width + x) * 4, color(x, y) * 256 + 255);
+    }
+  }
+  const image = new PhotonImage(pixels, width, height);
+  try {
+    return {
+      type: "image",
+      mimeType: "image/png",
+      data: Buffer.from(image.get_bytes()).toString("base64"),
+    };
+  } finally {
+    image.free();
+  }
+}
+
+function coastline(x: number, y: number) {
+  if (y >= 62) return 0x123658;
+  return Math.hypot(x - 170, y - 50) < 34 ? 0xffef91 : 0xf35b45;
+}
+
+function seedPrintReview() {
+  const coast = printImage(240, 96, coastline);
+  const pine = printImage(96, 144, (x, y) => {
+    const center = Math.abs(x - 48);
+    if (center < 6 && y > 100) return 0x613526;
+    return y < 116 && center < (y - 12) * 0.4 ? 0x064b40 : 0xffd660;
+  });
+  const peaks = printImage(128, 128, (x, y) => {
+    const ridge = Math.min(18 + Math.abs(x - 48) * 1.5, 48 + Math.abs(x - 98));
+    if (y < ridge) return 0x65d9ff;
+    return y < 48 ? 0xffffff : 0x392774;
+  });
+  ask(
+    "Do the catalog thumbnails match these prints in order? Check the coast, pine and peaks on desktop and the coast on mobile.",
+    coast,
+    pine,
+    peaks,
+  );
+  const desktop = Object.entries({coast, pine, peaks}).map(([name, image]) => ({
+    call: fauxToolCall("read", {path: `desktop/${name}.png`}),
+    image,
+  }));
+  work(
+    "I’ll compare the desktop exports first.",
+    ...desktop.map(({call}) => call),
+  );
+  for (const {call, image} of desktop) {
+    recordResult(call, {
+      content: [fauxText("Read image file [image/png]"), image],
+    });
+  }
+
+  const path = "mobile/coast.png";
+  const script = fauxToolCall("codemode", {
+    code: `image(await tools.read({path: "${path}"}))`,
+  });
+  work(
+    "The desktop prints match. I’ll check the square crop on mobile.",
+    script,
+  );
+  const read = {
+    id: `${script.id}/1`,
+    name: "read",
+    status: "ok",
+    durationMs: 12,
+  } as const;
+  recordResult(script, {
+    durationMs: 20,
+    nestedCalls: {calls: [{...read, arguments: {path}}], complete: true},
+    details: {
+      calls: [{...read, args: JSON.stringify({path})}],
+    } satisfies CodemodeToolDetails,
+    content: [
+      fauxText("Script completed\nWall time 0.020 seconds\nOutput:\n"),
+      printImage(96, 96, (x, y) => coastline(x + 72, y)),
+    ],
+  });
+  history.appendMessage(
+    fauxAssistantMessage(
+      "**Desktop matches in order.** The mobile crop cuts off more than half the sun. Shift the crop right to center it on the sun.",
+    ),
+  );
 }
 
 async function seedHistory() {
@@ -240,6 +335,8 @@ for (const path of paths) {
 | 504 → 401 | Stops at the timeout | One retry | Original sign-in challenge and headers |
 | 429 | Panel shows cooldown | No change | Retry-After from the first response |`),
   );
+
+  seedPrintReview();
 
   ask(`<skill name="retry-baseline" location="/demo/retry-baseline/SKILL.md">
 ## Establish the baseline

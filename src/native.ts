@@ -9,6 +9,7 @@ import {
   Box,
   type Component,
   Container,
+  getCapabilities,
   Image,
   Markdown,
   MouseRegion,
@@ -18,9 +19,9 @@ import {
   Text,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import type {Body, Call} from "./activity.js";
+import type {Body, Call, ResultImages} from "./activity.js";
 import type {CopyAction} from "./copy.js";
-import {markdownAction, type Prose} from "./messages.js";
+import {markdownAction} from "./messages.js";
 import type {CardFields} from "./projection.js";
 import {questionReceipt} from "./questions.js";
 
@@ -111,10 +112,80 @@ function plainBox(component: Component | undefined): component is Box {
   );
 }
 
+// A renderer's own preview may be wrapped in a button or nested layout.
+// Leave the entire card native rather than moving or hiding that preview.
+function hasImage(parts: readonly Component[], depth = 0): boolean {
+  if (depth > 16) return true;
+  return parts.some((part) => {
+    if (part instanceof Image) return true;
+    if (part instanceof Container || part instanceof Box)
+      return hasImage(part.children, depth + 1);
+    if (part instanceof MouseRegion) {
+      const child: unknown = part["child"];
+      return !Child.Check(child) || hasImage([child], depth + 1);
+    }
+    return false;
+  });
+}
+
+const ImageShell = Compile(
+  Type.Object({
+    showImages: Type.Boolean(),
+    imageWidthCells: Type.Number({minimum: 1}),
+    hideComponent: Type.Literal(false),
+    imageSources: Type.Array(
+      Type.Object({
+        data: Type.String(),
+        mimeType: Type.String(),
+        widthCells: Type.Number(),
+      }),
+    ),
+    imageComponents: Type.Array(Type.Unknown()),
+    imageSpacers: Type.Array(Type.Unknown()),
+  }),
+);
+
+// Pi owns the suffix after the renderer. Do not consume a custom component
+// just because it too happens to be an Image or Spacer.
+export function validImages({card, blocks}: ResultImages) {
+  const shell: unknown = card;
+  if (!ImageShell.Check(shell)) return;
+  const {
+    imageSources: sources,
+    imageComponents: components,
+    imageSpacers: spacers,
+    showImages,
+    imageWidthCells,
+  } = shell;
+  const count = showImages && getCapabilities().images ? blocks.length : 0;
+  if (
+    sources.length !== count ||
+    components.length !== count ||
+    spacers.length !== count ||
+    card.children.length !== 2 + count * 2 ||
+    !(card.children[0] instanceof Spacer)
+  )
+    return;
+  const valid = sources.every((source, i) => {
+    const block = blocks[i];
+    return (
+      block &&
+      source.data === block.data &&
+      source.mimeType === block.mimeType &&
+      source.widthCells === imageWidthCells &&
+      spacers[i] instanceof Spacer &&
+      components[i] instanceof Image &&
+      card.children[2 + 2 * i] === spacers[i] &&
+      card.children[3 + 2 * i] === components[i]
+    );
+  });
+  if (valid) return {showImages, imageWidthCells};
+}
+
 // Bypass only Pi's outer click-to-toggle regions. A MouseRegion installed by
 // the extension is a real control and stays in the measured body.
-function toolParts(card: ToolExecutionComponent) {
-  if (card.children.length !== 2) return;
+function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
+  if (images ? !validImages(images) : card.children.length !== 2) return;
   const shell = card.children[1];
   if (shell === card["contentTextRegion"]) {
     const fallback: unknown = card["contentText"];
@@ -382,35 +453,7 @@ function noticeStatus(name: string, metadata: object, summary: string) {
   } as const;
 }
 
-const PasterPreview = Compile(
-  Type.Object({
-    customType: Type.Literal("paster-preview"),
-    details: Type.Object({
-      placeholders: Type.Array(
-        Type.String({pattern: "^\\[#image [0-9]+\\]$"}),
-        {minItems: 1},
-      ),
-    }),
-  }),
-);
-
-// Queued previews can arrive separately. Match references only on the
-// adjacent request, never search backwards or reconstruct the images.
-function attachedImages(metadata: unknown, prior?: Prose) {
-  if (prior?.role !== "user" || !PasterPreview.Check(metadata)) return;
-  const text: unknown = prior.markdown["text"];
-  const {placeholders} = metadata.details;
-  if (
-    typeof text !== "string" ||
-    !placeholders.every((key) => text.includes(key))
-  )
-    return;
-  return placeholders.length === 1
-    ? "1 attached image"
-    : `${placeholders.length} attached images`;
-}
-
-export function notice(component: Component, prior?: Prose): Call | undefined {
+export function notice(component: Component): Call | undefined {
   if (
     !(component instanceof Container) ||
     component.children.length !== 2 ||
@@ -421,27 +464,18 @@ export function notice(component: Component, prior?: Prose): Call | undefined {
   if (!message && !Entry.Check(component)) return;
   const metadata: unknown = message ? component["message"] : component.entry;
   if (!NoticeMetadata.Check(metadata)) return;
-  const attachment = message ? attachedImages(metadata, prior) : undefined;
-  // Reopened previews can have only Pi's fallback box. Leave other missing,
-  // declining or throwing renderers entirely native.
-  if (
-    message &&
-    !attachment &&
-    component["customComponent"] !== component.children[1]
-  )
-    return;
+  if (message && component["customComponent"] !== component.children[1]) return;
   const name = plain(metadata.customType)?.trim();
   if (!name) return;
   const parts = noticeParts(component);
-  if (parts.some((part) => part instanceof Image)) return;
+  if (hasImage(parts)) return;
   const label = readable(name);
   const names = [name, label];
-  const summary = attachment ? "" : compose(parts, names, false).target;
+  const summary = compose(parts, names, false).target;
   const {failed, ...status} = noticeStatus(name, metadata, summary);
   return {
     card: component,
-    label: attachment ?? label,
-    attachment: !!attachment,
+    label,
     ...status,
     verb: "Notice",
     state: failed ? "failed" : "done",
@@ -454,7 +488,6 @@ export function notice(component: Component, prior?: Prose): Call | undefined {
         component.setExpanded(false);
       if (open && !component.children[1] && expandedHere.delete(component))
         component.setExpanded(false);
-      if (attachment) return compose(component.children.slice(1), [], open);
       const current = noticeParts(component);
       const report =
         name === "filehooks" ? hookReport(summary, current) : undefined;
@@ -475,12 +508,16 @@ export function notice(component: Component, prior?: Prose): Call | undefined {
 // A renderer may only supply a compact body. Retry expansion after the
 // result changes or the reader closes it, not on every unrelated paint.
 const compactOnly = new WeakMap<ToolExecutionComponent, object>();
+// A renderer can introduce its own image only when opened. Leave both
+// states to Pi for the lifetime of that result once we have observed it.
+const opaque = new WeakMap<ToolExecutionComponent, object>();
 
 export function nativeCall(
   card: ToolExecutionComponent,
   name: string,
   state: Call["state"],
   definition: CardFields["toolDefinition"],
+  images?: ResultImages,
 ): Call | undefined {
   const tool = plain(name)?.trim() ?? "";
   const rawLabel = plain(definition?.label ?? "")?.trim() || tool || "Tool";
@@ -498,8 +535,8 @@ export function nativeCall(
       card["resultRendererComponent"] === undefined
     )
       return;
-    const layout = toolParts(card);
-    if (!layout || layout.parts.some((part) => part instanceof Image)) return;
+    const layout = toolParts(card, images);
+    if (!layout || hasImage(layout.parts)) return;
     const receipt =
       tool === "ask_user_question" &&
       rawLabel === "Ask User Question" &&
@@ -522,12 +559,14 @@ export function nativeCall(
       };
     return body;
   }
+  if (opaque.has(card) && opaque.get(card) === card["result"]) return;
   const compact = currentParts();
   if (!compact) return;
   return {
     card,
     state,
     verb: "Tool",
+    images,
     label: compact.receipt ? "Question" : label,
     note: compact.receipt?.note,
     view(open, expandedHere) {
@@ -556,7 +595,12 @@ export function nativeCall(
           return {target: "", actions: []};
       }
       const parts = refresh ? currentParts() : compact;
-      if (!parts) return {target: "", actions: []};
+      if (!parts) {
+        if (typeof result === "object" && result !== null)
+          opaque.set(card, result);
+        expandedHere.delete(card);
+        return;
+      }
       const body = display(parts, open);
       if (!open || !body.detail) return body;
       const render = body.detail;

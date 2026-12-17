@@ -10,6 +10,8 @@ import {
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
+import type {ImageRecords} from "./image-records.js";
+import {ImagePreviews, type ImageSettings} from "./images.js";
 import {conversationMarkers} from "./markers.js";
 import {restoreExpansion} from "./native.js";
 import {currentEditor, navigation} from "./navigation.js";
@@ -39,6 +41,8 @@ function diagnostic(error: unknown) {
 type Host = {
   tui: TUI;
   theme: Theme;
+  records?: ImageRecords;
+  imageSettings?: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
@@ -74,6 +78,8 @@ function inspectHost(tui: TUI) {
 export function mount({
   tui,
   theme,
+  records,
+  imageSettings,
   builtins,
   expandAll,
   failed,
@@ -90,7 +96,16 @@ export function mount({
     queueMicrotask(() => failed(diagnostic(error)));
     restore();
   }
-  const state = new ActivityState();
+  const previews = new ImagePreviews(
+    (reflow) => {
+      if (tui.mode !== "fullscreen") return;
+      if (reflow) tui.requestRender();
+      else tui["requestViewRender"]();
+    },
+    records,
+    imageSettings,
+  );
+  const state = new ActivityState(previews);
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
   let all = false;
@@ -231,6 +246,7 @@ export function mount({
       document.children[2] = chat;
     }
     markers.dismiss();
+    previews.dispose();
     dock.restore();
     releaseFocus([]);
     releaseCards();
@@ -252,8 +268,12 @@ export function mount({
             tui["requestViewRender"]();
           return guide;
         }
-        const pointer = nav.pointer(event);
-        if (event.type === "release" && pointer?.handled) return pointer;
+        const pointer = nav.pointer(event, all);
+        if (
+          (event.type === "release" || event.type === "click") &&
+          pointer?.handled
+        )
+          return pointer;
         const local = current === view ? away.mouse(event) : event;
         const result = local && current.handleMouse(local);
         if (event.type === "move") {
@@ -284,10 +304,11 @@ export function mount({
           frame = {rows, stops: [], spans: [], width};
           return rows;
         }
+        previews.beginFrame(dock.active());
         all = search(nav.stops) || expandAll();
         if (all) state.hover = undefined;
         const visible = exchanges(
-          project(chat.children, builtins(), theme),
+          project(chat.children, builtins(), theme, records),
           showWork ? state.folds : undefined,
           all,
         );
@@ -305,6 +326,7 @@ export function mount({
   };
   document.children[2] = wrapper;
   return {
+    chat,
     get mode() {
       if (disposed || tui.mode !== "fullscreen") return "native";
       return showWork ? "conversation" : "activity";

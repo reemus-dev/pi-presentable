@@ -137,7 +137,7 @@ function foldExchange(
   if (!calls) return;
   const heading = {work, calls};
   if (all || folds.isOpen({kind: "work", card: work})) {
-    // Leading notices, including attachment previews, stay with the request.
+    // Leading notices stay with the request.
     let at = start + 1;
     while (standalone(groups[at])) at++;
     groups.splice(at, 0, heading);

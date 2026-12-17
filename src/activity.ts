@@ -1,6 +1,14 @@
+import type {ImageContent} from "@earendil-works/pi-ai";
+import type {ToolExecutionComponent} from "@earendil-works/pi-coding-agent";
 import type {Component, Container} from "@earendil-works/pi-tui";
 import type {Activity} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
+
+export type ResultImages = {
+  card: ToolExecutionComponent;
+  blocks: readonly ImageContent[];
+  nativeFallback: boolean;
+};
 
 export type Body = {
   target: string;
@@ -28,9 +36,18 @@ export type Call = Activity & {
   nested?: boolean;
   nestedFiles?: readonly string[];
   note?: string;
-  attachment?: boolean;
+  images?: ResultImages;
+  compact?: Body["detail"];
   children?: () => Call[];
-} & (Body | {view: (open: boolean, expandedHere: WeakSet<Component>) => Body});
+} & (
+    | Body
+    | {
+        view: (
+          open: boolean,
+          expandedHere: WeakSet<Component>,
+        ) => Body | undefined;
+      }
+  );
 
 export function writtenLines(content: string) {
   if (content === "") return "empty file";

@@ -2,6 +2,7 @@ import type {Component} from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
 import type {CopyArea} from "./copy.js";
 import type {Header} from "./folds.js";
+import type {ImageArea} from "./images.js";
 
 // A group's first card also owns the first call. Keep their stops distinct.
 type Target =
@@ -19,6 +20,7 @@ export type Stop = Target & {
   guideRows?: number;
   guideGaps?: {start: number; end: number}[];
   expandable?: boolean;
+  images?: ImageArea;
   copy?: CopyArea;
 };
 

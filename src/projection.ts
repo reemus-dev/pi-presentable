@@ -19,8 +19,9 @@ import {proseRole} from "./conversation.js";
 import {outputText} from "./copy.js";
 import {timelineEvent} from "./events.js";
 import {type Item, ThinkingBox} from "./history.js";
+import type {ImageRecords} from "./image-records.js";
 import type {Prose} from "./messages.js";
-import {nativeCall, notice, observedStart} from "./native.js";
+import {nativeCall, notice, observedStart, validImages} from "./native.js";
 import {changeCache, stockCall} from "./stock.js";
 
 const padding = Type.Integer({minimum: 0});
@@ -61,6 +62,18 @@ const Assistant = Compile(
       ),
     }),
   }),
+);
+const ImageResult = Compile(
+  Type.Array(
+    Type.Union([
+      Type.Object({type: Type.Literal("text"), text: Type.String()}),
+      Type.Object({
+        type: Type.Literal("image"),
+        mimeType: Type.String({minLength: 1}),
+        data: Type.String(),
+      }),
+    ]),
+  ),
 );
 const Card = Compile(
   Type.Object({
@@ -110,8 +123,9 @@ function callState(fields: CardFields, stop: StopReason) {
   const [only] = fields.result.content;
   if (
     fields.result.content.length === 1 &&
-    (only?.text === "Operation aborted" ||
-      only?.text === "The operation was aborted")
+    only?.type === "text" &&
+    (only.text === "Operation aborted" ||
+      only.text === "The operation was aborted")
   )
     return "cancelled";
   return "failed";
@@ -123,6 +137,7 @@ function callItem(
   stop: StopReason,
   builtins: ReadonlySet<string>,
   theme: Theme,
+  records?: ImageRecords,
 ): Item | undefined {
   if (!(sibling instanceof ToolExecutionComponent)) {
     return;
@@ -134,15 +149,40 @@ function callItem(
   if (fields.toolCallId !== part.id || fields.toolName !== part.name) {
     return;
   }
-  if (fields.result?.content.some((block) => block.type !== "text")) {
-    return {other: sibling};
+  let images;
+  const content = fields.result?.content;
+  if (content?.some((block) => block.type !== "text")) {
+    if (
+      fields.isPartial ||
+      !ImageResult.Check(content) ||
+      !records?.matchesResult(
+        part.id,
+        part.name,
+        content,
+        fields.result?.isError === true,
+        fields.result?.details,
+      )
+    )
+      return {other: sibling};
+    images = {
+      card: sibling,
+      blocks: content.filter((block) => block.type === "image"),
+      nativeFallback: fields.toolDefinition?.renderResult === undefined,
+    };
+    if (!validImages(images)) return {other: sibling};
   }
   const state = callState(fields, stop);
   if (builtins.has(part.name)) {
-    const call = stockCall(part, sibling, fields, state, theme);
+    const call = stockCall(part, sibling, fields, state, theme, images);
     if (call) return {call};
   }
-  const call = nativeCall(sibling, part.name, state, fields.toolDefinition);
+  const call = nativeCall(
+    sibling,
+    part.name,
+    state,
+    fields.toolDefinition,
+    images,
+  );
   return call
     ? {call: {...call, durationMs: fields.result?.durationMs}}
     : {other: sibling};
@@ -194,6 +234,7 @@ function assistantItems(
   start: number,
   builtins: ReadonlySet<string>,
   theme: Theme,
+  records?: ImageRecords,
 ) {
   const parts = assistantContent(assistant, theme);
   if (!parts) return;
@@ -217,7 +258,14 @@ function assistantItems(
       items.push({other: spacer}, {other: text});
       next += 2;
     }
-    const item = callItem(part, siblings[next++], stopReason, builtins, theme);
+    const item = callItem(
+      part,
+      siblings[next++],
+      stopReason,
+      builtins,
+      theme,
+      records,
+    );
     if (!item) return false;
     ids.add(part.id);
     if ("call" in item && item.call.state === "running")
@@ -315,6 +363,7 @@ function settledBatch(
       !(card instanceof ToolExecutionComponent) ||
       "view" in item.call ||
       item.call.children ||
+      item.call.images ||
       card["isPartial"] !== false ||
       card["result"] === undefined
     )
@@ -396,6 +445,7 @@ export function project(
   children: readonly Component[],
   builtins: ReadonlySet<string>,
   theme: Theme,
+  records?: ImageRecords,
 ): Item[] {
   const items: Item[] = [];
   for (let index = 0; index < children.length; index++) {
@@ -406,7 +456,14 @@ export function project(
     if (child instanceof AssistantMessageComponent) {
       let batch = settled.get(child)?.(children, index + 1, builtins, theme);
       if (!batch) {
-        batch = assistantItems(child, children, index + 1, builtins, theme);
+        batch = assistantItems(
+          child,
+          children,
+          index + 1,
+          builtins,
+          theme,
+          records,
+        );
         const reuse = batch && settledBatch(child, batch, theme);
         if (reuse) settled.set(child, reuse);
         else settled.delete(child);
@@ -446,7 +503,7 @@ export function project(
         },
       });
     } else {
-      const entry = timelineEvent(child) ?? notice(child, panel(items.at(-1)));
+      const entry = timelineEvent(child) ?? notice(child);
       items.push({other: entry ? {notice: entry} : child});
     }
   }

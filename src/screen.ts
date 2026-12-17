@@ -38,7 +38,11 @@ export function selectedMarkers(
     if (row > end.row || y >= view.viewportHeight) break;
     const line = screen[y];
     if (!line) continue;
-    if (stop.kind === "message" && stop.marker === undefined) continue;
+    if (
+      stop.kind === "images" ||
+      (stop.kind === "message" && stop.marker === undefined)
+    )
+      continue;
     const left = stop.marker ?? 0;
     const right = left + {message: 1, work: 2, group: 2, call: 3}[stop.kind];
     const from = row === start.row ? Math.max(left, start.col) : left;

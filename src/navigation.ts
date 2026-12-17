@@ -14,6 +14,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import {copyControls} from "./copy.js";
+import {actionCount, imageChoice, imageControls} from "./image-controls.js";
 import type {ActivityState} from "./presentation.js";
 import {isTurn, locate, type Stop, type Turn} from "./stops.js";
 
@@ -166,11 +167,15 @@ function actionHint(
   all: boolean,
 ) {
   if (!focus) return " Esc edit";
+  const image = imageChoice(focus, choice);
+  const cycle = actionCount(focus) > 1;
+  if (image)
+    return ` ${image.label}${cycle ? "  Tab next" : ""}${all || focus.expandable === false ? "" : "  Enter toggle"}  Esc edit`;
   const actions = focus.copy?.actions;
   const action = actions?.[choice];
   if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
   if (actions && action)
-    return inspectionHint(focus, action.label, actions.length > 1, room);
+    return inspectionHint(focus, action.label, cycle, room);
   const keys = " Esc edit  ↑↓ move";
   if (focus.kind === "message") return keys + "  Enter top";
   return all || focus.expandable === false
@@ -186,6 +191,7 @@ export function navigation(
   dock: {active: () => boolean; copy: (text: string) => void},
 ) {
   const controls = copyControls(tui, view, dock.copy);
+  const images = imageControls(tui, view, state);
   let choice = 0;
   let stops: Stop[] = [];
   let focus: Stop | undefined;
@@ -196,7 +202,10 @@ export function navigation(
 
   function readingRow(stop: Stop) {
     const offset =
-      stop === focus ? stop.copy?.actions[choice]?.offset : undefined;
+      stop === focus
+        ? (stop.copy?.actions[choice]?.offset ??
+          imageChoice(stop, choice)?.offset)
+        : undefined;
     return stop.row + (offset ?? 0);
   }
 
@@ -207,6 +216,7 @@ export function navigation(
 
   function select(stop?: Stop, action = 0) {
     controls.clear();
+    images.clear();
     choice = action;
     focus = stop;
     inspecting = !!stop;
@@ -282,11 +292,12 @@ export function navigation(
     if (isKeyRepeat(data)) return true;
     const actions = focus?.copy?.actions;
     const action = actions?.[choice];
-    if (!focus || !dock.active() || !actions || !action) {
+    if (focus && !reveal && !visible(focus)) select(focus, choice);
+    else if (focus && cycle && actionCount(focus) > 0) {
+      select(focus, (choice + 1) % actionCount(focus));
+    } else if (!focus || !dock.active() || !action) {
       tui.flash("No copy action on this row");
-    } else if (!reveal && !visible(focus)) select(focus, choice);
-    else if (cycle) select(focus, (choice + 1) % actions.length);
-    else {
+    } else {
       if (controls.clear()) tui.requestRender();
       dock.copy(action.text);
     }
@@ -344,7 +355,7 @@ export function navigation(
   function show(stop: Stop, height: number, top: number, changed: boolean) {
     const next = stops[stops.indexOf(stop) + 1];
     const room = Math.max(0, view.viewportHeight - 2);
-    const row = readingRow(stop);
+    const row = changed ? stop.row : readingRow(stop);
     const preview =
       stop.kind === "message" ? Math.max(0, room - 1) : Math.floor(room / 3);
     const below = Math.min(
@@ -362,7 +373,7 @@ export function navigation(
     const target = focus && survivingStop(stops, focus);
     const moved = target?.card !== focus?.card || target?.kind !== focus?.kind;
     focus = target ?? stops.find(visible) ?? stops[0];
-    if (moved || !focus?.copy?.actions[choice]) choice = 0;
+    if (moved || !focus || choice >= actionCount(focus)) choice = 0;
     if (moved || (!target && focus)) tui.requestRender();
   }
 
@@ -430,7 +441,8 @@ export function navigation(
 
   function instructions(room: number) {
     const away = focus && !visible(focus) ? focus : undefined;
-    const hint = controls.hint(away ? undefined : focus, choice);
+    const hint =
+      images.hint() ?? controls.hint(away ? undefined : focus, choice);
     if (hint) return hint;
     if (!inspecting) return "";
     if (away) {
@@ -449,10 +461,17 @@ export function navigation(
     submitted() {
       if (!inspecting && tui.mode === "fullscreen") view.scrollToEnd();
     },
-    clearPointer: controls.clear,
-    pointer(event: TuiMouseEvent) {
-      if (!dock.active() || !available(tui)) return;
-      return controls.mouse(event, stops);
+    clearPointer() {
+      const cleared = images.clear();
+      return controls.clear() || cleared;
+    },
+    pointer(event: TuiMouseEvent, all: boolean) {
+      if (!dock.active() || state.prompt || tui.hasOverlay()) return;
+      // Zoom is a transcript fold, independent of the installed editor.
+      const editor = draftEditor(tui);
+      if (editor?.isShowingAutocomplete()) return;
+      const copy = editor ? controls.mouse(event, stops) : undefined;
+      return images.mouse(event, all) ?? copy;
     },
     paint(screen: string[], width: number, theme: Theme, selected: boolean) {
       const active = available(tui);
@@ -463,6 +482,13 @@ export function navigation(
         active && !selected ? stops : undefined,
         focus,
         choice,
+      );
+      images.paint(
+        screen,
+        width,
+        theme,
+        stops,
+        active && !selected ? focus : undefined,
       );
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";

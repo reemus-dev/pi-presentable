@@ -12,11 +12,16 @@ import {
   type ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import {type Component, Container, Text} from "@earendil-works/pi-tui";
-import {type Body, type Call, writtenLines} from "./activity.js";
+import {
+  type Body,
+  type Call,
+  type ResultImages,
+  writtenLines,
+} from "./activity.js";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
 import {describeCall} from "./conversation.js";
-import {blockText, toolActions} from "./copy.js";
+import {blockText, resultText, toolActions} from "./copy.js";
 import {expand, failureLine} from "./native.js";
 import type {CardFields, ToolPart} from "./projection.js";
 
@@ -159,7 +164,7 @@ function stockOutcome(
 function bashTail(name: string, state: Call["state"], fields: CardFields) {
   if (name !== "bash" || state !== "running") return;
   const output = fields.result?.content.at(-1);
-  if (!output?.text) return;
+  if (output?.type !== "text" || !output.text) return;
   const text = blockText(output).trimEnd();
   const previous = text.lastIndexOf("\n", text.lastIndexOf("\n") - 1);
   return text.slice(previous + 1).split("\n");
@@ -171,13 +176,15 @@ export function stockCall(
   fields: CardFields,
   state: Call["state"],
   theme: Theme,
+  images?: ResultImages,
 ): Call | undefined {
   if (part.name === "codemode")
-    return codemode(card, part.arguments.code, state, fields);
+    return codemode(card, part.arguments.code, state, fields, images);
+  if (images && part.name !== "read") return;
   const label = describeCall(part.name, part.arguments);
   if (!label || !stockRenderer(card, fields)) return;
   const error = fields.result?.isError
-    ? fields.result.content.map(blockText).join("\n")
+    ? resultText(fields.result.content)
     : undefined;
   const header = {
     ...label,
@@ -218,6 +225,17 @@ export function stockCall(
       };
     },
   };
+  // Closed Read normally has no body. Its compact renderer does surface
+  // model-support warnings and errors, which must survive the fold.
+  if (images) {
+    call.images = {...images, nativeFallback: true};
+    call.compact = (width, owned) => {
+      if (owned.delete(card)) card.setExpanded(false);
+      const result: unknown = card["resultRendererComponent"];
+      const rows = result instanceof Text ? result.render(width) : [];
+      return {rows: rows[0]?.trim() === "" ? rows.slice(1) : rows, gutter: 0};
+    };
+  }
   if (isChange) {
     const source = changeSource(card, part, fields);
     if (source === undefined) {
