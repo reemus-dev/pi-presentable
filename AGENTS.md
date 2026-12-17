@@ -2,6 +2,11 @@
 
 A conversation view for fullscreen Pi.
 
+Design Presentable as a coherent whole. Consider each change in the context of
+the wider experience, not just the feature in isolation. Individual elements
+should feel like natural parts of the same system. When a better approach
+emerges, consider whether it should apply elsewhere too.
+
 ## Boundaries
 
 Pi owns the transcript, editor, prompts, selection and scroll position. Change
