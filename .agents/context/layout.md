@@ -47,14 +47,11 @@ not text or link colors as backgrounds.
 derives panel colors from Pi's terminal report and theme. See
 [activity](activity.md) for tool colors and guides.
 
-## Skills and attachments
+## Skills
 
 In `src/skill.ts`, show a skill as `❯ ▸ [skill] /name` in the request panel.
 Center the expanded Markdown in the reading column. Preserve Pi's
 transformations and expansion controls. With arguments, keep the separate user
 message as the request.
 
-Show a matching Paster preview (custom type `paster-preview`) as a muted image
-count in the request panel. Expand it with Pi's own renderer. Match only the
-immediately preceding request and keep the preview in place when Work opens or
-closes.
+See [Images](images.md) for attachments on requests and skill invocations.

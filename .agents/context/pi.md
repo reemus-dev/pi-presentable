@@ -51,10 +51,12 @@ second fold toggle.
 
 **Request:** Offer a presenter the ordered, read-only display items for both
 live and restored sessions. Include stable identities, change revisions, message
-boundaries, call IDs, status and native components. Let it replace a contiguous
-range with one component. For tools, expose the rendered call and result without
-Pi’s fold handler. Keep renderer controls and redactions intact. A slow first
-call must stay first even if the second finishes first.
+boundaries, call IDs, status and native components. Include image-only requests
+even without a text card. Associate each request with its finalized attachments.
+Let the presenter replace a contiguous range with one component. For tools,
+expose the rendered call and result without Pi’s fold handler. Keep renderer
+controls and redactions intact. A slow first call must stay first even if the
+second finishes first.
 
 ### 2. Decorate the viewport
 

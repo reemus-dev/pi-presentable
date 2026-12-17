@@ -60,10 +60,10 @@ groups calls and exchanges. `src/folds.ts` owns fold choices.
  │ │ │ The gateway stopped before the first request.
 ```
 
-Group adjacent calls between messages. Prose, visible thinking, native cards,
-images and other visible content end a group. Keep nested work under its parent.
-Add calls as they arrive and update them in place, even if parallel calls finish
-out of order.
+Group adjacent calls between messages. Prose, visible thinking, standalone
+native cards and other intervening content end a group. Keep
+[image previews](images.md) and nested work with their calls. Add calls as they
+arrive and update them in place, even if parallel calls finish out of order.
 
 Keep progress as selectable prose, separate from tool headings. Show single
 calls alone and infer a factual heading for multiple calls. Open groups one
@@ -72,8 +72,8 @@ running work visible even when the reader folds the group.
 
 ## Composing renderers
 
-Group verified text calls by default, regardless of renderer. Renderer
-recognition enables richer labels and copy actions, not grouping.
+Group verified calls by default, regardless of renderer. Renderer recognition
+enables richer labels and copy actions, not grouping.
 
 A renderer may show the entire script in the call or redact sensitive arguments.
 Preserve both call and result, including their interactions.
@@ -82,7 +82,7 @@ Preserve both call and result, including their interactions.
 - If a tool has no call renderer, Pi's compact fallback heading is a valid
   preview.
 - If no safe heading exists, use the tool label alone.
-- Leave images, uncertain matches and unsafe layouts in Pi's native view.
+- Leave uncertain matches and unsafe layouts in Pi's native view.
 
 Give each fold one owner. Pi wraps both call and result in click-to-toggle
 regions. Bypass those regions, not controls installed by the tool's extension.
