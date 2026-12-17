@@ -6,6 +6,7 @@ import type {CopyAction} from "./copy.js";
 
 export type ResultImages = {
   card: ToolExecutionComponent;
+  status: "pending" | "recorded";
   blocks: readonly ImageContent[];
   nativeFallback: boolean;
 };

@@ -25,7 +25,8 @@ Include refactors and optimizations that could affect the experience.
 - [Layout](.agents/context/layout.md): reading width, Markdown, spacing, themes,
   and skills. Start with `src/messages.ts` and `src/surfaces.ts`.
 - [Images](.agents/context/images.md): attachments, tool images, thumbnail
-  layout, expansion and opening targets.
+  layout, expansion and opening targets. Start with `src/image-records.ts` and
+  `src/images.ts`.
 - [Activity](.agents/context/activity.md): Work, views, folds, groups, tool and
   notice rendering, diffs and nested calls. Start with `src/history.ts` and
   `src/presentation.ts`.

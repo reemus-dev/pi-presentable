@@ -64,7 +64,7 @@ restores child folds. Don't repeat thumbnails on the folded heading.
 - Only visible image cells can open. Exclude gaps and clipped areas. A drag
   never opens anything. Preserve the draft, scroll anchor and selection. Keep
   graphics commands, image data and strip controls out of copied text and
-  search.
+  search. Search opens activity folds but preserves request zoom.
 - Respect Pi's image visibility setting. Without graphics, use a compact text
   indication such as `3 images`. In detail, distinguish images by order, format
   and dimensions when available. Reuse Pi's fallback text. Use `▸` and `▾`
@@ -98,12 +98,21 @@ See the [proposed Pi hook](pi.md#1-present-adjacent-items-together).
 
 Verify the call ID and renderer structure. Pi appends its own spacer and image
 pairs after the renderer. Compose those images once. Recheck the sources on
-result, expansion and settings changes. A live `tool_execution_end` result can
-differ from the final record. Leave partial or conflicting content native.
+result, expansion and settings changes. Leave partial or conflicting content
+native.
+
+Pi updates each card at `tool_execution_end` but records parallel results only
+once the whole batch finishes. Keep a finished call in its group with its
+warnings and controls. Wait for a matching record before showing its strip.
 
 Preserve custom controls and redactions. Never mine arguments or private details
 for previews. Leave opaque image layouts native. Don't suppress an independent
 preview by extension name or because the pixels match.
+
+**Custom messages:** Pi appends no image pairs to these cards. Its default
+renderer shows only text. An extension can display its own images, omit them or
+change their order. Preserve its presentation. A recorded block alone doesn't
+establish which image the renderer chose to show.
 
 ### Fullscreen graphics
 

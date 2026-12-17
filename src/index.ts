@@ -108,7 +108,7 @@ export default function presentable(pi: ExtensionAPI) {
     if (view) images.end(message.role === "user" ? view.chat : undefined);
   });
   pi.on("session_start", (_event, ctx) => {
-    images = imageRecords(ctx.sessionManager);
+    images = imageRecords(ctx);
     showWork = pi.getFlag("presentable-activity") !== true;
     enable(ctx);
   });

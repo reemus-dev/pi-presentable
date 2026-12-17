@@ -105,9 +105,9 @@ export function imageControls(
         strips.length > 0 ? (["⊕", "⊖"] as const) : (["▸", "▾"] as const);
       const zoom: Hit = {
         stop,
-        x: left - 2,
+        x: left - 3,
         y: first,
-        width: 1,
+        width: 3,
         height: 1,
         action: "toggle",
       };
@@ -115,7 +115,7 @@ export function imageControls(
       const hot = pointer && hit(pointer) === zoom;
       put(
         first,
-        zoom.x,
+        zoom.x + 1,
         theme.style(expanded ? open : closed, {
           fg: hot || focused ? "accent" : "muted",
           inverse: focused,

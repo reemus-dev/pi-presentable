@@ -332,7 +332,7 @@ export function renderChat(
   view: Container,
   groups: Group[],
   state: ActivityState,
-  all: boolean,
+  expand: {activity: boolean; requests: boolean},
   theme: Theme,
   width: number,
   focus: Stop | undefined,
@@ -350,7 +350,7 @@ export function renderChat(
           group,
           skillView(block, theme, meta.spans),
           state,
-          all,
+          expand.requests,
           theme,
           panels,
         );
@@ -367,12 +367,19 @@ export function renderChat(
         group,
         message(block, theme, focused, meta, group.parent ? 2 : 0),
         state,
-        all,
+        expand.requests,
         theme,
         panels,
       );
     }
-    const item = activityView(group, state, all, theme, width, focus);
+    const item = activityView(
+      group,
+      state,
+      expand.activity,
+      theme,
+      width,
+      focus,
+    );
     activities.set(index, item.meta);
     return item.component;
   });

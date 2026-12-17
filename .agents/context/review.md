@@ -70,6 +70,12 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
     scroll a shared preview without moving the transcript, then choose a
     message. Keep the draft intact.
 
+11. **[Images](images.md).** Find “Do the catalog thumbnails match” in the demo.
+    Compare the coast, pine and peaks in the request with the three Read
+    results. Enlarge the request and inspect the mobile crop in Codemode’s
+    Output. Fold Work. Only the request images should remain, at the chosen
+    size.
+
 ## Checks beyond the demo
 
 - Stream prose without provider phase metadata. A long reply should stay in

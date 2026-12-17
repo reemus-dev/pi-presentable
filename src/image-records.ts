@@ -1,5 +1,6 @@
 import {isDeepStrictEqual} from "node:util";
 import type {
+  AssistantMessage,
   ImageContent,
   TextContent,
   ToolResultMessage,
@@ -12,16 +13,16 @@ import {
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import {type Component, type Container, Spacer} from "@earendil-works/pi-tui";
+import type {ToolPart} from "./projection.js";
 
 export type ImageRecords = {
   request(card: Component): readonly ImageContent[] | undefined;
-  matchesResult(
-    id: string,
-    name: string,
+  resultStatus(
+    part: ToolPart,
     content: readonly (TextContent | ImageContent)[],
     isError: boolean,
     details: unknown,
-  ): boolean;
+  ): "recorded" | "pending" | "conflict";
 };
 
 function imageWarning(details: unknown) {
@@ -86,8 +87,12 @@ function insertedCard({chat, offset: start, previous, text}: Insertion) {
     return card;
 }
 
-export function imageRecords(session: ExtensionContext["sessionManager"]) {
+export function imageRecords(
+  ctx: Pick<ExtensionContext, "sessionManager" | "isIdle">,
+) {
+  const session = ctx.sessionManager;
   let pending: Insertion | undefined;
+  let latest: AssistantMessage | undefined;
   const live = new WeakMap<Component, {message: UserMessage; text: string}>();
   const requests = new Map<UserMessage, ImageContent[]>();
   const results = new Map<string, ToolResultMessage | undefined>();
@@ -100,9 +105,11 @@ export function imageRecords(session: ExtensionContext["sessionManager"]) {
     if (leaf === current) return;
     requests.clear();
     results.clear();
+    latest = undefined;
     for (const entry of session.buildContextEntries()) {
       if (entry.type !== "message") continue;
       const {message} = entry;
+      if (message.role === "assistant") latest = message;
       if (message.role === "user" && Array.isArray(message.content)) {
         const images = message.content.filter((part) => part?.type === "image");
         if (
@@ -160,16 +167,26 @@ export function imageRecords(session: ExtensionContext["sessionManager"]) {
 
   const records: ImageRecords = {
     request,
-    matchesResult(id, name, content, isError, details) {
+    resultStatus(part, content, isError, details) {
       refresh();
-      const result = results.get(id);
-      return (
-        result?.toolName === name &&
-        result.isError === isError &&
-        (name !== "read" ||
-          imageWarning(result.details) === imageWarning(details)) &&
-        isDeepStrictEqual(result.content, content)
-      );
+      // Pi updates cards as calls finish, then records the whole parallel
+      // batch in order. Only the current assistant's own calls can be waiting.
+      if (
+        !results.has(part.id) &&
+        !ctx.isIdle() &&
+        latest?.content.some((block) => block === part)
+      )
+        return "pending";
+      const result = results.get(part.id);
+      if (
+        result?.toolName !== part.name ||
+        result.isError !== isError ||
+        (part.name === "read" &&
+          imageWarning(result.details) !== imageWarning(details)) ||
+        !isDeepStrictEqual(result.content, content)
+      )
+        return "conflict";
+      return "recorded";
     },
   };
   return {

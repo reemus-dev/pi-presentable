@@ -150,22 +150,20 @@ function callItem(
     return;
   }
   let images;
-  const content = fields.result?.content;
-  if (content?.some((block) => block.type !== "text")) {
+  const {result} = fields;
+  if (result?.content.some((block) => block.type !== "text")) {
+    const {content, isError, details} = result;
+    if (fields.isPartial || !ImageResult.Check(content) || !records)
+      return {other: sibling};
+    const status = records.resultStatus(part, content, isError, details);
     if (
-      fields.isPartial ||
-      !ImageResult.Check(content) ||
-      !records?.matchesResult(
-        part.id,
-        part.name,
-        content,
-        fields.result?.isError === true,
-        fields.result?.details,
-      )
+      status === "conflict" ||
+      (status === "pending" && !fields.executionStarted)
     )
       return {other: sibling};
     images = {
       card: sibling,
+      status,
       blocks: content.filter((block) => block.type === "image"),
       nativeFallback: fields.toolDefinition?.renderResult === undefined,
     };

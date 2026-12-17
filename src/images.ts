@@ -15,6 +15,15 @@ import {imageOrientation} from "./image-orientation.js";
 import type {ImageRecords} from "./image-records.js";
 import {ThumbnailWorker} from "./thumbnails.js";
 
+const COMPACT_ROWS = 3;
+const EXPANDED_ROWS = 8;
+const MAX_SOURCE_PIXELS = 12_000_000;
+const MAX_SOURCE_BASE64 = 16 * 1024 * 1024;
+const MAX_STRIP_BASE64 = 24 * 1024 * 1024;
+const MAX_CANVAS_PIXELS = 1_000_000;
+const MAX_CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_CACHED_STRIPS = 128;
+
 export type ImageSettings = {showImages?: boolean; imageWidthCells?: number};
 
 type Source = {
@@ -66,7 +75,7 @@ function fit(
     !size ||
     !size.widthPx ||
     !size.heightPx ||
-    size.widthPx * size.heightPx > 12_000_000
+    size.widthPx * size.heightPx > MAX_SOURCE_PIXELS
   )
     return;
   const scale = Math.min(
@@ -114,21 +123,30 @@ function pack(
     const reserve = !expanded && more > 0 ? String(more).length + 2 : 0;
     const max = Math.min(limit, left ? room : room - reserve);
     if (max < 1) break;
-    const tile = fit(source, index, cell, max, expanded ? 8 : 3);
+    const tile = fit(
+      source,
+      index,
+      cell,
+      max,
+      expanded ? EXPANDED_ROWS : COMPACT_ROWS,
+    );
     if (!tile) break;
+    const nextColumns = left + tile.columns;
+    const nextRows = Math.max(rows, tile.rows);
     bytes += source.image.data.length;
-    if (left + tile.columns + reserve > room || bytes > 24 * 1024 * 1024) break;
+    if (
+      nextColumns + reserve > room ||
+      bytes > MAX_STRIP_BASE64 ||
+      nextColumns * cell.widthPx * nextRows * cell.heightPx > MAX_CANVAS_PIXELS
+    )
+      break;
     tile.left = left;
     tiles.push(tile);
-    columns = left + tile.columns;
-    rows = Math.max(rows, tile.rows);
+    columns = nextColumns;
+    rows = nextRows;
     if (source.failed) break;
   }
-  if (
-    tiles.length === 0 ||
-    columns * cell.widthPx * rows * cell.heightPx > 1_000_000
-  )
-    return;
+  if (tiles.length === 0) return;
   const key = [
     cell.widthPx,
     cell.heightPx,
@@ -143,9 +161,6 @@ function description({image, dimensions}: Source) {
     : "image/unknown";
   return imageFallback(mime, dimensions);
 }
-
-const MAX_BYTES = 16 * 1024 * 1024;
-const MAX_STRIPS = 128;
 
 // The document reserves cells. Only the viewport requests pixels, so an
 // expanded history or a search never queues every image in the session.
@@ -207,7 +222,7 @@ export class ImagePreviews {
       dimensions,
       orientation,
     };
-    if (image.data.length > 16 * 1024 * 1024) source.failed = "image";
+    if (image.data.length > MAX_SOURCE_BASE64) source.failed = "image";
     this.sources.set(image, source);
     return source;
   }
@@ -275,7 +290,7 @@ export class ImagePreviews {
           tile.index,
           first.cell,
           Math.min(room, limit),
-          expanded ? 3 : 8,
+          expanded ? COMPACT_ROWS : EXPANDED_ROWS,
         );
         return other?.width !== tile.width || other.height !== tile.height;
       });
@@ -296,7 +311,10 @@ export class ImagePreviews {
       const pixels =
         strip.columns * strip.cell.widthPx * strip.rows * strip.cell.heightPx;
       const cost = 1024 + 6 * pixels;
-      if (this.visible.size >= MAX_STRIPS || this.reserved + cost > MAX_BYTES)
+      if (
+        this.visible.size >= MAX_CACHED_STRIPS ||
+        this.reserved + cost > MAX_CACHE_BYTES
+      )
         return null;
       this.visible.add(strip.key);
       this.reserved += cost;
@@ -356,7 +374,11 @@ export class ImagePreviews {
         this.cache.set(key, graphic.sequence);
         this.bytes += graphic.sequence.length;
         for (const [old, sequence] of this.cache) {
-          if (this.bytes <= MAX_BYTES && this.cache.size <= MAX_STRIPS) break;
+          if (
+            this.bytes <= MAX_CACHE_BYTES &&
+            this.cache.size <= MAX_CACHED_STRIPS
+          )
+            break;
           if (this.visible.has(old)) continue;
           this.cache.delete(old);
           this.bytes -= sequence.length;

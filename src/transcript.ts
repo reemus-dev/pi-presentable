@@ -305,14 +305,16 @@ export function mount({
           return rows;
         }
         previews.beginFrame(dock.active());
-        all = search(nav.stops) || expandAll();
+        const explicit = expandAll();
+        all = search(nav.stops) || explicit;
         if (all) state.hover = undefined;
-        const visible = exchanges(
+        const groups = exchanges(
           project(chat.children, builtins(), theme, records),
           showWork ? state.folds : undefined,
           all,
         );
-        frame = renderChat(view, visible, state, all, theme, width, nav.focus);
+        const open = {activity: all, requests: explicit};
+        frame = renderChat(view, groups, state, open, theme, width, nav.focus);
         away.place(frame);
         measureGuides(frame.stops);
         releaseFocus(frame.spans);

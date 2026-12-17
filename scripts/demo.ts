@@ -110,15 +110,20 @@ function recordResult(
 }
 
 function printImage(
-  width: number,
-  height: number,
+  designWidth: number,
+  designHeight: number,
   color: (x: number, y: number) => number,
 ): ImageContent {
+  // Give even the shortest print enough pixels to enlarge on HiDPI terminals.
+  const scale = 5;
+  const width = designWidth * scale;
+  const height = designHeight * scale;
   const pixels = new Uint8Array(width * height * 4);
   const rgba = new DataView(pixels.buffer);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      rgba.setUint32((y * width + x) * 4, color(x, y) * 256 + 255);
+      const rgb = color(x / scale, y / scale);
+      rgba.setUint32((y * width + x) * 4, rgb * 256 + 255);
     }
   }
   const image = new PhotonImage(pixels, width, height);
