@@ -21,12 +21,16 @@ import {invalidateProjection, project} from "./projection.js";
 import {decorate, installHooks, selectedMarkers} from "./screen.js";
 import type {SelectionFrame} from "./selection.js";
 
-// [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
-// same document for both renderers and keeps writing to its original chat.
-// Check the private fields we read here, never a constructor name or painted row.
+// ─── Host ───
+
+/** The Pi version whose private fields this extension reads. */
 export const SUPPORTED_PI = "1.10.0";
 
-// Preserve useful local frames, never arbitrary tool errors, paths or payloads.
+/**
+ * Names only the error type and our own stack frames.
+ *
+ * The error's message could hold tool output, paths or payloads.
+ */
 function diagnostic(error: unknown) {
   const kind = error instanceof TypeError ? "TypeError" : "render error";
   const trace =
@@ -35,6 +39,7 @@ function diagnostic(error: unknown) {
     const source = /[/\\]src[/\\]([a-z-]+\.ts:\d+:\d+)/u.exec(line)?.[1];
     return source ? [source] : [];
   });
+
   return [kind, ...(frames ?? []).slice(0, 5)].join(" ← ");
 }
 
@@ -52,6 +57,9 @@ type Host = {
 
 const UNKNOWN_LAYOUT = "unexpected fullscreen layout";
 
+// [UNTIL] Pi offers a transcript presentation hook. Until then, the chat is
+// found by its position. InteractiveMode mounts the same document for both
+// renderers and keeps writing to its original chat.
 function inspectHost(tui: TUI) {
   const document = tui.children[0];
   if (
@@ -62,25 +70,37 @@ function inspectHost(tui: TUI) {
   ) {
     return;
   }
+
   const chat = document.children[2];
   if (!(chat instanceof Container) || chat.constructor !== Container) {
     return;
   }
+
   const root: unknown = tui["layoutRoot"];
-  if (!(root instanceof Container) || typeof root.handleMouse !== "function")
+  if (!(root instanceof Container) || typeof root.handleMouse !== "function") {
     return;
+  }
+
   const viewport = root.children[0];
   if (
     !(viewport instanceof ScrollView) ||
     viewport.children[0] !== document ||
     typeof viewport.updateLayout !== "function"
-  )
+  ) {
     return;
+  }
+
   return {tui, document, chat, viewport, root};
 }
 
-// The conversation view, without its attachment to Pi. It changes no Pi
-// hook and may throw. `mount` installs it and restores Pi when it fails.
+// ─── View ───
+
+/**
+ * The conversation view, without its attachment to Pi.
+ *
+ * It changes no Pi hook and may throw. `mount` installs it and restores Pi when
+ * it fails.
+ */
 function conversation(
   {theme, cwd, requestImages, imageSettings, builtins, expandAll}: Host,
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
@@ -91,6 +111,7 @@ function conversation(
     if (reflow) tui.requestRender();
     else tui["requestViewRender"]();
   }, imageSettings);
+
   const state = new ActivityState(previews);
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
@@ -123,22 +144,30 @@ function conversation(
 
   function releaseCards() {
     for (const child of chat.children) {
-      if (state.expandedHere.delete(child) && !expandAll())
+      if (state.expandedHere.delete(child) && !expandAll()) {
         restoreExpansion(child);
+      }
     }
   }
 
-  // Pi routes keys straight to a focused child, even after a fold removes
-  // it. Only return focus if that child still owns it, never from a prompt.
+  /**
+   * Returns focus to the editor when the focused tool result is gone.
+   *
+   * Pi sends keys straight to a focused child, even after a fold removes it.
+   * Focus that has moved on, for example to a prompt, stays there.
+   */
   function releaseFocus(spans: SelectionFrame["spans"]) {
     const focus = state.bodyFocus;
     if (
       !focus ||
       spans.some((span) => span.owner === focus.card && span.kind !== "header")
-    )
+    ) {
       return;
+    }
+
     state.bodyFocus = undefined;
     if (tui.getFocusedComponent() !== focus.target) return;
+
     const editor = currentEditor(tui);
     if (editor) tui.setFocus(editor);
   }
@@ -150,6 +179,7 @@ function conversation(
 
   function render(width: number) {
     renderedBy = document.children[2];
+
     if (tui.mode !== "fullscreen" || width < 18) {
       if (current === content) {
         markers.dismiss();
@@ -167,6 +197,7 @@ function conversation(
     const explicit = expandAll();
     all = search(nav.stops) || explicit;
     if (all) state.hover = undefined;
+
     const groups = exchanges(
       project(chat.children, builtins(), theme),
       state.folds,
@@ -183,6 +214,7 @@ function conversation(
       nav.focus,
       requestImages,
     );
+
     away.place(frame);
     measureGuides(frame.stops);
     releaseFocus(frame.spans);
@@ -190,8 +222,11 @@ function conversation(
     return frame.rows;
   }
 
-  // Runs after Pi measures the document and before `paint`. `frame` is set
-  // only when `render` ran for this layout.
+  /**
+   * Runs after Pi measures the document and before `paint`.
+   *
+   * `frame` is set only when `render` ran for this layout.
+   */
   function layout(
     height: number,
     scrollTop: number,
@@ -208,7 +243,8 @@ function conversation(
       dock.update({...frame, top: prefix, divider: away.insertedRow});
       markers.layout(frame.stops, height, frame.rows);
     }
-    // Pi can lay out cached rows. Only discard their positions if a different
+
+    // Pi can lay out cached rows, so their positions stay unless a different
     // component produced the transcript without calling our renderer.
     const replaced = renderedBy !== document.children[2];
     if (replaced) dock.reset();
@@ -224,8 +260,9 @@ function conversation(
       const anchor = initial;
       initial = undefined;
       const stop = nav.stops.find((item) => item.card === anchor.card);
-      if (stop)
+      if (stop) {
         viewport.scrollTo(stop.row - Math.max(0, anchor.row - scrollTop));
+      }
     }
     frame = undefined;
   }
@@ -236,12 +273,14 @@ function conversation(
       dock.reset();
       return;
     }
+
     selectedMarkers(screen, width, viewport, nav.stops, selection);
     const decorateView = selection === undefined && !tui.hasOverlay();
     if (decorateView) {
       away.paint(screen, theme, width);
       paintHover(screen, theme, state, nav.stops, viewport, width);
     }
+
     guides.paint(screen, width, theme, nav.stops);
     const labels = nav.paint(screen, width, theme, selection !== undefined);
     markers.paint(screen, width, decorateView && nav.available());
@@ -262,11 +301,13 @@ function conversation(
     if (
       (event.type === "release" || event.type === "click") &&
       control?.handled
-    )
+    ) {
       return control;
+    }
 
     const local = current === content ? away.mouse(event) : event;
     const result = local && current.handleMouse(local);
+
     if (event.type === "move") {
       if (!result) state.hover = undefined;
       if (state.hover !== before) tui["requestViewRender"]();
@@ -282,13 +323,15 @@ function conversation(
       event.type === "press" &&
       event.button === "left" &&
       dock.inEditor(event.screenY)
-    )
+    ) {
       nav.edit();
+    }
   }
 
   function viewportInput(data: string) {
-    if (data === "\u001B[I" || data === "\u001B[O")
+    if (data === "\u001B[I" || data === "\u001B[O") {
       away.focus(data === "\u001B[I");
+    }
     return markers.input(data, nav.available());
   }
 
@@ -326,6 +369,8 @@ function conversation(
   };
 }
 
+// ─── Attachment ───
+
 export function mount(options: Host) {
   const host = inspectHost(options.tui);
   if (!host) {
@@ -345,6 +390,7 @@ export function mount(options: Host) {
     (data) => view.viewportInput(data),
   );
   const view = conversation(options, host, dock);
+
   let disposed = false;
   let release: (() => void) | undefined;
 
@@ -353,14 +399,20 @@ export function mount(options: Host) {
   // conversation must not reach the editor.
   let claimed = false;
 
-  // A report may change Pi's widgets. Pi is inside a frame or an input event
-  // here, so report after it returns.
+  /**
+   * Stops the view and reports why.
+   *
+   * A report may change Pi's widgets, and Pi is inside a frame or an input
+   * event here, so the report waits until Pi returns.
+   */
   function halt(reason: string) {
     if (disposed) return;
+
     queueMicrotask(() => {
       claimed = false;
       options.failed(reason);
     });
+
     const focus = tui.getFocusedComponent();
     claimed = view.inspecting;
     restore();
@@ -372,25 +424,34 @@ export function mount(options: Host) {
     halt(diagnostic(error));
   }
 
-  // A changed method may still call us. Warn without reclaiming the hook.
+  /**
+   * Whether the view can still run.
+   *
+   * A changed method may still call us, so this warns without reclaiming the
+   * hook.
+   */
   function attached() {
     if (disposed) return false;
+
     try {
       dock.sync();
     } catch (error) {
       fail(error);
       return false;
     }
+
     if (tui.mode === "fullscreen" && !dock.active()) {
       halt(UNKNOWN_LAYOUT);
       return false;
     }
+
     if (
       document.children[2] !== wrapper ||
       viewport.updateLayout !== update ||
       root.handleMouse !== leave
-    )
+    ) {
       options.conflict();
+    }
     return true;
   }
 
@@ -420,8 +481,9 @@ export function mount(options: Host) {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
     layout(height, rows, request);
     try {
-      if (attached())
+      if (attached()) {
         view.layout(height, scrollTop, isFollowingEnd, viewportHeight);
+      }
     } catch (error) {
       fail(error);
     }
@@ -434,6 +496,7 @@ export function mount(options: Host) {
     root.handleMouse === Container.prototype.handleMouse
       ? undefined
       : root.handleMouse.bind(root);
+
   const leave = (event: TuiMouseEvent) => {
     try {
       if (attached()) view.rootMouse(event);
@@ -449,6 +512,7 @@ export function mount(options: Host) {
       halt(UNKNOWN_LAYOUT);
       return;
     }
+
     release = installHooks(
       [
         [viewport, ScrollView.prototype, "updateLayout", update],
@@ -504,8 +568,10 @@ export function mount(options: Host) {
       const top = viewport.scrollTop;
       const item = view.anchor;
       const stop = item && chat.children.includes(item.card) ? item : undefined;
+
       restore();
       if (!stop) return;
+
       tui.renderNow();
       const anchor = nativeAnchor(document, chat, viewport, stop.card);
       if (anchor) viewport.scrollTo(anchor.row - Math.max(0, stop.row - top));

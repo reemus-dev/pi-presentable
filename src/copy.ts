@@ -18,6 +18,8 @@ import type {Control} from "./controls.js";
 import {ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
+// ─── Copy actions ───
+
 export type CopyAction = {
   label:
     | "command"
@@ -32,10 +34,11 @@ export type CopyAction = {
     | "URL"
     | "code";
   text: string;
-  // Content row relative to the inspection stop.
+  /** Content row relative to the inspection stop. */
   offset?: number;
   paddingAbove?: boolean;
 };
+
 export type ButtonArea = {
   copies: CopyAction[];
   openPath?: string;
@@ -71,14 +74,22 @@ export function outputText(output: string) {
   );
 }
 
-// Pi reprojects history on every frame. Avoid scanning earlier results again
-// while another call streams, but never reuse text after an in-place update.
 export type OutputBlock = {type: string; text?: string};
+
+/**
+ * Cleaned text of each result block.
+ *
+ * Pi renders history on every frame, so this avoids scanning earlier results
+ * again while another call streams. A block updated in place has new raw text
+ * and is read again.
+ */
 const outputs = new WeakMap<OutputBlock, {raw: string; text: string}>();
+
 export function blockText(block: OutputBlock) {
   const raw = block.text ?? "";
   const cached = outputs.get(block);
   if (cached?.raw === raw) return cached.text;
+
   const text = outputText(raw);
   outputs.set(block, {raw, text});
   return text;
@@ -96,19 +107,24 @@ export function toolActions(
   result: {details?: unknown; content: OutputBlock[]},
 ): CopyAction[] {
   const details = Details.Check(result.details) ? result.details : undefined;
-  if (name === "edit")
+
+  if (name === "edit") {
     return details?.patch ? [{label: "patch", text: details.patch}] : [];
+  }
   if (name === "write") {
     const {content} = args;
     return typeof content === "string" && content
       ? [{label: "content", text: content}]
       : [];
   }
+
   const actions: CopyAction[] = [];
-  if (name === "bash" && typeof args.command === "string" && args.command)
+  if (name === "bash" && typeof args.command === "string" && args.command) {
     actions.push({label: "command", text: args.command});
-  // Match Pi's text renderer: do not copy invisible OSC targets or binary
-  // controls from recorded output. Keep source patches and writes intact.
+  }
+
+  // Match Pi's text renderer, which leaves out invisible OSC targets and binary
+  // controls. Patches and written content stay exact.
   const text = resultText(result.content);
   if (text) {
     const excerpt =
@@ -118,8 +134,11 @@ export function toolActions(
           (typeof args.offset === "number" && args.offset > 1)));
     actions.push({label: excerpt ? "excerpt" : "output", text});
   }
+
   return actions;
 }
+
+// ─── Buttons ───
 
 function button({label}: CopyAction) {
   if (label === "script") return " <> ";
@@ -150,8 +169,12 @@ function urlButton(number: number) {
   return ` ⧉ ${number} `;
 }
 
-// A long sources list can have more links than fit on the padding row.
-// Reveal later URLs as Tab advances.
+/**
+ * Lays out the buttons of one row.
+ *
+ * A long list of sources can have more links than fit, so later URLs appear as
+ * Tab advances.
+ */
 function fit(
   slot: CopyAction[],
   end: number,
@@ -161,14 +184,17 @@ function fit(
   const urls = slot.filter((action) => action.label === "URL");
   const fixed =
     urls.length < 2 ? slot : slot.filter((action) => action.label !== "URL");
+
   const controls: {action: Action; label: string}[] = [];
-  if (openPath)
+  if (openPath) {
     controls.push({
       action: {label: "open", text: openPath},
       label: OPEN_BUTTON,
     });
+  }
   for (const action of fixed) controls.push({action, label: button(action)});
   if (urls.length < 2) return controls;
+
   const room = controls.reduce((n, {label}) => n - label.length - 1, end);
   const count = Math.max(
     0,
@@ -176,13 +202,18 @@ function fit(
   );
   const index = selected ? urls.indexOf(selected) : -1;
   const start = Math.max(0, index - count + 1);
-  for (const [i, action] of urls.slice(start, start + count).entries())
+
+  for (const [i, action] of urls.slice(start, start + count).entries()) {
     controls.push({
       action,
       label: urlButton(start + i + 1),
     });
+  }
+
   return controls;
 }
+
+// ─── Controls ───
 
 type Hit = {
   stop: Stop;
@@ -191,6 +222,7 @@ type Hit = {
   y: number;
   width: number;
 };
+
 type Point = Pick<TuiMouseEvent, "screenX" | "screenY">;
 
 function contains(hit: Hit, point: Point) {
@@ -225,10 +257,12 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
 
   function mouse(event: TuiMouseEvent, stops: Stop[]) {
     if (event.type !== "move") return;
+
     const next = target(stops, event.screenY + view.scrollTop);
     const previous = pointer && target(stops, pointer.screenY + view.scrollTop);
     const changed =
       next !== previous || (pointer && hitAt(pointer)) !== hitAt(event);
+
     pointer = next ? event : undefined;
     if (changed) tui["requestViewRender"]();
     if (next) return {handled: true, render: false};
@@ -239,20 +273,24 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
     {copies: actions, message, openPath}: ButtonArea,
   ) {
     const slots = new Map<number, CopyAction[]>();
-    // Actions follow their content rows. Skip offscreen blocks even in a
-    // single reply with a long list of links or code samples.
+
+    // Actions follow their content rows. Offscreen blocks are skipped, because
+    // one reply can hold a long list of links or code samples.
     const start = view.scrollTop - stop.row;
     if (openPath) slots.set(-start, []);
+
     for (const action of actions) {
       if (action === message) continue;
       const y =
         (action.offset ?? 0) - start - Number(action.paddingAbove === true);
       if (y < 0) continue;
       if (y >= view.viewportHeight) break;
+
       const slot = slots.get(y) ?? [];
       slot.push(action);
       slots.set(y, slot);
     }
+
     return slots;
   }
 
@@ -265,6 +303,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
   ) {
     if (!stop.buttons) return;
     const {copies: actions, end, openPath} = stop.buttons;
+
     function paintRow(
       y: number,
       line: string,
@@ -277,11 +316,13 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
         (n, {label}) => n + label.length + gap,
         -gap,
       );
+
       let x = right - size;
       if (x < 1 || right > width) return;
+
       if (stop.kind === "message") {
-        // Pi paints its scrollbar before our buttons. Only the transcript
-        // needs trailing space, not the scrollbar in the final column.
+        // Pi paints its scrollbar before our buttons, so leave out the final
+        // column when checking for text.
         const content = view.isScrollbarVisible
           ? sliceByColumn(line, 0, width - 1)
           : line;
@@ -291,11 +332,13 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       ) {
         return;
       }
+
       for (const {action, label} of controls) {
         const hit = {stop, action, x, y, width: label.length};
         const hot = pointer
           ? contains(hit, pointer)
           : actions[choice] === action;
+
         const linked =
           action.label === "open" && getCapabilities().hyperlinks
             ? hyperlink(label, pathToFileURL(action.text).href)
@@ -304,6 +347,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
           fg: hot ? "accent" : "muted",
           bg: hot ? "selectedBg" : surfaces(theme).hover,
         });
+
         screen[y] = compositeTuiLine(
           screen[y] ?? "",
           text,
@@ -314,31 +358,39 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
         hits.push(hit);
         x += label.length + gap;
       }
+
       return true;
     }
 
     const slots = slotsFor(stop, stop.buttons);
     let message = stop.buttons.message;
+
     const row = stop.row - view.scrollTop;
     const bottom =
       stop.kind === "call"
         ? row
         : Math.min(view.viewportHeight - 1, stop.lastRow - view.scrollTop);
     const padding = panelPadding(stop);
+
     for (let y = Math.max(0, row - padding); y <= bottom; y++) {
       const line = screen[y];
       if (line === undefined) continue;
+
       const slot = slots.get(y);
       if (slot) {
         paintRow(y, line, slot, end);
         continue;
       }
+
       if (!message) continue;
       if (paintRow(y, line, [message], width - 1)) message = undefined;
     }
   }
 
-  // Inspection is a viewport decoration, not searchable or selectable text.
+  /**
+   * Inspection is a viewport decoration, so it stays out of search and
+   * selection.
+   */
   function focusBar(
     screen: string[],
     width: number,
@@ -351,6 +403,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       focus.lastRow - view.scrollTop,
     );
     const bar = theme.fg("accent", "▎");
+
     for (let y = Math.max(0, row); y <= bottom; y++) {
       const line = screen[y];
       if (line === undefined || (y === row && focus.marker === 0)) continue;
@@ -363,17 +416,21 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
     mouse,
     buttonAt(point: Point): Control | undefined {
       if (paintedTop !== view.scrollTop) return;
+
       const hit = hitAt(point);
       if (!hit) return;
       if (hit.action.label !== "open") return {copy: hit.action.text};
-      // Flashes composite after the buttons. Don't open a covered target.
+
+      // Pi paints its notifications after the buttons, so check that this button
+      // isn't covered.
       const line = tui.getScreenLines()[hit.y];
       if (
         line &&
         stripTerminalSequences(sliceByColumn(line, hit.x, hit.width)) ===
           OPEN_BUTTON
-      )
+      ) {
         return {path: hit.action.text};
+      }
     },
     paint(
       screen: string[],
@@ -385,9 +442,12 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
     ) {
       hits = [];
       paintedTop = view.scrollTop;
+
       if (stops) {
-        if (focus?.kind === "message" && focus.marker !== undefined)
+        if (focus?.kind === "message" && focus.marker !== undefined) {
           focusBar(screen, width, theme, focus);
+        }
+
         const stop =
           (pointer && target(stops, pointer.screenY + view.scrollTop)) ?? focus;
         if (stop) buttons(screen, width, theme, stop, choice);
@@ -398,9 +458,12 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
     hint(focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);
       if (!hover || hover.action.label === "open") return;
+
       const keyboard = focus?.buttons?.copies[choice];
-      if (hover.action.label === "URL")
+      if (hover.action.label === "URL") {
         return ` Click to copy URL: ${hover.action.text}`;
+      }
+
       const hint = ` Click to copy ${hover.action.label}`;
       return keyboard ? `${hint}  C copy ${keyboard.label}` : hint;
     },

@@ -62,6 +62,8 @@ export type ImageArea = {
   rows: string[];
 };
 
+// ─── Packing ───
+
 function fit(
   source: Source,
   index: number,
@@ -75,8 +77,10 @@ function fit(
     !size.widthPx ||
     !size.heightPx ||
     size.widthPx * size.heightPx > MAX_SOURCE_PIXELS
-  )
+  ) {
     return;
+  }
+
   const scale = Math.min(
     1,
     (columns * cell.widthPx) / size.widthPx,
@@ -84,6 +88,7 @@ function fit(
   );
   const width = Math.max(1, Math.round(size.widthPx * scale));
   const height = Math.max(1, Math.round(size.heightPx * scale));
+
   return {
     source,
     index,
@@ -95,8 +100,12 @@ function fit(
   };
 }
 
-// Keep whole pictures at their fitted size. Only the first picture in a
-// compact strip may need a narrower fit to leave room for the count.
+/**
+ * Fits whole pictures into one strip at their own size.
+ *
+ * In a compact strip, only the first picture may shrink further to leave room
+ * for the count.
+ */
 function pack(
   sources: Source[],
   start: number,
@@ -109,19 +118,23 @@ function pack(
   let columns = 0;
   let rows = 0;
   let bytes = 0;
+
   for (let index = start; index < sources.length; index++) {
     const source = sources[index];
     if (
       !source ||
       source.failed === "image" ||
       (source.failed && tiles.length > 0)
-    )
+    ) {
       break;
+    }
+
     const left = columns + Number(columns > 0);
     const more = sources.length - index - 1;
     const reserve = !expanded && more > 0 ? String(more).length + 2 : 0;
     const max = Math.min(limit, left ? room : room - reserve);
     if (max < 1) break;
+
     const tile = fit(
       source,
       index,
@@ -130,6 +143,7 @@ function pack(
       expanded ? EXPANDED_ROWS : COMPACT_ROWS,
     );
     if (!tile) break;
+
     const nextColumns = left + tile.columns;
     const nextRows = Math.max(rows, tile.rows);
     bytes += source.image.data.length;
@@ -137,14 +151,17 @@ function pack(
       nextColumns + reserve > room ||
       bytes > MAX_STRIP_BASE64 ||
       nextColumns * cell.widthPx * nextRows * cell.heightPx > MAX_CANVAS_PIXELS
-    )
+    ) {
       break;
+    }
+
     tile.left = left;
     tiles.push(tile);
     columns = nextColumns;
     rows = nextRows;
     if (source.failed) break;
   }
+
   if (tiles.length === 0) return;
   const key = [
     cell.widthPx,
@@ -161,8 +178,14 @@ function description({image, dimensions}: Source) {
   return imageFallback(mime, dimensions);
 }
 
-// The document reserves cells. Only the viewport requests pixels, so an
-// expanded history or a search never queues every image in the session.
+// ─── Previews ───
+
+/**
+ * Reserves cells for images in the document and draws the ones in the viewport.
+ *
+ * An expanded history or a search therefore doesn't queue every image in the
+ * session.
+ */
 export class ImagePreviews {
   private readonly sources = new WeakMap<ImageContent, Source>();
   private serial = 0;
@@ -175,6 +198,7 @@ export class ImagePreviews {
   private busy = false;
   private disposed = false;
   private settings?: ImageSettings;
+
   private readonly redraw: (reflow: boolean) => void;
   private readonly readSettings: () => ImageSettings | undefined;
 
@@ -187,8 +211,8 @@ export class ImagePreviews {
   }
 
   beginFrame() {
-    // pi.getSettings() clones the entire settings tree. Only do that on
-    // frames which actually lay out a preview, at most once per frame.
+    // pi.getSettings() clones the entire settings tree, so read it at most once
+    // per frame, and only on frames that lay out a preview.
     this.settings = undefined;
   }
 
@@ -198,26 +222,31 @@ export class ImagePreviews {
       previous &&
       previous.image.data === image.data &&
       previous.image.mimeType === image.mimeType
-    )
+    ) {
       return previous;
-    // Pi's dimension helpers decode their entire argument. Bound that work
-    // to the header even for a large, otherwise valid, recorded attachment.
+    }
+
+    // Pi's dimension helpers decode their whole argument, so pass only the
+    // header. A recorded attachment can be large.
     const header = image.data.slice(
       0,
       image.mimeType === "image/jpeg" ? 128 * 1024 : 64,
     );
+
     const original = getImageDimensions(header, image.mimeType) ?? undefined;
     const orientation = original ? imageOrientation(image) : 1;
     const dimensions =
       original && orientation >= 5
         ? {widthPx: original.heightPx, heightPx: original.widthPx}
         : original;
+
     const source: Source = {
       id: ++this.serial,
       image: {...image},
       dimensions,
       orientation,
     };
+
     if (image.data.length > MAX_SOURCE_BASE64) source.failed = "image";
     this.sources.set(image, source);
     return source;
@@ -229,8 +258,10 @@ export class ImagePreviews {
       this.settings.showImages === false ||
       settings?.showImages === false ||
       getCapabilities().images !== "kitty"
-    )
+    ) {
       return 0;
+    }
+
     return Math.max(
       1,
       Math.floor(
@@ -250,6 +281,7 @@ export class ImagePreviews {
   ): ImageArea {
     const sources = images.map((image) => this.source(image));
     const count = sources.length;
+
     const area: ImageArea = {
       left,
       offset,
@@ -259,6 +291,7 @@ export class ImagePreviews {
       strips: [],
       rows: [],
     };
+
     const limit = this.widthLimit(settings);
     for (let i = 0; i < count;) {
       const strip =
@@ -278,6 +311,7 @@ export class ImagePreviews {
       }
       if (!expanded) break;
     }
+
     const first = area.strips[0];
     if (first?.tiles.length === count) {
       area.resizable = first.tiles.some((tile) => {
@@ -291,6 +325,7 @@ export class ImagePreviews {
         return other?.width !== tile.width || other.height !== tile.height;
       });
     }
+
     return area;
   }
 
@@ -300,9 +335,14 @@ export class ImagePreviews {
     this.reserved = 0;
   }
 
+  /**
+   * Returns the graphic, `null` when the strip is over budget, or nothing while
+   * the graphic is still pending.
+   */
   placement(strip: Strip) {
-    // Admit in screen order, budgeting for uncompressed RGBA plus base64
-    // and framing. Never evict a visible strip to make room for a later one.
+    // Strips are admitted in screen order, budgeting for uncompressed RGBA plus
+    // base64 and framing. A visible strip keeps its place, so a later one can't
+    // evict it.
     if (!this.visible.has(strip.key)) {
       const pixels =
         strip.columns * strip.cell.widthPx * strip.rows * strip.cell.heightPx;
@@ -310,17 +350,20 @@ export class ImagePreviews {
       if (
         this.visible.size >= MAX_CACHED_STRIPS ||
         this.reserved + cost > MAX_CACHE_BYTES
-      )
+      ) {
         return null;
+      }
       this.visible.add(strip.key);
       this.reserved += cost;
     }
+
     const cached = this.cache.get(strip.key);
     if (cached) {
       this.cache.delete(strip.key);
       this.cache.set(strip.key, cached);
       return cached;
     }
+
     this.pending.set(strip.key, strip);
     if (!this.busy) void this.process();
   }
@@ -330,9 +373,11 @@ export class ImagePreviews {
     while (this.pending.size > 0) {
       const strip = this.pending.values().next().value;
       if (!strip) break;
+
       const {cell, tiles, key, columns, rows} = strip;
       const widthPx = columns * cell.widthPx;
       const heightPx = rows * cell.heightPx;
+
       const data = await this.worker.compose(
         widthPx,
         heightPx,
@@ -346,14 +391,17 @@ export class ImagePreviews {
           height: tile.height,
         })),
       );
+
       if (this.disposed) return;
       if (!this.pending.delete(key)) continue;
       if (
         getCapabilities().images !== "kitty" ||
         getCellDimensions().widthPx !== cell.widthPx ||
         getCellDimensions().heightPx !== cell.heightPx
-      )
+      ) {
         continue;
+      }
+
       const graphic = data
         ? renderImage(
             data,
@@ -366,27 +414,34 @@ export class ImagePreviews {
             },
           )
         : undefined;
+
       if (graphic) {
         this.cache.set(key, graphic.sequence);
         this.bytes += graphic.sequence.length;
+
         for (const [old, sequence] of this.cache) {
           if (
             this.bytes <= MAX_CACHE_BYTES &&
             this.cache.size <= MAX_CACHED_STRIPS
-          )
+          ) {
             break;
+          }
           if (this.visible.has(old)) continue;
           this.cache.delete(old);
           this.bytes -= sequence.length;
         }
       } else {
-        // Failure follows the source, not every resize. Retry a failed
-        // composite as separate images before falling back to text.
-        for (const {source} of tiles)
+        // A failure belongs to the source, so a resize doesn't retry it. A
+        // failed strip is retried as separate images before falling back to
+        // text.
+        for (const {source} of tiles) {
           source.failed = tiles.length > 1 ? "strip" : "image";
+        }
       }
+
       this.redraw(!graphic);
     }
+
     this.busy = false;
   }
 

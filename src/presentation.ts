@@ -47,6 +47,8 @@ const TOOLS = {
 
 const PATH_VERBS = new Set<Call["verb"]>(["Read", "Edit", "Write", "List"]);
 
+// ─── Text and status ───
+
 function pad(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 }
@@ -75,6 +77,7 @@ function compactTarget(
   const size = visibleWidth(text);
   if (size <= width) return text;
   if (width <= 1) return width === 1 ? "…" : "";
+
   if (!PATH_VERBS.has(verb)) {
     const head = sliceByColumn(text, 0, width - 1, true);
     const space = head.lastIndexOf(" ");
@@ -83,9 +86,11 @@ function compactTarget(
     }
     return head + "…";
   }
+
   const tail = sliceByColumn(text, size - width + 1, width - 1, true);
   const slash = tail.search(/[/\\](?=.)/u);
   if (slash >= 0) return "…" + tail.slice(slash);
+
   const last = text.length - 2;
   const separator = Math.max(
     text.lastIndexOf("/", last),
@@ -94,6 +99,7 @@ function compactTarget(
   const prefix = separator >= 0 && width >= 10 ? "…" + text[separator] : "";
   const available = width - prefix.length - 1;
   const right = Math.floor(available / 2);
+
   return (
     prefix +
     sliceByColumn(text.slice(separator + 1), 0, available - right, true) +
@@ -121,9 +127,12 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
       ? ""
       : theme.fg("muted", `timeout ${call.timeout}s`);
   const timed = (text: string) => [text, timeout].filter(Boolean).join("  ");
+
   if (call.state === "failed") return timed(theme.fg("error", "× failed"));
-  if (call.state === "cancelled" || call.state === "not run")
+  if (call.state === "cancelled" || call.state === "not run") {
     return theme.fg("muted", call.state);
+  }
+
   if (call.state !== "done") {
     const elapsed =
       call.state === "running" && call.startedAt !== undefined
@@ -131,11 +140,14 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
         : "";
     return timed(theme.fg("warning", `◌ ${call.state}${elapsed}`));
   }
+
   if (call.changes) return stats(call.changes, theme);
   if (call.note) return theme.fg("muted", call.note);
+
   const ms = call.durationMs;
-  if (ms === undefined || (!call.nested && (width < 60 || ms < 500)))
+  if (ms === undefined || (!call.nested && (width < 60 || ms < 500))) {
     return timeout;
+  }
   return timed(theme.fg("dim", duration(ms)));
 }
 
@@ -149,23 +161,31 @@ function summary(
     (call) => call.state === "failed" && !call.checks,
   ).length;
   if (failed) parts.push(theme.fg("error", `× ${failed} failed`));
-  if (calls.some((call) => call.checks && call.state === "failed"))
+  if (calls.some((call) => call.checks && call.state === "failed")) {
     parts.push(theme.fg("error", "× checks failed"));
+  }
+
   if (scope !== "open") {
     const nested = calls.reduce((n, call) => n + (call.nestedFailures ?? 0), 0);
     if (nested) parts.push(theme.fg("error", `× ${nested} nested failed`));
     if (scope === "work") return parts;
-    if (calls.some((call) => call.checks && call.state === "done"))
+
+    if (calls.some((call) => call.checks && call.state === "done")) {
       parts.push(theme.fg("muted", "✓ checks"));
+    }
+
     const active = calls.filter(
       (call) => call.state === "running" || call.state === "queued",
     ).length;
     if (active) parts.push(theme.fg("warning", `◌ ${active} active`));
+
     const cancelled = calls.filter((call) => call.state === "cancelled").length;
     if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
+
     const skipped = calls.filter((call) => call.state === "not run").length;
     if (skipped) parts.push(theme.fg("muted", `${skipped} not run`));
   }
+
   return parts;
 }
 
@@ -180,11 +200,15 @@ function groupTotals(
     const edits = calls.filter(
       (tool) => tool.state === "done" && !!tool.changes,
     );
-    if (edits.length === 1 && edits[0]?.changes)
+    if (edits.length === 1 && edits[0]?.changes) {
       totals.push(stats(edits[0].changes, theme));
+    }
   }
+
   return truncateToWidth(totals.join("  "), Math.max(0, width - 20), "…");
 }
+
+// ─── State ───
 
 export type ActivityLayout = {
   heading?: {row: number; marker: number};
@@ -203,6 +227,7 @@ export type ActivityLayout = {
   >;
   spans: (Span & {owner: Component})[];
 };
+
 type FoldedRow = {
   inputs: readonly unknown[];
   row: {
@@ -243,6 +268,8 @@ type ResultArea = {
   content: Container;
 };
 
+// ─── Call rows ───
+
 function marker(call: Call, icon: string) {
   if (call.checks) return "  ";
   return icon ? icon + " " : "";
@@ -251,6 +278,7 @@ function marker(call: Call, icon: string) {
 function pathRows(source: string, width: number) {
   const rows: string[] = [];
   let row = "";
+
   for (const part of source.split(/(?<=[/\\])/u)) {
     if (row && visibleWidth(row + part) > width) {
       rows.push(row);
@@ -263,6 +291,7 @@ function pathRows(source: string, width: number) {
       rows.push(...chunks);
     }
   }
+
   if (row) rows.push(row);
   return rows;
 }
@@ -273,62 +302,34 @@ function targetRows(source: string, call: Call, width: number, next?: string) {
     if (stripTerminalSequences(next ?? "").trim()) rows.push("");
     return rows;
   }
+
   const rows =
     call.verb === "Bash"
       ? highlightCode(source, "bash").flatMap((line) =>
           wrapTextWithAnsi(line, width),
         )
       : wrapTextWithAnsi(source, width);
-  if (stripTerminalSequences(next ?? "").trim() && !source.endsWith("\n"))
+
+  if (stripTerminalSequences(next ?? "").trim() && !source.endsWith("\n")) {
     rows.push("");
+  }
   return rows;
 }
 
 function preview(call: Call, expanded: boolean, raw: string, target: string) {
   if (!expanded) return target;
-  if (call.verb === "Bash" && raw === target)
+  if (call.verb === "Bash" && raw === target) {
     return highlightCode(target, "bash").join("");
+  }
+
   if (
     ("view" in call && raw !== target) ||
     (call.nested && call.verb === "Tool")
-  )
+  ) {
     return "";
-  return target;
-}
-
-export function paintHover(
-  screen: string[],
-  theme: Theme,
-  state: ActivityState,
-  stops: readonly Stop[],
-  viewport: ScrollView,
-  width: number,
-) {
-  const hover = state.hover;
-  if (!hover || hover.kind === "guide") return;
-  const {scrollTop: top, viewportHeight: height} = viewport;
-  const {card, kind} = hover;
-  const index = stops.findIndex(
-    (stop) => stop.card === card && stop.kind === kind,
-  );
-  const stop = stops[index];
-  if (!stop) return;
-  const start = stop.row - top;
-  const {hover: bg, expanded} = surfaces(theme);
-  const expandedAnsi = backgroundAnsi(expanded, theme.getColorMode());
-  const left = (stop.marker ?? 1) - 1;
-  // Pi paints the scrollbar before this pass. Auto overlays the last cell,
-  // whereas Always reserves it even during layout.
-  const room = width - Number(viewport.isScrollbarVisible) - left;
-  if (start >= 0 && start < height) {
-    const y = start;
-    const line = screen[y];
-    if (!line) return;
-    const row = sliceByColumn(line, left, room, true);
-    if (stripTerminalSequences(row).trimStart().startsWith("▎")) return;
-    const tinted = fill(theme, row.replaceAll(expandedAnsi, ""), room, bg);
-    screen[y] = compositeTuiLine(line, tinted, left, room, width);
   }
+
+  return target;
 }
 
 function callRow(
@@ -348,8 +349,10 @@ function callRow(
     (expanded && "view" in call ? 5 : 0);
   const right = status(call, theme, width, expanded);
   const hasBody = hasDetail(call);
-  // Cache only the painted string and geometry. Always obtain the current
-  // renderer's preview and actions, even when a card keeps its identity.
+
+  // Only the painted string and geometry are cached. The preview and actions
+  // can change even when a card keeps its identity, so the current renderer
+  // supplies them every time.
   const inputs = [
     width,
     indent,
@@ -365,10 +368,13 @@ function callRow(
     space,
     right,
   ];
+
   const cacheable = !expanded;
   const cached = cacheable ? state.foldedRows.get(card) : undefined;
-  if (cached && inputs.every((value, i) => value === cached.inputs[i]))
+  if (cached && inputs.every((value, i) => value === cached.inputs[i])) {
     return cached.row;
+  }
+
   const end = truncateToWidth(right, Math.max(0, width - indent - 9));
   const left = Math.max(0, width - 3 - visibleWidth(end));
   const glyph = left - indent >= 18 ? marker(call, icon) : "";
@@ -377,21 +383,26 @@ function callRow(
     fg,
     glyph + pad(label + " ", left - indent >= 18 ? labelWidth : 0),
   );
+
   const raw = stripTerminalSequences(body.target);
   const room = left - indent - 2 - visibleWidth(verbLabel);
+
   const failure = failurePreview(call, expanded);
   const reserve = failure
     ? Math.max(0, Math.min(20, room - space - 16, visibleWidth(failure) + 2))
     : 0;
+
   const target = compactTarget(
     verb,
     replaceControlCharacters(raw).replaceAll(/\s+/gu, " "),
     room,
     space + reserve,
   );
+
   const full =
     raw === target || (call.nested && call.verb === "Tool") ? undefined : raw;
   const expandable = hasBody || !!full;
+
   const caret = expanded ? "▾ " : "▸ ";
   const prefix =
     " " + (expandable ? theme.fg("muted", caret) : "  ") + verbLabel;
@@ -401,6 +412,7 @@ function callRow(
     failure && available >= 6
       ? theme.fg("muted", "  " + truncateToWidth(failure, available, "…"))
       : "";
+
   const roomForLabel = left - indent + 1;
   const header =
     pad(
@@ -409,6 +421,7 @@ function callRow(
     ) +
     " " +
     end;
+
   const row = {
     header,
     left,
@@ -438,6 +451,7 @@ function foldedPreview(
   if (call.nested || "view" in call || call.children) return {};
   if (call.state !== "queued" && call.state !== "running") return {};
   if (prompt) return {input: full};
+
   const {tail, startedAt} = call;
   if (
     call.verb !== "Bash" ||
@@ -446,8 +460,10 @@ function foldedPreview(
     Date.now() - startedAt < 2000 ||
     !tail ||
     tail.length === 0
-  )
+  ) {
     return {};
+  }
+
   return {
     render: (width) => ({
       rows: tail.map((line) =>
@@ -458,6 +474,49 @@ function foldedPreview(
   };
 }
 
+// ─── Pointer ───
+
+export function paintHover(
+  screen: string[],
+  theme: Theme,
+  state: ActivityState,
+  stops: readonly Stop[],
+  viewport: ScrollView,
+  width: number,
+) {
+  const hover = state.hover;
+  if (!hover || hover.kind === "guide") return;
+
+  const {scrollTop: top, viewportHeight: height} = viewport;
+  const {card, kind} = hover;
+  const index = stops.findIndex(
+    (stop) => stop.card === card && stop.kind === kind,
+  );
+  const stop = stops[index];
+  if (!stop) return;
+
+  const start = stop.row - top;
+  const {hover: bg, expanded} = surfaces(theme);
+  const expandedAnsi = backgroundAnsi(expanded, theme.getColorMode());
+  const left = (stop.marker ?? 1) - 1;
+
+  // Pi paints the scrollbar before this pass. In auto mode it overlays the last
+  // cell, while in always mode it reserves that cell even during layout.
+  const room = width - Number(viewport.isScrollbarVisible) - left;
+
+  if (start >= 0 && start < height) {
+    const y = start;
+    const line = screen[y];
+    if (!line) return;
+
+    const row = sliceByColumn(line, left, room, true);
+    if (stripTerminalSequences(row).trimStart().startsWith("▎")) return;
+
+    const tinted = fill(theme, row.replaceAll(expandedAnsi, ""), room, bg);
+    screen[y] = compositeTuiLine(line, tinted, left, room, width);
+  }
+}
+
 function activityMouse(
   state: ActivityState,
   expandAll: boolean,
@@ -466,6 +525,7 @@ function activityMouse(
 ): NonNullable<Component["handleMouse"]> {
   function forward(event: TuiMouseEvent, body: ResultArea) {
     if (event.x >= body.left + body.width) return;
+
     const result = body.content.handleMouse({
       ...event,
       x: event.x - body.left,
@@ -473,11 +533,13 @@ function activityMouse(
       width: body.width,
       height: body.end - body.at,
     });
-    if (result?.focus)
+
+    if (result?.focus) {
       state.bodyFocus = {
         card: body.card,
         target: result.focusTarget ?? result.target.component,
       };
+    }
     return result;
   }
 
@@ -489,20 +551,26 @@ function activityMouse(
       if (event.type === "move") state.hover = undefined;
       return forward(event, body);
     }
+
     if (expandAll || (event.type !== "move" && event.type !== "click")) return;
     const target = hit(event);
     if (!target) return;
     const {card, kind} = target;
+
     if (event.type === "move") {
-      if (state.hover?.kind !== kind || state.hover.card !== card)
+      if (state.hover?.kind !== kind || state.hover.card !== card) {
         state.hover = target;
+      }
       return {handled: true, render: false};
     }
+
     if (event.button !== "left") return;
     state.toggle(target);
     return {handled: true, render: true};
   };
 }
+
+// ─── Activity ───
 
 export function activity(
   calls: Call[],
@@ -518,11 +586,13 @@ export function activity(
   const {headers, spans} = layout;
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
+
   const tools = calls.filter((call) => call.verb !== "Notice");
   let group: Header | undefined;
   if (work) group = {kind: "work", card: work};
   else if (!flat && tools.length > 1) group = {kind: "group", card: head.card};
   const open = expandAll || !group || state.folds.isOpen(group);
+
   const results: ResultArea[] = [];
   let width = 0;
 
@@ -535,6 +605,7 @@ export function activity(
     const margin = " ".repeat(offset);
     const room = width - offset;
     const text = truncateToWidth(row, room);
+
     if (focused) {
       const bar = theme.fg("accent", "▎");
       return margin + theme.bg("selectedBg", bar + pad(text, room).slice(1));
@@ -549,6 +620,7 @@ export function activity(
     const {card, kind} = header;
     const focused = focus?.kind === kind && focus.card === card;
     const count = `${tools.length} ${tools.length === 1 ? "call" : "calls"}`;
+
     const right = work
       ? truncateToWidth(
           summary(calls, "work", theme).join("  "),
@@ -557,17 +629,20 @@ export function activity(
         )
       : groupTotals(calls, theme, width, open);
     const room = width - base - 5 - visibleWidth(right);
+
     const name = work ? theme.bold("Work") : groupTitle(tools);
     let title = truncateToWidth(name, room, "…");
     const files = work ? changedFileCount(calls) : 0;
     const labels = [count];
     if (files) labels.push(`${files} ${files === 1 ? "file" : "files"}`);
+
     title = theme.fg("accent", title);
     for (const label of labels) {
       const suffix = " · " + label;
       if (visibleWidth(title) + suffix.length > room) break;
       title += theme.fg("muted", suffix);
     }
+
     const arrow = theme.fg("muted", open ? "▾ " : "▸ ");
     layout.heading = {row: lines.length, marker: base};
     spans.push({
@@ -577,6 +652,7 @@ export function activity(
       height: 1,
       kind: "header",
     });
+
     lines.push(
       paint(" " + arrow + pad(title, room) + " " + right, base - 1, focused),
     );
@@ -592,11 +668,13 @@ export function activity(
     const left = indent + 2;
     const room = Math.max(1, width - left - 2);
     const detail = render?.(room, state.expandedHere);
+
     const target = fullTarget
       ?.split("\n")
       .map(replaceControlCharacters)
       .join("\n");
     const input = target ? targetRows(target, call, room, detail?.rows[0]) : [];
+
     const margin = " ".repeat(left);
     function append(rows: readonly string[], padding: number, source?: string) {
       spans.push({
@@ -608,15 +686,17 @@ export function activity(
       });
       for (const row of rows) lines.push(margin + row);
     }
+
     if (input.length > 0) append(input, 0, target);
     const start = lines.length;
-    if (detail && detail.rows.length > 0)
+    if (detail && detail.rows.length > 0) {
       append(detail.rows, detail.gutter, detail.source);
-    else if (render && !fullTarget && !call.images) {
+    } else if (render && !fullTarget && !call.images) {
       const waiting = call.state === "queued" || call.state === "running";
       append([theme.fg("muted", waiting ? "Waiting…" : "No output")], 0);
     }
-    if (lines.length > start && detail?.content)
+
+    if (lines.length > start && detail?.content) {
       results.push({
         card: call.card,
         at: start,
@@ -625,6 +705,8 @@ export function activity(
         width: room,
         content: detail.content,
       });
+    }
+
     return detail?.action;
   }
 
@@ -638,6 +720,7 @@ export function activity(
     if (!call.images || (call.verb === "Codemode" && expanded)) return;
     const settings = validImages(call.images);
     if (!settings) return;
+
     const left = indent + 2;
     const area = state.previews.layout(
       call.images.blocks,
@@ -648,16 +731,21 @@ export function activity(
       theme,
       settings,
     );
+
     if (
       expanded &&
       area.strips.length === 0 &&
       call.images.nativeFallback &&
       (!settings.showImages || !getCapabilities().images)
-    )
+    ) {
       return;
+    }
+
     for (const line of area.rows) lines.push(" ".repeat(left) + line);
-    if (!expanded && call.compact)
+    if (!expanded && call.compact) {
       appendResult(lines, call, call.compact, indent);
+    }
+
     return area;
   }
 
@@ -669,19 +757,23 @@ export function activity(
     parentIndex?: number,
   ) {
     const {card} = call;
-    // Moving the strip into Codemode's Output should not require opening
-    // a second fold just to see the larger images.
+
+    // Opening Codemode moves its images into Output. Open that section too, so
+    // the reader doesn't have to unfold twice to see them larger.
     if (call.verb === "Section" && call.images) state.folds.openByDefault(card);
+
     const requested = expandAll || state.folds.isOpen({kind: "call", card});
     const body =
       "view" in call ? call.view(requested, state.expandedHere) : call;
+
     if (!body) {
-      // Expansion changed the renderer's structure. Preserve the whole
-      // native card immediately, including its original mouse coordinates.
+      // Expansion changed the renderer's structure. Show the whole native card
+      // instead, with its original mouse coordinates.
       const at = lines.length;
       for (const line of card.render(width)) lines.push(line);
       spans.push({owner: card, at, left: 0, height: lines.length - at});
-      if (card instanceof Container)
+
+      if (card instanceof Container) {
         results.push({
           card,
           at,
@@ -690,8 +782,11 @@ export function activity(
           width,
           content: card,
         });
+      }
+
       return;
     }
+
     const {header, left, glyph, full, expandable} = callRow(
       theme,
       state,
@@ -702,6 +797,7 @@ export function activity(
       labelWidth,
       requested,
     );
+
     const expanded = requested && expandable;
     const row = lines.length;
     spans.push({
@@ -711,6 +807,7 @@ export function activity(
       left: indent + 2 + glyph.length,
       kind: "header",
     });
+
     lines.push(
       paint(
         header,
@@ -719,6 +816,7 @@ export function activity(
         expanded,
       ),
     );
+
     const actions = [...body.actions];
     const {input, render} = expanded
       ? {input: full, render: body.detail}
@@ -727,6 +825,7 @@ export function activity(
       const extra = appendResult(lines, call, render, indent, input);
       if (extra) actions.push(extra);
     }
+
     const images = appendImages(lines, call, row, indent, expanded);
     const metadata = {
       card,
@@ -738,22 +837,27 @@ export function activity(
       guideRows: expanded ? lines.length - row - 1 : undefined,
       parentIndex,
     };
+
     const index = headers.size;
     headers.set(row, metadata);
+
     if (expanded && call.children) {
       const children = call.children();
       const column = labelColumn(children, width);
-      for (const child of children)
+      for (const child of children) {
         appendCall(lines, child, column, indent + 2, index);
+      }
     }
   }
 
   function hit({x, y}: TuiMouseEvent): Header | undefined {
     if (x < base || x >= width) return;
     if (y === layout.heading?.row) return group;
+
     const row = headers.get(y);
-    if (row?.expandable && x >= row.marker)
+    if (row?.expandable && x >= row.marker) {
       return {card: row.card, kind: "call"};
+    }
   }
 
   return {
@@ -764,6 +868,7 @@ export function activity(
       spans.length = 0;
       results.length = 0;
       layout.heading = undefined;
+
       const lines: string[] = [""];
       if (group) {
         appendGroup(lines, group);
@@ -772,11 +877,14 @@ export function activity(
           return lines;
         }
       }
+
       if (open) {
         const column = labelColumn(calls, width);
-        for (const call of calls)
+        for (const call of calls) {
           appendCall(lines, call, column, group ? base + 2 : base);
+        }
       }
+
       return lines;
     },
     handleMouse: activityMouse(state, expandAll, results, hit),

@@ -22,23 +22,29 @@ export function actionCount(stop: Stop) {
 export function imageChoice(stop: Stop, choice: number) {
   const images = stop.images;
   if (!images) return;
+
   let index = choice - (stop.buttons?.copies.length ?? 0);
   if (index < 0) return;
+
   for (const strip of images.strips) {
     const tile = strip.tiles[index];
-    if (tile)
+    if (tile) {
       return {
         image: tile.source.image,
         offset: images.offset + strip.offset,
         label: `Image ${tile.index + 1} of ${images.count}`,
       };
+    }
     index -= strip.tiles.length;
   }
 }
 
-// Compose after guides and search, before Pi's overlays and selection. The
-// document contains no graphics or controls, so crop this placement to the
-// same source rectangle Pi would use for a partially visible image line.
+/**
+ * Crops a partly visible strip.
+ *
+ * The document holds no graphics, so this uses the source rectangle Pi would
+ * use for a partly visible image line.
+ */
 function clip(sequence: string, strip: Strip, hidden: number, rows: number) {
   if (rows === strip.rows) return sequence;
   const {heightPx} = strip.cell;
@@ -59,6 +65,10 @@ type Hit = {
 
 type Point = Pick<TuiMouseEvent, "screenX" | "screenY">;
 
+/**
+ * Draws image previews and their controls over the viewport, after guides and
+ * search but before Pi's overlays and selection.
+ */
 export function imageControls(
   tui: TuiAltScreen,
   view: ScrollView,
@@ -91,16 +101,20 @@ export function imageControls(
     const {left, expanded, strips} = area;
     const request = stop.kind === "images";
     const bg = request ? surfaces(theme).user.bg : undefined;
+
     function put(y: number, x: number, text: string, size: number) {
       const line = screen[y];
       if (line === undefined) return;
       const token = bg ? fill(theme, text, size, bg) : text;
       screen[y] = compositeTuiLine(line, token, x, size, width);
     }
+
     function drawZoom() {
-      if (!stop.parent)
+      if (!stop.parent) {
         put(first, left - 4, theme.style("❯", {fg: "accent", bold: true}), 1);
+      }
       if (!area.resizable) return;
+
       const [closed, open] =
         strips.length > 0 ? (["⊕", "⊖"] as const) : (["▸", "▾"] as const);
       const zoom: Hit = {
@@ -112,6 +126,7 @@ export function imageControls(
         action: "toggle",
       };
       hits.push(zoom);
+
       const hot = pointer && hit(pointer) === zoom;
       put(
         first,
@@ -123,18 +138,21 @@ export function imageControls(
         1,
       );
     }
+
     if (request && first >= 0) drawZoom();
     for (const strip of strips) {
       const start = first + strip.offset;
       const y = Math.max(0, start);
       const rows = Math.min(start + strip.rows, view.viewportHeight) - y;
       if (rows <= 0) continue;
+
       const placement = state.previews.placement(strip);
       if (!placement) {
         const text = placement === null ? "Image".slice(0, strip.columns) : "…";
         put(y, left, theme.fg("dim", text), text.length);
         continue;
       }
+
       const more = area.count - strip.tiles.length;
       if (!expanded && more > 0 && start >= 0) {
         const count = `+${more}`;
@@ -149,8 +167,9 @@ export function imageControls(
           action: "toggle",
         });
       }
-      // Never run a bitmap through visibleWidth. Pi caches the entire
-      // measured string for lines containing non-ASCII controls like ⊕.
+
+      // Don't measure this line once it holds the bitmap. Pi's visibleWidth
+      // caches the whole string for lines with non-ASCII controls like ⊕.
       const line = screen[y] ?? "";
       // Slicing drops the trailing reset, and Pi skips resets on image rows.
       screen[y] =
@@ -158,9 +177,10 @@ export function imageControls(
         clip(placement, strip, y - start, rows) +
         sliceByColumn(line, left, width - left) +
         "\u001B[0m";
+
       for (const tile of strip.tiles) {
         const height = Math.min(rows, start + tile.rows - y);
-        if (height > 0)
+        if (height > 0) {
           hits.push({
             stop,
             x: left + tile.left,
@@ -169,6 +189,7 @@ export function imageControls(
             height,
             action: tile,
           });
+        }
       }
     }
   }
@@ -184,10 +205,12 @@ export function imageControls(
       state.previews.beginPaint();
       hits.length = 0;
       top = view.scrollTop;
+
       for (const stop of stops) {
         if (stop.row >= top + view.viewportHeight) break;
-        if (stop.images && stop.lastRow >= top)
+        if (stop.images && stop.lastRow >= top) {
           draw(screen, width, theme, stop, stop.images, focus === stop);
+        }
       }
     },
     clear() {
@@ -207,6 +230,7 @@ export function imageControls(
         pointer = target && event;
         if (target) return {handled: true, render: false};
       }
+
       if (!target || event.type !== "click" || event.button !== "left") return;
       const {action, stop} = target;
       if (action === "toggle" && !all && stop.kind !== "message") {
@@ -217,9 +241,12 @@ export function imageControls(
     hint() {
       const target = pointer && hit(pointer);
       if (!target) return;
+
       const {stop, action} = target;
-      if (action === "toggle")
+      if (action === "toggle") {
         return stop.images?.expanded ? " Collapse images" : " Expand images";
+      }
+
       return ` Image ${action.index + 1} of ${stop.images?.count}`;
     },
   };

@@ -11,6 +11,8 @@ import {
 import {moved, selectedText, type SelectionFrame} from "./selection.js";
 import type {Stop} from "./stops.js";
 
+// ─── Selection ───
+
 const Point = Type.Object({
   scrollView: Type.Unknown(),
   row: Type.Integer(),
@@ -20,8 +22,13 @@ const Point = Type.Object({
 const Anchor = Compile(Point);
 const Selection = Compile(Type.Object({start: Point, end: Point}));
 
-// Pi applies inverse video after compositing. Remove the marker's own color
-// and inspection inversion only where Pi will invert it, never in the document.
+/**
+ * Removes a marker's own color and inspection inversion where Pi will invert
+ * it.
+ *
+ * Pi applies inverse video after compositing, so this changes only the painted
+ * screen, not the document.
+ */
 export function selectedMarkers(
   screen: string[],
   width: number,
@@ -31,18 +38,22 @@ export function selectedMarkers(
 ) {
   if (!Selection.Check(bounds) || bounds.start.scrollView !== view) return;
   const {start, end} = bounds;
+
   for (const stop of stops) {
     const {row} = stop;
     const y = row - view.scrollTop;
     if (row < start.row || y < 0) continue;
     if (row > end.row || y >= view.viewportHeight) break;
+
     const line = screen[y];
     if (!line) continue;
     if (
       stop.kind === "images" ||
       (stop.kind === "message" && stop.marker === undefined)
-    )
+    ) {
       continue;
+    }
+
     const left = stop.marker ?? 0;
     const right = left + {message: 1, work: 2, group: 2, call: 3}[stop.kind];
     const from = row === start.row ? Math.max(left, start.col) : left;
@@ -51,6 +62,7 @@ export function selectedMarkers(
         ? Math.min(right, end.col + (end.boundary ? 0 : 1))
         : right;
     if (to <= from) continue;
+
     const text = stripTerminalSequences(
       sliceByColumn(line, from, to - from, true),
     );
@@ -76,8 +88,12 @@ const Screen = Compile(
   }),
 );
 
-// Both native copy paths ask the same getter for the payload. Leave gestures,
-// cell boundaries, copy-on-select and delivery to Pi.
+/**
+ * Replaces the text of a selection.
+ *
+ * Both of Pi's copy paths ask the same getter for it, so gestures, cell
+ * boundaries, copy-on-select and delivery stay with Pi.
+ */
 function projectSelection(
   renderer: TuiAltScreen,
   host: ReturnType<typeof Screen.Parse>,
@@ -96,8 +112,10 @@ function projectSelection(
         !frame ||
         !Selection.Check(bounds) ||
         bounds.start.scrollView !== view
-      )
+      ) {
         return native();
+      }
+
       const value = selectedText(
         frame,
         bounds.start.row,
@@ -115,29 +133,36 @@ function projectSelection(
   function update(next: SelectionFrame) {
     const previous = frame;
     frame = next;
+
     const anchor = host.selectionAnchor;
     if (!Anchor.Check(anchor) || anchor.scrollView !== view) return;
     const bounds = host.getSelectionBounds();
     const {start, end} = Selection.Check(bounds)
       ? bounds
       : {start: anchor, end: anchor};
-    if (!previous || moved(previous, next, start.row, end.row))
+
+    if (!previous || moved(previous, next, start.row, end.row)) {
       renderer.resetTextSelection();
+    }
   }
 
-  // A selection anchored in rows we stop presenting is stale.
+  /** A selection anchored in rows that are no longer presented is stale. */
   function reset() {
     if (!frame) return;
     frame = undefined;
     const anchor = host.selectionAnchor;
-    if (Anchor.Check(anchor) && anchor.scrollView === view)
+    if (Anchor.Check(anchor) && anchor.scrollView === view) {
       renderer.resetTextSelection();
+    }
   }
 
   return {text, update, reset};
 }
 
+// ─── Editor border ───
+
 type Labels = {hint: string; latest: string};
+
 const EditorBox = Compile(
   Type.Object({
     component: Type.Unknown(),
@@ -146,9 +171,13 @@ const EditorBox = Compile(
   }),
 );
 
-// Pi's dock can contain pending messages and widgets on either side of the
-// editor. Use its measured box, never a row offset from the footer. Leave
-// clipped editors and borders with hidden-line counts alone.
+/**
+ * Paints labels into the editor's bottom border.
+ *
+ * Pi's dock can hold pending messages and widgets on either side of the editor,
+ * so this uses the measured box, not an offset from the footer. Clipped editors
+ * and borders with hidden-line counts stay as they are.
+ */
 function paintBorder(
   screen: string[],
   width: number,
@@ -160,11 +189,14 @@ function paintBorder(
     !EditorBox.Check(box) ||
     box.component !== editor ||
     box.rect.height !== box.lines.length
-  )
+  ) {
     return;
+  }
+
   const row = box.rect.y + box.rect.height - 1;
   let line = screen[row];
   if (!line || stripTerminalSequences(line) !== "─".repeat(width)) return;
+
   if (labels.hint) {
     line = compositeTuiLine(
       line,
@@ -175,6 +207,7 @@ function paintBorder(
     );
     screen[row] = line;
   }
+
   if (!labels.latest) return;
   const size = visibleWidth(labels.latest);
   const column = width - size - 2;
@@ -182,39 +215,48 @@ function paintBorder(
   return {row, column, width: size};
 }
 
-// [UNTIL] Pi exposes a viewport decoration pass. The primary scroll view is
-// the first full-width child at (0, 0). Use the floating Latest pass after
-// search and before overlays and selection. Pi handles clicks on its rectangle.
+// ─── Hooks ───
+
 type Paint = (
   screen: string[],
   width: number,
   selection: unknown,
 ) => Labels | undefined;
 
-// [UNTIL] Pi exposes focus and scrollbar events. The viewport consumes
-// both before extension listeners. A marker can defer a press until drag.
 type ViewportInput = (data: string) => boolean;
 
-// Restore an earlier wrapper exactly, but never overwrite a later one.
+/**
+ * Installs handlers and returns a function that restores the earlier ones.
+ *
+ * A handler that someone else installed later stays in place.
+ */
 export function installHooks(
   hooks: [target: object, prototype: object, key: string, handler: unknown][],
   conflict: () => void,
 ) {
   const undo: (() => void)[] = [];
+
   function restore() {
     for (const release of undo.splice(0)) release();
   }
+
   try {
     for (const [target, prototype, key, handler] of hooks) {
       const previous = Object.getOwnPropertyDescriptor(target, key);
-      if (previous || Reflect.get(target, key) !== Reflect.get(prototype, key))
+      if (
+        previous ||
+        Reflect.get(target, key) !== Reflect.get(prototype, key)
+      ) {
         conflict();
+      }
+
       Object.defineProperty(target, key, {
         value: handler,
         configurable: previous?.configurable ?? true,
         writable: true,
         enumerable: previous?.enumerable ?? true,
       });
+
       undo.push(() => {
         if (Reflect.get(target, key) !== handler) return;
         if (previous) Object.defineProperty(target, key, previous);
@@ -225,6 +267,7 @@ export function installHooks(
     restore();
     throw error;
   }
+
   return restore;
 }
 
@@ -237,7 +280,8 @@ function attach(
   input: ViewportInput,
 ) {
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
-  // that instance, even if Pi switches renderers before widget disposal.
+  // that instance, because Pi can switch renderers before the widget is
+  // disposed.
   const renderer = tui.valueOf();
   const host: unknown = renderer;
   if (!(renderer instanceof TuiAltScreen) || !Screen.Check(host)) return;
@@ -250,16 +294,22 @@ function attach(
       renderer["compositeScrollToEndIndicator"] !== composite ||
       renderer["getActiveSelectionText"] !== selection.text ||
       renderer["handleViewportInput"] !== observe
-    )
+    ) {
       conflict();
+    }
     return true;
   };
+
   const selection = projectSelection(renderer, host, view, active, fail);
   const fallback = host.compositeScrollToEndIndicator.bind(host);
   const bounds = host.getSelectionBounds.bind(host);
   const nativeInput = host.handleViewportInput.bind(host);
   let editorRows: {y: number; height: number} | undefined;
 
+  // [UNTIL] Pi exposes a viewport decoration pass. Its floating Latest pass
+  // runs after search and before overlays and selection, and Pi handles clicks
+  // on the rectangle. The primary scroll view is the first full-width child at
+  // (0, 0).
   function composite(
     screen: string[],
     layout: {
@@ -268,19 +318,24 @@ function attach(
     },
     width: number,
   ) {
-    if (!active() || layout.primaryScrollView !== view)
+    if (!active() || layout.primaryScrollView !== view) {
       return fallback(screen, layout, width);
+    }
+
     try {
       const labels = paint(screen, width, bounds());
+
       const editor = layout.root?.children?.[1]?.children?.[3];
       editorRows =
         EditorBox.Check(editor) && editor.component === tui.children[4]
           ? editor.rect
           : undefined;
+
       const rect =
         labels && paintBorder(screen, width, editor, tui.children[4], labels);
       // Prompts, overlays and clipped editors can leave no usable border.
       if (!rect) return fallback(screen, layout, width);
+
       Reflect.set(renderer, "scrollToEndIndicatorRect", rect);
       return screen;
     } catch (error) {
@@ -289,6 +344,9 @@ function attach(
     }
   }
 
+  // [UNTIL] Pi exposes focus and scrollbar events. The viewport consumes both
+  // before extension listeners see them. Reading them here also lets a marker
+  // hold back a press until a drag.
   function observe(data: string) {
     if (active()) {
       try {
@@ -323,10 +381,11 @@ function attach(
       );
     },
     copy(text: string) {
-      if (active())
+      if (active()) {
         void Promise.resolve(host.copyTextToClipboard(text)).catch(() =>
           tui.flash("Copy failed"),
         );
+      }
     },
     restore() {
       released = true;
@@ -336,8 +395,11 @@ function attach(
   };
 }
 
-// A mode switch retains the widget and viewport but replaces the renderer.
-// Attach on the first `sync` and again whenever the renderer changes.
+/**
+ * Attaches to Pi on the first `sync`, and again whenever the renderer changes.
+ *
+ * A mode switch keeps the widget and viewport but replaces the renderer.
+ */
 export function decorate(
   tui: TuiAltScreen,
   view: ScrollView,
@@ -347,9 +409,11 @@ export function decorate(
   input: ViewportInput,
 ) {
   let current: ReturnType<typeof attach>;
+
   return {
     sync() {
       if (current?.renderer === tui.valueOf()) return;
+
       current?.restore();
       current =
         tui.mode === "fullscreen"

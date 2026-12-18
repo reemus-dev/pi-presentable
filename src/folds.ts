@@ -5,8 +5,12 @@ export type Header = {
   card: Component;
 };
 
-// Work and groups start open, calls closed. A group's first card also
-// identifies a call, so each level needs its own preference.
+/**
+ * Work and groups start open, calls and images start closed.
+ *
+ * A group's first card also identifies a call, so each level keeps its own
+ * choices.
+ */
 export class Folds {
   private readonly work = new WeakMap<Component, boolean>();
   private readonly group = new WeakMap<Component, boolean>();

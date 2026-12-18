@@ -31,17 +31,31 @@ import {skillView} from "./skill.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
+/** Pi's `Container` keeps the rows of each child it rendered in `childLines`. */
+const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
+
+// ─── Message stops ───
+
 function addLinks(stop: Stop, meta: MessageLayout, top: number) {
   if (!meta.links) return;
+
   stop.links ??= new Map();
-  for (const [offset, line] of meta.links)
+  for (const [offset, line] of meta.links) {
     stop.links.set(top + offset - stop.row, line);
+  }
 }
 
-// Adjacent parts share one stop. Local actions survive unsafe or invisible
-// parts, but only a complete run can supply whole-message Markdown.
+/**
+ * Returns a function that adds rendered prose to `stops`. Adjacent parts of a
+ * message share one stop.
+ *
+ * Copying the whole message needs Markdown from every part, so one part that is
+ * invisible or has no copyable Markdown removes that action. Actions for single
+ * blocks stay.
+ */
 function messageStops(stops: Stop[]) {
   let markdown: string | undefined;
+
   return (
     block: Prose,
     meta: MessageLayout,
@@ -52,10 +66,12 @@ function messageStops(stops: Stop[]) {
     const {role, owner: card, part} = block;
     const lastRow = top + height - 1;
     let stop = stops.at(-1);
+
     if (!height) {
       markdown = undefined;
       return;
     }
+
     if (
       block.first ||
       stop?.kind !== "message" ||
@@ -80,18 +96,22 @@ function messageStops(stops: Stop[]) {
       markdown = block.first ? meta.markdown : undefined;
     } else {
       stop.lastRow = lastRow;
-      if (markdown !== undefined)
+      if (markdown !== undefined) {
         markdown =
           meta.markdown === undefined
             ? undefined
             : markdown + "\n\n" + meta.markdown;
-      for (const action of meta.local)
+      }
+
+      for (const action of meta.local) {
         stop.buttons?.copies.push({
           ...action,
           offset: top - stop.row + (action.offset ?? 0),
         });
+      }
     }
     addLinks(stop, meta, top);
+
     if (!block.last || !stop.buttons) return;
     if (markdown !== undefined) {
       stop.buttons.message = {label: "Markdown", text: markdown};
@@ -101,10 +121,15 @@ function messageStops(stops: Stop[]) {
   };
 }
 
-const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
+// ─── Native position ───
 
-// Pi measures native rows after the wrapper is detached. Resolve toggles by
-// the owning card, never by reusing a scroll offset across two layouts.
+/**
+ * Finds `target`, or the first card in view, and its row in Pi's native layout.
+ *
+ * Card heights differ between the two views, so a scroll offset from one points
+ * at different content in the other. The rows are only current after Pi has
+ * rendered the native chat.
+ */
 export function nativeAnchor(
   document: Container,
   chat: Container,
@@ -112,31 +137,40 @@ export function nativeAnchor(
   target?: Component,
 ) {
   if (viewport.isFollowingEnd && !target) return;
+
   const root: unknown = document["childLines"];
   const layout: unknown = chat["childLines"];
   if (
     !Layout.Check(root) ||
     !Layout.Check(layout) ||
     layout.parts.length !== chat.children.length
-  )
+  ) {
     return;
+  }
+
+  // The header and loaded resources sit above the chat.
   const [a, b] = root.parts;
   if (!Array.isArray(a) || !Array.isArray(b)) return;
+
   let row = a.length + b.length;
   for (const [i, card] of chat.children.entries()) {
     const rows = layout.parts[i];
     if (!Array.isArray(rows)) return;
+
     if (
       target
         ? card === target
         : row + rows.length > viewport.scrollTop &&
           rows.length > 0 &&
           !(card instanceof Spacer)
-    )
+    ) {
       return {card, row};
+    }
     row += rows.length;
   }
 }
+
+// ─── Activity ───
 
 type CachedActivity = {
   state: ActivityState;
@@ -150,8 +184,12 @@ type CachedActivity = {
   meta: ActivityLayout;
 };
 
-// One entry per surviving heading. Never memoize a live body, custom
-// renderer or expansion. A cached row still routes clicks to its own card.
+/**
+ * Rendered activity, keyed by the card that owns its heading.
+ *
+ * Running calls, custom renderers, and open or focused rows aren't stored. They
+ * can change while every value that `groupView` compares stays the same.
+ */
 const activitiesByCard = new WeakMap<Component, CachedActivity>();
 
 function sameBatch(
@@ -177,6 +215,7 @@ function groupView(
   const base = group.parent ? 3 : 1;
   const key = work ?? calls[0]?.card;
   if (!key) throw new Error("An activity needs an owning card");
+
   const selected = focus?.kind === "message" ? undefined : focus;
   const reusable =
     !all &&
@@ -191,6 +230,7 @@ function groupView(
             selected?.card !== call.card)),
     );
   const open = state.folds.isOpen({kind: work ? "work" : "group", card: key});
+
   if (reusable) {
     const previous = activitiesByCard.get(key);
     if (
@@ -201,9 +241,11 @@ function groupView(
       previous.colors === theme.colors &&
       previous.open === open &&
       sameBatch(previous, group)
-    )
+    ) {
       return previous;
+    }
   }
+
   const meta: ActivityLayout = {headers: new Map(), spans: []};
   const component = activity(
     calls,
@@ -216,7 +258,9 @@ function groupView(
     base,
     group.flat,
   );
+
   if (reusable) {
+    // Keep the component. Its mouse handler still matches the stored rows.
     const rows = component.render(width);
     component.render = () => rows;
     activitiesByCard.set(key, {
@@ -231,6 +275,7 @@ function groupView(
       colors: theme.colors,
     });
   }
+
   return {component, meta};
 }
 
@@ -243,6 +288,7 @@ function addActivity(
 ) {
   const head = group.calls[0]?.card;
   if (!head) return;
+
   let root = parent;
   if (meta.heading) {
     const row = top + meta.heading.row;
@@ -254,11 +300,11 @@ function addActivity(
       marker: meta.heading.marker,
       parent,
     };
-
     stops.push(root);
   }
-  // Cached layouts contain only local indices. Resolve them against
-  // this frame, never against stops from a previous render.
+
+  // A stored layout is reused at new positions, so `parentIndex` counts from
+  // the first call of this activity, not from the start of `stops`.
   const first = stops.length;
   for (const [offset, {parentIndex, bodyRows, ...header}] of meta.headers) {
     const row = top + offset;
@@ -270,11 +316,16 @@ function addActivity(
       parent: parentIndex === undefined ? root : stops[first + parentIndex],
     });
   }
+
   return root;
 }
 
-// Standalone cards stay visible when Work closes. Exclude their entire
-// measured height from its guide, including native rows without stops.
+/**
+ * Returns the Work that continues past `group`, or nothing when prose ends it.
+ *
+ * Standalone cards appear among Work's rows but don't fold with it, so its
+ * guide skips their full height, including native rows without stops.
+ */
 function trackWork(
   work: Stop | undefined,
   group: Group,
@@ -283,13 +334,20 @@ function trackWork(
 ) {
   if (!work || group.parent) return work;
   if ("prose" in group) return;
+
   const start = top - work.row;
   (work.guideGaps ??= []).push({start, end: start + height});
   return work;
 }
 
-// Extend the request inside its last padding row, without changing cached
-// Markdown, prompt zones, or the native skill's mouse coordinates.
+// ─── Request images ───
+
+/**
+ * Adds image previews to a request, above the last padding row of its panel.
+ *
+ * In a message, that row also carries the prompt-end marker that terminals use
+ * for navigation, so it has to stay last.
+ */
 function requestPanel(
   group: Group,
   content: Component,
@@ -302,16 +360,20 @@ function requestPanel(
   const card = requestOwner(group);
   const images = card && requestImages(card);
   if (!card || !images || images.length === 0) return content;
+
   const expanded = all || state.folds.isOpen({kind: "images", card});
   let height = 0;
+
   return {
     invalidate: () => content.invalidate(),
     handleMouse(event) {
+      // Pi reports the height of the whole panel. The content expects its own.
       if (event.y < height) return content.handleMouse?.({...event, height});
     },
     render(width) {
       const rows = content.render(width);
       height = rows.length;
+
       const inset = readingInset(width);
       const left = inset + 2;
       const area = state.previews.layout(
@@ -323,20 +385,27 @@ function requestPanel(
         theme,
       );
       panels.set(card, area);
+
       const bg = surfaces(theme).user.bg;
       const blank = fill(theme, "", width, bg);
       const pictures = area.rows.map((line) =>
         fill(theme, " ".repeat(left) + line, width, bg),
       );
+
+      // An image-only request renders no rows, so it has no panel to extend.
       if (height === 0 && "prose" in group) {
         const panel = [blank, ...pictures, blank];
         markPrompt(panel, group.prose);
         return panel;
       }
+
+      // The rows can be the message cache's own array, so return a copy.
       return rows.toSpliced(height - 1, 0, blank, ...pictures);
     },
   };
 }
+
+// ─── Chat ───
 
 export function renderChat(
   view: Container,
@@ -351,6 +420,7 @@ export function renderChat(
   const activities = new Map<number, ActivityLayout>();
   const messages = new Map<number, MessageLayout>();
   const panels = new Map<Component, ImageArea>();
+
   view.children = groups.map((group, index) => {
     if ("component" in group) {
       const {component} = group;
@@ -367,9 +437,11 @@ export function renderChat(
           requestImages,
         );
       }
+
       if (component instanceof ThinkingBox) component.setNested(!!group.parent);
       return component;
     }
+
     if ("prose" in group) {
       const block = group.prose;
       const focused =
@@ -378,6 +450,7 @@ export function renderChat(
         focus.part === block.part;
       const meta: MessageLayout = {end: 0, local: [], spans: []};
       messages.set(index, meta);
+
       return requestPanel(
         group,
         message(block, theme, focused, meta, group.parent ? 2 : 0),
@@ -388,13 +461,16 @@ export function renderChat(
         requestImages,
       );
     }
+
     const item = groupView(group, state, expand.activity, theme, width, focus);
     activities.set(index, item.meta);
     return item.component;
   });
   const rows = view.render(width);
+
   const stops: Stop[] = [];
   const addMessage = messageStops(stops);
+
   function addPanel(
     group: Exclude<Group, {calls: Call[]}>,
     meta: MessageLayout | undefined,
@@ -404,7 +480,10 @@ export function renderChat(
   ) {
     const card = requestOwner(group);
     const images = card && panels.get(card);
+    // Leaves out the previews and the blank row above them. An image-only
+    // request has 1 row left, its top padding.
     const textHeight = images ? height - images.rows.length - 1 : height;
+
     if ("prose" in group && meta && (!images || textHeight > 1)) {
       addMessage(group.prose, meta, top, textHeight, parent);
     } else if (card && textHeight > 1) {
@@ -418,6 +497,7 @@ export function renderChat(
         lastRow: top + textHeight - 1,
       });
     }
+
     if (card && images) {
       stops.push({
         kind: "images",
@@ -431,20 +511,26 @@ export function renderChat(
       });
     }
   }
+
   const spans: SelectionFrame["spans"] = [];
-  // Use the heights Pi measured, including native cards we don't project.
+  // Pi's measured heights also cover native cards, which have no layout here.
   const layout: unknown = view["childLines"];
-  if (!Layout.Check(layout) || layout.parts.length !== groups.length)
+  if (!Layout.Check(layout) || layout.parts.length !== groups.length) {
     return {rows, stops, spans, width};
+  }
+
   const {parts} = layout;
   let top = 0;
   let work: Stop | undefined;
+
   for (const [index, group] of groups.entries()) {
     const part = parts[index];
     if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
+
     const height = part.length;
     work = trackWork(work, group, top, height);
     const parent = group.parent ? work : undefined;
+
     if ("calls" in group) {
       const meta = activities.get(index);
       if (meta) {
@@ -456,12 +542,14 @@ export function renderChat(
       const meta = messages.get(index);
       if (meta) {
         const owner = "prose" in group ? group.prose.owner : group.component;
-        for (const span of meta.spans)
+        for (const span of meta.spans) {
           spans.push({...span, owner, at: top + span.at});
+        }
       }
       addPanel(group, meta, top, height, parent);
     }
     top += height;
   }
+
   return {rows, stops, spans, width};
 }

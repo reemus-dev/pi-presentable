@@ -24,9 +24,14 @@ import {markdownAction} from "./messages.js";
 import type {CardFields} from "./projection.js";
 import {questionReceipt} from "./questions.js";
 
-// Pi exports CustomMessageComponent but not its session-entry counterpart.
 const Metadata = Type.Object({customType: Type.String()});
 const NoticeMetadata = Compile(Metadata);
+
+/**
+ * A custom session entry.
+ *
+ * Pi exports `CustomMessageComponent` but not this counterpart.
+ */
 const Entry = Compile(
   Type.Object({
     entry: Metadata,
@@ -35,12 +40,15 @@ const Entry = Compile(
     setExpanded: Type.Function([Type.Boolean()], Type.Void()),
   }),
 );
+
 const Child = Compile(
   Type.Object({
     render: Type.Function([Type.Number()], Type.Array(Type.String())),
     invalidate: Type.Function([], Type.Void()),
   }),
 );
+
+// ─── Expansion ───
 
 export function expand(
   card: ToolExecutionComponent,
@@ -50,7 +58,8 @@ export function expand(
     expandedHere.add(card);
     card.setExpanded(true);
   } else if (card["argsPending"] === true) {
-    // Pi normally refreshes partial arguments when rendering the outer shell.
+    // Pi refreshes partial arguments when it renders the outer shell, which we
+    // bypass.
     card.setExpanded(true);
   }
 }
@@ -60,9 +69,12 @@ export function restoreExpansion(card: Component) {
     card instanceof ToolExecutionComponent ||
     card instanceof CustomMessageComponent ||
     Entry.Check(card)
-  )
+  ) {
     card.setExpanded(false);
+  }
 }
+
+// ─── Reading cards ───
 
 function plainContainer(
   component: Component | undefined,
@@ -86,14 +98,19 @@ function plainBox(component: Component | undefined): component is Box {
   );
 }
 
-// A renderer's own preview may be wrapped in a button or nested layout.
-// Leave the entire card native rather than moving or hiding that preview.
+/**
+ * Whether a renderer draws its own image, which may sit inside a button or
+ * nested layout.
+ *
+ * Such a card stays native, because composing it could move or hide that image.
+ */
 function hasImage(parts: readonly Component[], depth = 0): boolean {
   if (depth > 16) return true;
   return parts.some((part) => {
     if (part instanceof Image) return true;
-    if (part instanceof Container || part instanceof Box)
+    if (part instanceof Container || part instanceof Box) {
       return hasImage(part.children, depth + 1);
+    }
     if (part instanceof MouseRegion) {
       const child: unknown = part["child"];
       return !Child.Check(child) || hasImage([child], depth + 1);
@@ -119,11 +136,17 @@ const ImageShell = Compile(
   }),
 );
 
-// Pi owns the suffix after the renderer. Do not consume a custom component
-// just because it too happens to be an Image or Spacer.
+/**
+ * Returns the card's image settings if the images after the renderer are the
+ * ones Pi added for `blocks`.
+ *
+ * A custom component can also be an Image or Spacer, so the type alone proves
+ * nothing.
+ */
 export function validImages({card, blocks}: ResultImages) {
   const shell: unknown = card;
   if (!ImageShell.Check(shell)) return;
+
   const {
     imageSources: sources,
     imageComponents: components,
@@ -131,6 +154,7 @@ export function validImages({card, blocks}: ResultImages) {
     showImages,
     imageWidthCells,
   } = shell;
+
   const count = showImages && getCapabilities().images ? blocks.length : 0;
   if (
     sources.length !== count ||
@@ -138,8 +162,10 @@ export function validImages({card, blocks}: ResultImages) {
     spacers.length !== count ||
     card.children.length !== 2 + count * 2 ||
     !(card.children[0] instanceof Spacer)
-  )
+  ) {
     return;
+  }
+
   const valid = sources.every((source, i) => {
     const block = blocks[i];
     return (
@@ -153,13 +179,18 @@ export function validImages({card, blocks}: ResultImages) {
       card.children[3 + 2 * i] === components[i]
     );
   });
+
   if (valid) return {showImages, imageWidthCells};
 }
 
-// Bypass only Pi's outer click-to-toggle regions. A MouseRegion installed by
-// the extension is a real control and stays in the measured body.
+/**
+ * Unwraps a card, bypassing only Pi's outer click-to-toggle regions.
+ *
+ * A region installed by the extension is a real control and stays in the body.
+ */
 function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
   if (images ? !validImages(images) : card.children.length !== 2) return;
+
   const shell = card.children[1];
   if (shell === card["contentTextRegion"]) {
     const fallback: unknown = card["contentText"];
@@ -168,12 +199,15 @@ function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
     if (typeof text === "string") return {parts: [new Text(text, 0, 0)]};
     return;
   }
+
   if (
     !(shell instanceof Box || shell instanceof Container) ||
     (shell !== card["contentBox"] && shell !== card["selfRenderContainer"])
-  )
+  ) {
     return;
+  }
   if (shell.children.length > 2) return;
+
   const parts: Component[] = [];
   let resultAt;
   for (const [index, region] of shell.children.entries()) {
@@ -184,11 +218,18 @@ function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
     if (plainContainer(child)) parts.push(...child.children);
     else parts.push(child);
   }
+
   return {parts, resultAt};
 }
 
-// Only lift an ordinary heading. Stripping arbitrary escapes can expose
-// concealed text. Never derive a custom label or clipboard from tool data.
+// ─── Titles and text ───
+
+/**
+ * Removes ordinary colors and emphasis.
+ *
+ * It returns nothing when other control sequences remain, because stripping
+ * those could expose concealed text.
+ */
 function plain(text: string) {
   const value = text.replaceAll(
     // oxlint-disable-next-line no-control-regex -- only foreground, emphasis and resets
@@ -206,8 +247,10 @@ function heading(component: Component | undefined) {
     "handleMouse" in component ||
     "handleInput" in component ||
     component["customBgFn"] !== undefined
-  )
+  ) {
     return;
+  }
+
   const text: unknown = component["text"];
   return typeof text === "string" ? text : undefined;
 }
@@ -215,7 +258,7 @@ function heading(component: Component | undefined) {
 function bodyText(rows: readonly string[]): CopyAction | undefined {
   const lines = [];
   for (const row of rows) {
-    // Remove only hyperlink anchors, never the displayed text between them.
+    // Remove only the hyperlink anchors and keep the text between them.
     const line = plain(
       // oxlint-disable-next-line no-control-regex -- OSC 8 hyperlink targets
       row.replaceAll(/\u001B\]8;[^\u001B\u0007]*(?:\u0007|\u001B\\)/gu, ""),
@@ -223,6 +266,7 @@ function bodyText(rows: readonly string[]): CopyAction | undefined {
     if (line === undefined) return;
     lines.push(line.trimEnd());
   }
+
   const text = lines.join("\n").trimEnd();
   if (text) return {label: "displayed text", text};
 }
@@ -237,11 +281,14 @@ function splitTitle(text: string, names: string[]) {
   const [first = "", ...rest] = text.split("\n");
   const line = plain(first)?.trim();
   if (!line) return;
+
   for (const name of names) {
     if (!name) continue;
     for (const prefix of [name, `[${name}]`]) {
-      if (line.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase())
+      if (line.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) {
         continue;
+      }
+
       const suffix = line.slice(prefix.length);
       if (suffix && !/^[ :·•]/u.test(suffix)) continue;
       return {
@@ -252,8 +299,12 @@ function splitTitle(text: string, names: string[]) {
   }
 }
 
-// Keep the hook names and outcome in view. Move the renderer’s bookkeeping
-// beneath them only when both of its plain text rows match.
+/**
+ * Puts the hook names and outcome in the header and moves the renderer's
+ * bookkeeping beneath them.
+ *
+ * This applies only when both of its plain text rows match.
+ */
 function hookReport(target: string, parts: Component[]) {
   const match =
     /^[✓✗] (\S+) · (\d+) hooks · (\d+) failed · (\d+) files · (\d+) changed · continue=(yes|no|unknown)$/u.exec(
@@ -261,9 +312,11 @@ function hookReport(target: string, parts: Component[]) {
     );
   const hooks = plain(heading(parts[1]) ?? "");
   if (!match || !hooks?.startsWith("Hooks: ")) return;
+
   const [, event, count, failed, files, changed, proceed] = match;
   const names = hooks.slice(7) || "No hooks";
   const details = `${event} · ${count} ${count === "1" ? "hook" : "hooks"} · ${failed} failed · ${files} ${files === "1" ? "file" : "files"} · continue=${proceed}`;
+
   return {
     target: changed === "0" ? names : `${names} · ${changed} changed`,
     parts: [new Text(details, 0, 0), ...parts.slice(2)],
@@ -277,17 +330,23 @@ function toolSummary(
   prompt?: Component,
 ) {
   let target = suffix;
-  if (name === "subagent")
+  if (name === "subagent") {
     target = target.replace(/^(?:\[ok\]|[✓↻◌✗]) • /u, "");
-  else if (state === "done") target = target.replace(/^(?:\[ok\]|✓) • /u, "");
-  else if (state === "running" || state === "queued")
+  } else if (state === "done") {
+    target = target.replace(/^(?:\[ok\]|✓) • /u, "");
+  } else if (state === "running" || state === "queued") {
     target = target.replace(/^[↻◌] • /u, "");
-  else if (state === "failed") target = target.replace(/^✗ • /u, "");
+  } else if (state === "failed") {
+    target = target.replace(/^✗ • /u, "");
+  }
   if (name !== "subagent") return target;
+
   const fields = target.split(" • ");
   const count = fields.at(-1);
-  if (fields.length < 3 || !count || !/^\d+ tools?$/u.test(count))
+  if (fields.length < 3 || !count || !/^\d+ tools?$/u.test(count)) {
     return target;
+  }
+
   fields.pop();
   const assignment = fields.slice(1).join(" • ");
   const full: unknown =
@@ -298,29 +357,46 @@ function toolSummary(
     if (
       normalized === assignment ||
       (prefix && prefix !== assignment && normalized.startsWith(prefix))
-    )
+    ) {
       fields.splice(1);
+    }
   }
+
   fields.splice(1, 0, count);
   return fields.join(" · ");
 }
 
-// Mount measured sections so Pi dispatches mouse events against exactly the
-// rows we painted, without rendering an extension a second time to size a gap.
+// ─── Composing ───
+
+/**
+ * Separates the call from its result with a gap.
+ *
+ * The measured rows are mounted as they are, so mouse events match what was
+ * painted and the extension isn't rendered again to size the gap.
+ */
 function sections(parts: Component[], boundary: number, width: number) {
   const content = new Container();
   if (boundary <= 0 || boundary >= parts.length) {
     content.children = parts;
     return content;
   }
+
   let last = "";
   for (const children of [parts.slice(0, boundary), parts.slice(boundary)]) {
     const section = new Container();
     section.children = children;
     const rows = section.render(width);
+
     const first = stripTerminalSequences(rows[0] ?? "").trim();
-    if (last && first && !/^[─━═-]+$/u.test(last) && !/^[─━═-]+$/u.test(first))
+    if (
+      last &&
+      first &&
+      !/^[─━═-]+$/u.test(last) &&
+      !/^[─━═-]+$/u.test(first)
+    ) {
       content.addChild(new Spacer());
+    }
+
     content.addChild({
       render: () => rows,
       invalidate: () => section.invalidate(),
@@ -328,6 +404,7 @@ function sections(parts: Component[], boundary: number, width: number) {
     });
     last = stripTerminalSequences(rows.at(-1) ?? "").trim();
   }
+
   return content;
 }
 
@@ -353,6 +430,7 @@ function compose(
 ): Body {
   let start = 0;
   while (start < parts.length && heading(parts[start]) === "") start++;
+
   const text = heading(parts[start]);
   const title = text ? splitTitle(text, names) : undefined;
   if (title) {
@@ -363,6 +441,7 @@ function compose(
       while (separator(parts[start], Spacer)) start++;
     }
   }
+
   const suffix = title?.target ?? "";
   const target = state
     ? toolSummary(
@@ -372,18 +451,22 @@ function compose(
         open ? parts[start] : undefined,
       )
     : suffix;
+
   const body: Body = {target, actions: []};
   if (!open) return body;
+
   const children = parts.slice(start);
   let boundary = resultAt - start;
   if (title?.rest) {
     children.unshift(new Text(title.rest, 0, 0));
     boundary++;
   }
+
   if (children.length === 0 && target) {
     body.actions.push({label: "displayed text", text: target});
     return body;
   }
+
   body.detail = (width) => {
     const content = sections(children, boundary, width);
     const rows = content.render(width);
@@ -391,8 +474,11 @@ function compose(
     const action = markdownAction(single, rows, width) ?? bodyText(rows);
     return {rows, gutter: 0, content, action};
   };
+
   return body;
 }
+
+// ─── Notices ───
 
 function noticeParts(component: Container) {
   const body = component.children[1];
@@ -400,8 +486,11 @@ function noticeParts(component: Container) {
   return body ? [body] : [];
 }
 
-// The harness records outcomes even if the renderer changes its wording.
-// Read only check classification, never hook commands, names or output.
+/**
+ * The harness records outcomes even if the renderer changes its wording.
+ *
+ * This reads only the check classification, not hook commands, names or output.
+ */
 const HookDetails = Compile(
   Type.Object({
     event: Type.String(),
@@ -414,11 +503,14 @@ const HookDetails = Compile(
 function noticeStatus(name: string, metadata: object, summary: string) {
   const marked = /^[✗×✕✖]/u.test(summary);
   if (name !== "filehooks") return {failed: marked};
+
   const details = "details" in metadata ? metadata.details : undefined;
   if (!HookDetails.Check(details)) return {failed: marked};
+
   const failed = marked || details.executedHooks.some(({code}) => code !== 0);
   const {event} = details;
   if (event !== "turn_end" && event !== "agent_before_settle") return {failed};
+
   return {
     failed,
     checks: event,
@@ -432,8 +524,10 @@ export function notice(component: Component): Call | undefined {
     !(component instanceof Container) ||
     component.children.length !== 2 ||
     !(component.children[0] instanceof Spacer)
-  )
+  ) {
     return;
+  }
+
   const message = component instanceof CustomMessageComponent;
   if (!message && !Entry.Check(component)) return;
   const metadata: unknown = message ? component["message"] : component.entry;
@@ -441,12 +535,15 @@ export function notice(component: Component): Call | undefined {
   if (message && component["customComponent"] !== component.children[1]) return;
   const name = plain(metadata.customType)?.trim();
   if (!name) return;
+
   const parts = noticeParts(component);
   if (hasImage(parts)) return;
+
   const label = readable(name);
   const names = [name, label];
   const summary = compose(parts, names, false).target;
   const {failed, ...status} = noticeStatus(name, metadata, summary);
+
   return {
     card: component,
     label,
@@ -458,32 +555,50 @@ export function notice(component: Component): Call | undefined {
       if (open && expanded === false) {
         component.setExpanded(true);
         expandedHere.add(component);
-      } else if (!open && expandedHere.delete(component))
+      } else if (!open && expandedHere.delete(component)) {
         component.setExpanded(false);
-      if (open && !component.children[1] && expandedHere.delete(component))
+      }
+      if (open && !component.children[1] && expandedHere.delete(component)) {
         component.setExpanded(false);
+      }
+
       const current = noticeParts(component);
       const report =
         name === "filehooks" ? hookReport(summary, current) : undefined;
-      if (report)
+      if (report) {
         return {...compose(report.parts, [], open), target: report.target};
+      }
+
       const body = compose(current, names, open);
       if (failed) body.target = body.target.replace(/^[✗×✕✖]\s*/u, "");
       if (!open && !body.target) {
         const first = heading(current[0])?.split("\n")[0];
-        if (first && !splitTitle(first, names))
+        if (first && !splitTitle(first, names)) {
           body.target = plain(first) ?? "";
+        }
       }
+
       return body;
     },
   };
 }
 
-// A renderer may only supply a compact body. Retry expansion after the
-// result changes or the reader closes it, not on every unrelated paint.
+// ─── Tool calls ───
+
+/**
+ * Results whose renderer supplies only a compact body.
+ *
+ * Expansion is tried again after the result changes or the reader closes it,
+ * not on every paint.
+ */
 const compactOnly = new WeakMap<ToolExecutionComponent, object>();
-// A renderer can introduce its own image only when opened. Leave both
-// states to Pi for the lifetime of that result once we have observed it.
+
+/**
+ * Results that can't be composed once opened, for example because the renderer
+ * adds its own image.
+ *
+ * Pi renders them for as long as that result lasts.
+ */
 const opaque = new WeakMap<ToolExecutionComponent, object>();
 
 export function nativeCall(
@@ -497,20 +612,25 @@ export function nativeCall(
   const rawLabel = plain(definition?.label ?? "")?.trim() || tool || "Tool";
   const label = readable(rawLabel);
   const names = [tool, rawLabel, label];
-  // Pi mounts its compact fallback Text directly, without caching a call
-  // component. Leave a failed custom renderer's fallback entirely to Pi.
+
+  // If a custom renderer fails, Pi mounts its compact fallback without caching
+  // a component. Leave that fallback entirely to Pi.
   const customCall = definition?.renderCall !== undefined;
   const customResult = definition?.renderResult !== undefined;
+
   function currentParts() {
     if (customCall && card["callRendererComponent"] === undefined) return;
     if (
       customResult &&
       card["result"] !== undefined &&
       card["resultRendererComponent"] === undefined
-    )
+    ) {
       return;
+    }
+
     const layout = toolParts(card, images);
     if (!layout || hasImage(layout.parts)) return;
+
     const receipt =
       tool === "ask_user_question" &&
       rawLabel === "Ask User Question" &&
@@ -520,22 +640,27 @@ export function nativeCall(
         : undefined;
     return {...layout, receipt};
   }
+
   function display(
     {parts, resultAt, receipt}: NonNullable<ReturnType<typeof currentParts>>,
     open: boolean,
   ): Body {
     if (!receipt) return compose(parts, names, open, state, resultAt);
+
     const body: Body = {target: receipt.target, actions: []};
-    if (open)
+    if (open) {
       body.detail = (width) => {
         const rows = receipt.rows(width);
         return {rows, gutter: 0, action: bodyText(rows)};
       };
+    }
     return body;
   }
+
   if (opaque.has(card) && opaque.get(card) === card["result"]) return;
   const compact = currentParts();
   if (!compact) return;
+
   return {
     card,
     state,
@@ -546,46 +671,57 @@ export function nativeCall(
     view(open, expandedHere) {
       const result: unknown = card["result"];
       const refresh = card["argsPending"] === true || card["expanded"] !== open;
+
       if (open) {
         if (
           card["expanded"] === false &&
           card["argsPending"] !== true &&
           result !== undefined &&
           compactOnly.get(card) === result
-        )
+        ) {
           return display(compact, true);
+        }
         expand(card, expandedHere);
       } else {
         compactOnly.delete(card);
         if (
           (expandedHere.delete(card) && card["expanded"] === true) ||
           card["argsPending"] === true
-        )
+        ) {
           card.setExpanded(false);
+        }
         if (
           (card["expanded"] === true && !compact.receipt) ||
           definition === undefined
-        )
+        ) {
           return {target: "", actions: []};
+        }
       }
+
       const parts = refresh ? currentParts() : compact;
       if (!parts) {
-        if (typeof result === "object" && result !== null)
+        if (typeof result === "object" && result !== null) {
           opaque.set(card, result);
+        }
         expandedHere.delete(card);
         return;
       }
+
       const body = display(parts, open);
       if (!open || !body.detail) return body;
+
       const render = body.detail;
       body.detail = (width, owned) => {
         const detail = render(width, owned);
         if (detail.rows.length > 0 || !owned.has(card)) return detail;
-        // A compact-only renderer must not disappear when opened.
+
+        // Keep the compact body if the renderer shows nothing when opened.
         card.setExpanded(false);
         owned.delete(card);
-        if (typeof result === "object" && result !== null)
+        if (typeof result === "object" && result !== null) {
           compactOnly.set(card, result);
+        }
+
         const restored = currentParts();
         if (!restored) return detail;
         const fallback = display(restored, true);

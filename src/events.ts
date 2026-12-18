@@ -38,7 +38,10 @@ const Summary = Compile(
   }),
 );
 
-// Pi replaces the region on invalidation. Cache only for that display's lifetime.
+/**
+ * Pi replaces the region on invalidation, so an entry lasts as long as that
+ * display.
+ */
 const summaries = new WeakMap<MouseRegion, Markdown>();
 
 function isMarkdownTheme(value: unknown): value is MarkdownTheme {
@@ -56,13 +59,17 @@ export function timelineEvent(component: Component): Call | undefined {
       component instanceof CompactionSummaryMessageComponent ||
       component instanceof BranchSummaryMessageComponent
     )
-  )
+  ) {
     return;
+  }
+
   const [region] = component.children;
-  if (component.children.length !== 1 || !(region instanceof MouseRegion))
+  if (component.children.length !== 1 || !(region instanceof MouseRegion)) {
     return;
+  }
   const content: unknown = region["child"];
   if (!(content instanceof Container) || content.children.length !== 3) return;
+
   const [title, gap, body] = content.children;
   if (
     !(
@@ -70,8 +77,10 @@ export function timelineEvent(component: Component): Call | undefined {
       gap instanceof Spacer &&
       (body instanceof Text || body instanceof Markdown)
     )
-  )
+  ) {
     return;
+  }
+
   const fields: unknown = component;
   if (!Summary.Check(fields)) return;
   const {message, messageId, timestamp, markdownTransformers} = fields;
@@ -81,10 +90,13 @@ export function timelineEvent(component: Component): Call | undefined {
     (compacted
       ? CompactionSummaryMessageComponent
       : BranchSummaryMessageComponent)
-  )
+  ) {
     return;
+  }
+
   const theme: unknown = Reflect.get(component, "markdownTheme");
   if (!isMarkdownTheme(theme)) return;
+
   return {
     card: component,
     verb: "Notice",
@@ -98,8 +110,9 @@ export function timelineEvent(component: Component): Call | undefined {
     detail(width) {
       let markdown = summaries.get(region);
       if (!markdown) {
-        // Match Pi's summary transform before it adds its own heading. Never
-        // attach the native click region or use the message as a copy source.
+        // Pi transforms the summary before adding its own heading. Repeat that
+        // here, because reusing the native region would also bring its click
+        // handler.
         markdown = new Markdown("", 0, 0, theme, undefined, {
           transform(_, availableWidth) {
             const context: MarkdownTransformContext = {
@@ -109,6 +122,7 @@ export function timelineEvent(component: Component): Call | undefined {
               messageId,
               timestamp,
             };
+
             let text = message.summary;
             for (const transform of markdownTransformers) {
               try {
@@ -123,6 +137,7 @@ export function timelineEvent(component: Component): Call | undefined {
         });
         summaries.set(region, markdown);
       }
+
       const rows = markdown.render(width);
       return {rows, gutter: 0, action: markdownAction(markdown, rows, width)};
     },

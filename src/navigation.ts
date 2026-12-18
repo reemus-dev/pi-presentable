@@ -22,8 +22,17 @@ import {isTurn, locate, type Stop, type Turn} from "./stops.js";
 
 type Frame = {stops: Stop[]; top: number};
 
-// A single streamed row can push a visible header offscreen. Compare its
-// own span so output from a later stop doesn't interrupt following.
+const INSPECTION_KEYS = ["up", "down", "left", "right", "enter"] as const;
+
+// ─── Stop lookups ───
+
+/**
+ * Finds an open call whose own new rows pushed its header offscreen, which a
+ * single streamed row can do.
+ *
+ * Comparing the call's own span keeps output from a later stop from
+ * interrupting following.
+ */
 function growingHeader(
   before: Frame,
   after: Frame,
@@ -37,19 +46,27 @@ function growingHeader(
       old.row >= before.top + viewportHeight ||
       old.kind !== "call" ||
       !state.folds.isOpen(old)
-    )
+    ) {
       continue;
+    }
+
     const header = locate(after.stops, old);
     if (
       header &&
       header.row < after.top &&
       header.lastRow - header.row > old.lastRow - old.row
-    )
+    ) {
       return header;
+    }
   }
 }
 
-// The first visible stop can be the request above a mouse-opened result.
+/**
+ * Finds the last open call in view.
+ *
+ * The first visible stop can be the request above a result opened with the
+ * mouse.
+ */
 function openResult(
   stops: Stop[],
   top: number,
@@ -66,23 +83,12 @@ function openResult(
   );
 }
 
-function borderHint(
-  theme: Theme,
-  width: number,
-  latest: string,
-  instructions: (room: number) => string,
-) {
-  const room = width - visibleWidth(latest) - 6;
-  const hint = truncateToWidth(instructions(room), room, "…");
-  if (!hint && !latest) return;
-  return {
-    hint: hint ? theme.fg("muted", hint + " ") : "",
-    latest: latest ? theme.fg("accent", latest) : "",
-  };
-}
-
-// A fold can remove several levels at once. Only the old frame still
-// contains the chain up to the nearest surviving header.
+/**
+ * Finds the nearest stop that still exists after a fold.
+ *
+ * A fold can remove several levels at once, and only the old stop still links
+ * up to them.
+ */
 function survivingStop(next: Stop[], stop: Stop) {
   let candidate: Stop | undefined = stop;
   while (candidate) {
@@ -97,6 +103,14 @@ function survivingStop(next: Stop[], stop: Stop) {
     candidate = candidate.parent;
   }
 }
+
+function adjacentTurn(stops: Stop[], row: number, down: boolean) {
+  const candidate = (stop: Stop): stop is Turn =>
+    isTurn(stop) && (down ? stop.row > row : stop.row < row);
+  return down ? stops.find(candidate) : stops.findLast(candidate);
+}
+
+// ─── Draft editor ───
 
 export function currentEditor(tui: TuiAltScreen) {
   const dock = tui.children[4];
@@ -129,12 +143,15 @@ function submitsDraft(data: string) {
 
 function editsDraft(data: string) {
   const keys = getKeybindings();
+
   // Fullscreen paging shadows editor keys and must leave Enter in inspection.
   if (
     keys.matches(data, "tui.altScreen.pageUp") ||
     keys.matches(data, "tui.altScreen.pageDown")
-  )
+  ) {
     return false;
+  }
+
   return (
     (data.codePointAt(0) ?? 0) >= 32 ||
     data.startsWith("\u001B[200~") ||
@@ -145,22 +162,12 @@ function editsDraft(data: string) {
   );
 }
 
-function inspectionHint(
-  focus: Stop,
-  action: string,
-  cycle: boolean,
-  room: number,
-) {
-  const hint = ` C copy ${action}${cycle ? "  Tab next" : ""}  Esc edit`;
-  const enter = focus.kind === "message" ? "top" : "toggle";
-  const prefix = ` ↑↓ move  Enter ${enter} `;
-  return visibleWidth(prefix + hint) <= room ? prefix + hint : hint;
-}
-
 function available(tui: TuiAltScreen) {
   const editor = draftEditor(tui);
   return !!editor && !editor.isShowingAutocomplete() && !tui.hasOverlay();
 }
+
+// ─── Pointer controls ───
 
 function pointerControls(
   tui: TuiAltScreen,
@@ -178,6 +185,7 @@ function pointerControls(
     dock.copy,
     opener(tui, cwd, dock.active),
   );
+
   function blocked() {
     return (
       state.prompt ||
@@ -185,17 +193,21 @@ function pointerControls(
       currentEditor(tui)?.isShowingAutocomplete()
     );
   }
+
   function pointer(event: TuiMouseEvent, all: boolean, stops: Stop[]) {
     if (!dock.active() || blocked()) {
       press.cancel();
       return;
     }
+
     const activation = press.mouse(event, stops);
     if (activation) return activation;
+
     // Zoom is a transcript fold, independent of the installed editor.
     const button = draftEditor(tui) ? controls.mouse(event, stops) : undefined;
     return images.mouse(event, all) ?? button;
   }
+
   function paint(
     screen: string[],
     width: number,
@@ -208,6 +220,7 @@ function pointerControls(
     const active = available(tui);
     if (blocked()) press.cancel();
     const enabled = active && !selected;
+
     controls.paint(
       screen,
       width,
@@ -219,7 +232,37 @@ function pointerControls(
     images.paint(screen, width, theme, stops, enabled ? focus : undefined);
     return active;
   }
+
   return {controls, images, pointer, paint};
+}
+
+// ─── Hints ───
+
+function borderHint(
+  theme: Theme,
+  width: number,
+  latest: string,
+  instructions: (room: number) => string,
+) {
+  const room = width - visibleWidth(latest) - 6;
+  const hint = truncateToWidth(instructions(room), room, "…");
+  if (!hint && !latest) return;
+  return {
+    hint: hint ? theme.fg("muted", hint + " ") : "",
+    latest: latest ? theme.fg("accent", latest) : "",
+  };
+}
+
+function inspectionHint(
+  focus: Stop,
+  action: string,
+  cycle: boolean,
+  room: number,
+) {
+  const hint = ` C copy ${action}${cycle ? "  Tab next" : ""}  Esc edit`;
+  const enter = focus.kind === "message" ? "top" : "toggle";
+  const prefix = ` ↑↓ move  Enter ${enter} `;
+  return visibleWidth(prefix + hint) <= room ? prefix + hint : hint;
 }
 
 function actionHint(
@@ -229,21 +272,28 @@ function actionHint(
   all: boolean,
 ) {
   if (!focus) return " Esc edit";
+
   const image = imageChoice(focus, choice);
   const cycle = actionCount(focus) > 1;
-  if (image)
+  if (image) {
     return ` ${image.label}${cycle ? "  Tab next" : ""}${all || focus.expandable === false ? "" : "  Enter toggle"}  Esc edit`;
+  }
+
   const actions = focus.buttons?.copies;
   const action = actions?.[choice];
   if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
-  if (actions && action)
+  if (actions && action) {
     return inspectionHint(focus, action.label, cycle, room);
+  }
+
   const keys = " Esc edit  ↑↓ move";
   if (focus.kind === "message") return keys + "  Enter top";
   return all || focus.expandable === false
     ? keys
     : keys + "  ←→ fold  Enter toggle";
 }
+
+// ─── Navigation ───
 
 export function navigation(
   tui: TuiAltScreen,
@@ -260,6 +310,7 @@ export function navigation(
     cwd,
     dock,
   );
+
   let choice = 0;
   let stops: Stop[] = [];
   let focus: Stop | undefined;
@@ -300,11 +351,13 @@ export function navigation(
 
   function move(down: boolean) {
     if (!focus) return;
+
     if (!reveal && !visible(focus)) {
       const near = down ? stops.find(visible) : stops.findLast(visible);
       select(near ?? focus);
       return;
     }
+
     const index = stops.indexOf(focus);
     select(stops[index + (down ? 1 : -1)] ?? focus);
   }
@@ -315,10 +368,7 @@ export function navigation(
   }
 
   function jump(down: boolean) {
-    const row = focus?.row ?? view.scrollTop + 1;
-    const candidate = (stop: Stop): stop is Turn =>
-      isTurn(stop) && (down ? stop.row > row : stop.row < row);
-    const next = down ? stops.find(candidate) : stops.findLast(candidate);
+    const next = adjacentTurn(stops, focus?.row ?? view.scrollTop + 1, down);
     if (next) jumpTo(next);
   }
 
@@ -327,6 +377,7 @@ export function navigation(
       select(stop, choice);
       return;
     }
+
     if (stop.kind === "message") {
       if (key === "enter") {
         select(stop);
@@ -334,8 +385,10 @@ export function navigation(
       }
       return;
     }
+
     const all = expandAll();
     const open = all || state.folds.isOpen(stop);
+
     if (
       stop.expandable !== false &&
       !all &&
@@ -343,8 +396,8 @@ export function navigation(
     ) {
       state.toggle(stop);
       tui.resetTextSelection();
-      // The next key may arrive before the scheduled paint. Navigate the
-      // new list of visible children, not the one before the fold.
+      // The next key may arrive before the scheduled paint, and it has to
+      // navigate the list of visible children after the fold.
       tui.renderNow();
     } else if (key === "left") {
       select(stop.parent ?? stop);
@@ -355,13 +408,17 @@ export function navigation(
 
   function copyKey(data: string) {
     const cycle = matchesKey(data, "tab");
-    if (!cycle && !matchesKey(data, "c") && !matchesKey(data, "shift+c"))
+    if (!cycle && !matchesKey(data, "c") && !matchesKey(data, "shift+c")) {
       return false;
+    }
     if (isKeyRepeat(data)) return true;
+
     const actions = focus?.buttons?.copies;
     const action = actions?.[choice];
-    if (focus && !reveal && !visible(focus)) select(focus, choice);
-    else if (focus && cycle && actionCount(focus) > 0) {
+
+    if (focus && !reveal && !visible(focus)) {
+      select(focus, choice);
+    } else if (focus && cycle && actionCount(focus) > 0) {
       select(focus, (choice + 1) % actionCount(focus));
     } else if (!focus || !dock.active() || !action) {
       tui.flash("No copy action on this row");
@@ -375,15 +432,18 @@ export function navigation(
   function inspect(data: string) {
     if (!inspecting) return false;
     if (copyKey(data)) return true;
-    if (matchesKey(data, "escape")) select();
-    else if (!focus) return false;
-    else if (matchesKey(data, "up")) move(false);
-    else if (matchesKey(data, "down")) move(true);
-    else if (matchesKey(data, "left")) act(focus, "left");
-    else if (matchesKey(data, "right")) act(focus, "right");
-    else if (matchesKey(data, "enter")) {
-      if (!isKeyRepeat(data)) act(focus, "enter");
-    } else return false;
+
+    if (matchesKey(data, "escape")) {
+      select();
+      return true;
+    }
+
+    const key = INSPECTION_KEYS.find((item) => matchesKey(data, item));
+    if (!focus || !key) return false;
+    if (key === "enter" && isKeyRepeat(data)) return true;
+
+    if (key === "up" || key === "down") move(key === "down");
+    else act(focus, key);
     return true;
   }
 
@@ -402,18 +462,26 @@ export function navigation(
     if (isKeyRelease(data)) return;
     const editor = draftEditor(tui);
     if (!editor) return;
-    // An overlay need not capture focus. Never leak a submission to the
-    // draft, even between the disappearance and replacement of a stop.
+
+    // An overlay need not capture focus. Consume a submission meant for
+    // inspection, even while its stop is being replaced, so it can't send the
+    // draft.
     const submit = inspecting && submitsDraft(data);
-    if (editor.isShowingAutocomplete() || tui.hasOverlay())
+
+    if (editor.isShowingAutocomplete() || tui.hasOverlay()) {
       return submit ? {consume: true} : undefined;
+    }
+
     if (!inspecting && stops.length === 0) return;
     const key = parseKey(data);
-    if ((key === "f4" || key === alternate) && !bound(data))
+    if ((key === "f4" || key === alternate) && !bound(data)) {
       toggleInspection(data);
-    else if ((key === "ctrl+alt+up" || key === "ctrl+alt+down") && !bound(data))
+    } else if (
+      (key === "ctrl+alt+up" || key === "ctrl+alt+down") &&
+      !bound(data)
+    ) {
       jump(key === "ctrl+alt+down");
-    else if (!inspect(data) && !submit) {
+    } else if (!inspect(data) && !submit) {
       if (inspecting && editsDraft(data)) select();
       return;
     }
@@ -424,23 +492,29 @@ export function navigation(
     const next = stops[stops.indexOf(stop) + 1];
     const room = Math.max(0, view.viewportHeight - 2);
     const row = changed ? stop.row : readingRow(stop);
+
     const preview =
       stop.kind === "message" ? Math.max(0, room - 1) : Math.floor(room / 3);
     const below = Math.min(
       preview,
       Math.max(0, (next?.row ?? height) - row - 1),
     );
-    // Follow any expansion that fits, but never skip its header to show the tail.
+
+    // Follow an expansion that fits, but don't skip its header to show the
+    // tail.
     if (changed && view.isFollowingEnd && visible(stop)) return;
+
     const first = stop.kind === "message" ? row - 1 : row;
     view.scrollTo(Math.max(row + below - room, Math.min(top, first)));
   }
 
   function reconcile() {
     if (!inspecting) return;
+
     const target = focus && survivingStop(stops, focus);
     const moved = target?.card !== focus?.card || target?.kind !== focus?.kind;
     focus = target ?? stops.find(visible) ?? stops[0];
+
     if (moved || !focus || choice >= actionCount(focus)) choice = 0;
     if (moved || (!target && focus)) tui.requestRender();
   }
@@ -449,6 +523,7 @@ export function navigation(
     const onScreen = (stop: Stop) =>
       readingRow(stop) >= top && readingRow(stop) < top + height;
     if (focus && onScreen(focus)) return focus;
+
     return (
       openResult(stops, top, height, state) ??
       stops.find(onScreen) ??
@@ -459,19 +534,27 @@ export function navigation(
   function restorePosition(anchor: Stop, previousRow: number, top: number) {
     const item = survivingStop(stops, anchor);
     if (!item) return;
+
     const offset = Math.min(
       previousRow - top,
       Math.max(0, view.viewportHeight - 2),
     );
+
     const next = stops[stops.indexOf(item) + 1];
     const target = readingRow(item) - offset;
-    // At the last row Pi otherwise resumes following during a passive reflow.
     const row = next && target >= next.row ? item.row : target;
+
+    // Pi would otherwise resume following at the last row during a passive
+    // reflow.
     view.scrollTo(row, {disableFollow: !view.isFollowingEnd});
   }
 
-  // Pi installs new scroll bounds after measuring the document. Adjust once
-  // against those bounds, before it translates the document into the viewport.
+  /**
+   * Adjusts the scroll position once per layout.
+   *
+   * Pi has measured the document and set new scroll bounds by now, but hasn't
+   * translated the document into the viewport.
+   */
   function layout(
     next: Stop[] | undefined,
     height: number,
@@ -480,20 +563,27 @@ export function navigation(
     oldHeight: number,
   ) {
     if (!following && wasFollowing && !reveal) pinned = false;
+
     if (next) {
       const anchor = anchorAt(top, oldHeight);
       const previousRow = anchor ? readingRow(anchor) : top;
       const hold = !wasFollowing || (pinned && anchor === focus);
+
       const previous = stops;
       stops = next;
       reconcile();
+
       const change = state.changed;
       state.changed = undefined;
       const target = change ? locate(stops, change) : undefined;
-      if (target) show(target, height, top, true);
-      else if (focus && reveal) show(focus, height, top, false);
-      else if (anchor && hold) restorePosition(anchor, previousRow, top);
-      else if (wasFollowing && view.scrollTop > top) {
+
+      if (target) {
+        show(target, height, top, true);
+      } else if (focus && reveal) {
+        show(focus, height, top, false);
+      } else if (anchor && hold) {
+        restorePosition(anchor, previousRow, top);
+      } else if (wasFollowing && view.scrollTop > top) {
         const header = growingHeader(
           {stops: previous, top},
           {stops, top: view.scrollTop},
@@ -502,8 +592,10 @@ export function navigation(
         );
         if (header) show(header, height, top, true);
       }
+
       reveal = false;
     }
+
     following = view.isFollowingEnd;
   }
 
@@ -512,11 +604,13 @@ export function navigation(
     const hint =
       images.hint() ?? controls.hint(away ? undefined : focus, choice);
     if (hint) return hint;
+
     if (!inspecting) return "";
     if (away) {
       const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
       return ` Esc edit  ${arrow} Enter return`;
     }
+
     return actionHint(focus, choice, room, expandAll());
   }
 
@@ -546,15 +640,17 @@ export function navigation(
         selected,
         choice,
       );
+
       if (!active || width < 18) return;
       const latest = following ? "" : " ↓ Latest ";
       return borderHint(theme, width, latest, instructions);
     },
     get anchor() {
-      if (!view.isFollowingEnd || focus)
+      if (!view.isFollowingEnd || focus) {
         return anchorAt(view.scrollTop, view.viewportHeight);
+      }
     },
-    // Whether the reader's keys act on the transcript instead of the draft.
+    /** Whether the reader's keys act on the transcript instead of the draft. */
     get inspecting() {
       return inspecting && draftEditor(tui) !== undefined;
     },

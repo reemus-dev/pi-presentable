@@ -29,9 +29,10 @@ function skillBody(
   offset: number,
   spans: Span[],
 ) {
-  // Carry only visible selection spans back to the transcript, not a
-  // whole-message copy action for the skill instructions.
+  // Only the visible selection spans go back to the transcript. The skill's
+  // instructions get no whole-message copy action.
   const meta = {end: 0, local: [], spans: new Array<Span>()};
+
   const rows = message(
     {
       owner: card,
@@ -47,11 +48,14 @@ function skillBody(
     false,
     meta,
   ).render(width);
-  // Pi prepends a bold name outside the transform. Only replace an exact match.
+
+  // Pi prepends a bold name outside the transform. Only an exact match is
+  // removed.
   const skip = Number(stripTerminalSequences(rows[0] ?? "").trim() === name);
   for (const span of meta.spans) {
     if (span.at >= skip) spans.push({...span, at: span.at + offset - skip});
   }
+
   return rows.slice(skip);
 }
 
@@ -61,12 +65,20 @@ export function skillView(
   spans: Span[],
 ): Component {
   let region: MouseRegion | undefined;
+
   return {
     invalidate() {},
     handleMouse(event) {
       if (!region) return card.handleMouse(event);
-      if (event.type !== "click" || event.y < 1 || event.y >= event.height - 1)
+
+      if (
+        event.type !== "click" ||
+        event.y < 1 ||
+        event.y >= event.height - 1
+      ) {
         return;
+      }
+
       const inset = readingInset(event.width);
       return region.handleMouse({
         ...event,
@@ -78,6 +90,7 @@ export function skillView(
     render(width) {
       region = undefined;
       spans.length = 0;
+
       const [child] = card.children;
       const content: unknown =
         child instanceof MouseRegion ? child["child"] : undefined;
@@ -85,6 +98,7 @@ export function skillView(
       const expanded: unknown = card["expanded"];
       const markdown =
         content instanceof Container ? content.children[1] : undefined;
+
       if (
         width < 7 ||
         !Skill.Check(skill) ||
@@ -95,13 +109,16 @@ export function skillView(
         !(content.children[0] instanceof Text) ||
         content.children.length !== (expanded ? 2 : 1) ||
         (expanded && !(markdown instanceof Markdown))
-      )
+      ) {
         return card.render(width);
+      }
+
       const {name} = skill;
       region = child;
       const left = readingInset(width);
       const bg = surfaces(theme).user.bg;
       const blank = fill(theme, "", width, bg);
+
       const marker = theme.style("❯", {fg: "accent", bold: true});
       const arrow = theme.fg("accent", expanded ? "▾" : "▸");
       const label = theme.fg("muted", "[skill]");
@@ -114,6 +131,7 @@ export function skillView(
           bg,
         ),
       );
+
       const body =
         markdown instanceof Markdown
           ? skillBody(
@@ -126,6 +144,7 @@ export function skillView(
               spans,
             )
           : [];
+
       return [blank, ...heading, ...body, blank];
     },
   };

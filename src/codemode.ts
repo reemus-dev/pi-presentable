@@ -26,23 +26,32 @@ import {
   resultText,
 } from "./copy.js";
 
-// Pi exports the extension factory but not the renderer pair. Capture its
-// definition without registering a tool or listener in the live session.
+/** Pi's own Codemode renderers. */
 let stock: Fields["toolDefinition"];
+
+/**
+ * Runs Pi's Codemode extension factory to capture its renderers, which Pi
+ * doesn't export.
+ *
+ * Nothing is registered in the live session, neither the tool nor a listener.
+ */
 export function identifyCodemode(pi: ExtensionAPI) {
   if (stock) return;
   void createCodemodeExtension()({
     ...pi,
     registerTool(definition) {
-      if (definition.name === "codemode")
+      if (definition.name === "codemode") {
         stock = {
           renderCall: definition.renderCall,
           renderResult: definition.renderResult,
         };
+      }
     },
     on: () => () => {},
   });
 }
+
+// ─── Nested calls ───
 
 const Nested = Type.Object({
   id: Type.Optional(Type.String()),
@@ -58,36 +67,47 @@ const Nested = Type.Object({
   cost: Type.Optional(Type.Number()),
   error: Type.Optional(Type.String()),
 });
+
 const Details = Compile(
   Type.Object({
     calls: Type.Array(Nested),
     fullOutputPath: Type.Optional(Type.String()),
   }),
 );
+
 const Args = Compile(Type.Record(Type.String(), Type.Unknown()));
+
 type NestedCall = Type.Static<typeof Nested> & {
   label?: ReturnType<typeof nestedLabel>;
 };
 
-// A running nested call has a placeholder ID until it finishes. Pi appends
-// snapshots in start order, so its ordinal is stable across parallel updates.
+/**
+ * Cards for the sections and nested calls of each parent.
+ *
+ * A running nested call has a placeholder ID until it finishes, but Pi appends
+ * snapshots in start order, so its position is a stable key.
+ */
 const sections = new WeakMap<Component, Map<string, Component>>();
+
 function key(parent: Component, id: string) {
   let cards = sections.get(parent);
   if (!cards) {
     cards = new Map();
     sections.set(parent, cards);
   }
+
   let card = cards.get(id);
   if (!card) {
     card = new Container();
     cards.set(id, card);
   }
+
   return card;
 }
 
 function textBody(text: string, script = false) {
   const normalized = text.replaceAll("\r\n", "\n").trimEnd();
+
   return (width: number) => {
     const lines = normalized
       .split("\n")
@@ -95,6 +115,7 @@ function textBody(text: string, script = false) {
     const highlighted = script
       ? highlightCode(lines.join("\n"), "javascript")
       : lines;
+
     return {
       rows: highlighted.flatMap((line) => wrapTextWithAnsi(line, width)),
       gutter: 0,
@@ -114,8 +135,9 @@ function parseArgs(args: string) {
 
 function previewPath(args: string) {
   if (args.length > 200 || !args.endsWith("...")) return;
-  // Only a top-level field boundary can close the root object here. Never
-  // accept a path inside an edit, a string, or the cut-off value itself.
+
+  // Only a top-level field boundary can close the root object here, so a path
+  // inside an edit, a string or the cut-off value itself doesn't match.
   const text = args.slice(0, -3);
   for (const match of text.matchAll(/"(?=,|$)/gu)) {
     const prefix = parseArgs(text.slice(0, match.index + 1) + "}");
@@ -129,8 +151,10 @@ function nestedLabel(name: string, args: string) {
   const input: Record<string, unknown> | undefined =
     parseArgs(args) ?? (change ? {path: previewPath(args)} : undefined);
   if (!input) return;
+
   const label = describeCall(name, input);
   if (!label) return;
+
   const [value, ...rest] = Object.values(input);
   return {
     ...label,
@@ -161,16 +185,19 @@ function nestedSummary(previews: Type.Static<typeof Nested>[]) {
     if (
       item.status === "ok" &&
       (label?.verb === "Edit" || label?.verb === "Write")
-    )
+    ) {
       nestedFiles.push(label.target);
+    }
     return {...item, label};
   });
+
   return {calls, failures, nestedFiles};
 }
 
 function nestedNote(item: Type.Static<typeof Nested>, written?: string) {
   const cost =
     item.cost === undefined ? undefined : `$${item.cost.toPrecision(3)}`;
+
   if (item.status !== "ok" || !written) return cost;
   return cost ? `${written} · ${cost}` : written;
 }
@@ -183,13 +210,17 @@ function nestedCall(parent: Component, item: NestedCall, index: number): Call {
     running: "running",
     cancelled: "cancelled",
   } as const;
+
   const text = outputText([args, error].filter(Boolean).join("\n"));
-  // The header owns a complete target, including its expanded wrapping.
-  // Keep the original argument preview available to the excerpt action.
+
+  // The header shows a complete target in full, so the body leaves it out. The
+  // excerpt action still copies the recorded arguments.
   const detail = label?.complete
     ? outputText(error ?? "")
     : text || "No arguments recorded";
+
   const card = key(parent, `nested:${index}`);
+
   return {
     card,
     startedAt: status === "running" ? observedStart(card) : undefined,
@@ -207,6 +238,8 @@ function nestedCall(parent: Component, item: NestedCall, index: number): Call {
     detail: detail ? textBody(detail) : undefined,
   };
 }
+
+// ─── Script ───
 
 type Fields = {
   toolDefinition?: {
@@ -242,6 +275,7 @@ function verified(
 function scriptOutput(blocks: OutputBlock[]) {
   const header =
     /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/u;
+
   const first = blocks[0];
   const start = first?.type === "text" && header.test(first.text ?? "") ? 1 : 0;
   return resultText(blocks.slice(start));
@@ -253,11 +287,16 @@ function callsSection(
   failures: number,
 ): Call {
   const cost = calls.reduce((total, call) => total + (call.cost ?? 0), 0);
+
   let state: Call["state"] = "done";
-  if (failures) state = "failed";
-  else if (calls.some((call) => call.status === "running")) state = "running";
-  else if (calls.some((call) => call.status === "cancelled"))
+  if (failures) {
+    state = "failed";
+  } else if (calls.some((call) => call.status === "running")) {
+    state = "running";
+  } else if (calls.some((call) => call.status === "cancelled")) {
     state = "cancelled";
+  }
+
   return {
     verb: "Section",
     label: "Calls",
@@ -277,9 +316,11 @@ function scriptOutcome(
   output: string,
 ): Pick<Call, "state" | "failure"> {
   if (state !== "failed") return {state};
+
   const reason = output.split(/^Script error:\n/mu).at(-1) ?? output;
-  if (reason !== output && reason.startsWith("Script aborted: "))
+  if (reason !== output && reason.startsWith("Script aborted: ")) {
     return {state: "cancelled"};
+  }
   return {state, failure: failureLine(reason)};
 }
 
@@ -292,12 +333,15 @@ export function codemode(
 ): Call | undefined {
   const {toolDefinition, result, isPartial} = fields;
   if (!verified(toolDefinition, code)) return;
+
   const details = result?.details;
   if (details !== undefined && !Details.Check(details)) return;
+
   const {calls, failures, nestedFiles} = nestedSummary(details?.calls ?? []);
   const count = `${calls.length} nested ${calls.length === 1 ? "call" : "calls"}`;
   const output =
     isPartial || state === "not run" ? "" : scriptOutput(result?.content ?? []);
+
   const script: CopyAction = {label: "script", text: code};
   const response: CopyAction = {
     label: details?.fullOutputPath ? "excerpt" : "output",
@@ -306,6 +350,7 @@ export function codemode(
   const actions = isPartial
     ? []
     : [script, response].filter((action) => action.text);
+
   return {
     verb: "Codemode",
     images,
@@ -319,6 +364,7 @@ export function codemode(
       failures && state !== "failed" ? `${count} · ${failures} failed` : count,
     children() {
       const rows: Call[] = [];
+
       if (code) {
         const lines = code.trimEnd().split("\n").length;
         rows.push({
@@ -331,8 +377,9 @@ export function codemode(
           detail: textBody(code, true),
         });
       }
+
       if (calls.length > 0) rows.push(callsSection(card, calls, failures));
-      if (output || images)
+      if (output || images) {
         rows.push({
           verb: "Section",
           label: "Output",
@@ -345,6 +392,8 @@ export function codemode(
           actions: isPartial || !output ? [] : [response],
           detail: output ? textBody(output) : undefined,
         });
+      }
+
       return rows;
     },
   };

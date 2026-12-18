@@ -8,10 +8,12 @@ parentPort?.on("message", compose);
 /** @param {import("./thumbnails.js").ThumbnailStrip} strip */
 function compose({width, height, tiles}) {
   const canvas = new Uint32Array(width * height);
+
   for (const tile of tiles) {
     const source = photon.PhotonImage.new_from_byteslice(
       Buffer.from(tile.data, "base64"),
     );
+
     const swap = tile.orientation >= 5;
     const image = photon.resize(
       source,
@@ -20,11 +22,14 @@ function compose({width, height, tiles}) {
       photon.SamplingFilter.Lanczos3,
     );
     source.free();
-    // Orient while placing the reduced pixels, never a second full-size copy.
+
+    // Orient while placing the reduced pixels, which avoids a second full-size
+    // copy.
     const pixels = new Uint32Array(image.get_raw_pixels().buffer);
     image.free();
     const flipX = [2, 3, 6, 7].includes(tile.orientation);
     const flipY = [3, 4, 7, 8].includes(tile.orientation);
+
     for (let y = 0; y < tile.height; y++) {
       const row = flipY ? tile.height - 1 - y : y;
       for (let x = 0; x < tile.width; x++) {

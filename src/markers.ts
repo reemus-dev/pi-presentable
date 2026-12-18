@@ -41,8 +41,14 @@ type Hover = {row: number; offset: number; pointer: Point};
 type Panel = {left: number; top: number; items: Turn[]};
 type Press = {event: MouseEvent; track: boolean; turn?: Turn};
 
-// Pi draws Kitty images down from their anchor.
-// Keep each preview beside its marker, within a contiguous run of text rows.
+// ─── Preview panel ───
+
+/**
+ * Finds the rows where a preview can open.
+ *
+ * Pi draws Kitty images down from their anchor, so each preview stays within
+ * one run of text rows beside its marker.
+ */
 function previewSpace(screen: string[], height: number) {
   const blocked = new Set<number>();
   for (let y = 0; y < height; y++) {
@@ -56,6 +62,7 @@ function previewSpace(screen: string[], height: number) {
       for (let i = y; i < Math.min(height, y + count); i++) blocked.add(i);
     }
   }
+
   const space = new Map<number, {start: number; end: number}>();
   let start = 0;
   for (let end = 0; end <= height; end++) {
@@ -66,6 +73,7 @@ function previewSpace(screen: string[], height: number) {
     }
     start = end + 1;
   }
+
   return space;
 }
 
@@ -73,7 +81,10 @@ function cell(line: string | undefined, column: number) {
   return stripTerminalSequences(sliceByColumn(line ?? "", column, 1, true));
 }
 
-// Preview the transformed, rendered message, never a raw session entry.
+/**
+ * Reads the preview from the rendered rows, so it shows the transformed message
+ * and not the raw session entry.
+ */
 function excerpt(turn: Turn, rows: readonly string[], prefix: number) {
   const first = turn.row - prefix;
   const line = outputText(rows[first] ?? "").trim();
@@ -81,10 +92,12 @@ function excerpt(turn: Turn, rows: readonly string[], prefix: number) {
   const text = line.startsWith(marker)
     ? line.slice(marker.length).trim()
     : line;
+
   const next =
     turn.marker !== undefined && turn.row < turn.lastRow
       ? outputText(rows[first + 1] ?? "").trim()
       : "";
+
   return (
     [text, next].join(" ").trim() ||
     (turn.role === "user" ? "Request" : "Reply")
@@ -103,10 +116,12 @@ function drawPanel(
   const height = bounds.end - bounds.start;
   const count = Math.min(turns.length, 8, height - 2);
   if (count < 1) return;
+
   const offset = Math.min(hover.offset, turns.length - count);
   const items = turns.slice(offset, offset + count);
   const width = Math.min(56, column - 1);
   const excerpts = items.map(preview);
+
   if (turns.length === 1 && height >= 4 && items[0]) {
     const [first, ...rest] = wrapTextWithAnsi(excerpts[0] ?? "", width - 6);
     if (first && rest.length > 0) {
@@ -114,6 +129,7 @@ function drawPanel(
       excerpts.splice(0, 1, first, rest.join(" "));
     }
   }
+
   const top = Math.max(
     bounds.start,
     Math.min(
@@ -122,6 +138,7 @@ function drawPanel(
     ),
   );
   const left = column - width;
+
   const colors = surfaces(theme);
   const border = (start: string, end: string, label: string) =>
     theme.fg(
@@ -133,6 +150,7 @@ function drawPanel(
       ? ` ${offset + 1}–${offset + count}/${turns.length} `
       : "";
   const lines = [border("╭", "╮", truncateToWidth(range, width - 2))];
+
   for (const [index, turn] of items.entries()) {
     const active =
       hover.pointer.x >= left &&
@@ -142,6 +160,7 @@ function drawPanel(
       index && turns.length === 1
         ? " "
         : theme.fg("accent", MARKERS[turn.role]);
+
     const text = truncateToWidth(excerpts[index] ?? "", width - 6, "…");
     const edge = theme.fg("dim", "│");
     const body = fill(
@@ -152,15 +171,20 @@ function drawPanel(
     );
     lines.push(edge + body + edge);
   }
+
   lines.push(border("╰", "╯", ""));
   const painted = lines.map((line, i) =>
     compositeTuiLine(screen[top + i] ?? "", line, left, width, column + 1),
   );
-  // Pi leaves image rows untouched. Never install invisible click targets.
+
+  // Pi leaves image rows untouched, so a panel over one would have invisible
+  // click targets.
   if (painted.some((line, i) => line === screen[top + i])) return;
   for (const [i, line] of painted.entries()) screen[top + i] = line;
   return {left, top, items};
 }
+
+// ─── Scrollbar markers ───
 
 export function conversationMarkers(
   tui: TuiAltScreen,
@@ -174,6 +198,7 @@ export function conversationMarkers(
   let rows: readonly string[] = [];
   let prefix = 0;
   let column = 0;
+
   let hover: Hover | undefined;
   let panel: Panel | undefined;
   let pressed: Press | undefined;
@@ -181,10 +206,13 @@ export function conversationMarkers(
   function dismiss() {
     pressed = undefined;
     if (!hover) return;
+
     const {pointer} = hover;
     hover = undefined;
     panel = undefined;
-    // While the pointer crosses into the panel Pi keeps the track active.
+
+    // Pi keeps the track active while the pointer crosses into the panel, so
+    // report where the pointer really is.
     const host: unknown = tui;
     if (Host.Check(host)) {
       if (pointer.x !== column) host.updateScrollbarHover(pointer.x, pointer.y);
@@ -197,6 +225,7 @@ export function conversationMarkers(
     prefix = height - rows.length;
     groups.clear();
     if (height <= view.viewportHeight) return;
+
     for (const stop of stops) {
       if (!isTurn(stop)) continue;
       const row = Math.floor((stop.row * view.viewportHeight) / height);
@@ -210,6 +239,7 @@ export function conversationMarkers(
     hits.clear();
     column = width - 1;
     panel = undefined;
+
     if (
       !enabled ||
       width < 18 ||
@@ -219,19 +249,24 @@ export function conversationMarkers(
       dismiss();
       return;
     }
+
     const space = previewSpace(screen, view.viewportHeight);
     for (const [y, turns] of groups) {
       const line = screen[y];
       const first = turns[0];
-      if (!first || !line || !space.has(y) || cell(line, column) !== "│")
+      if (!first || !line || !space.has(y) || cell(line, column) !== "│") {
         continue;
+      }
+
       const symbol = turns.length === 1 ? MARKERS[first.role] : "◇";
       const glyph = view.isScrollbarActive ? symbol : "•";
       const marker = theme.fg(y === hover?.row ? "accent" : "dim", glyph);
       screen[y] = compositeTuiLine(line, marker, column, 1, width);
       hits.set(y, glyph);
     }
+
     if (!hover) return;
+
     const bounds = space.get(hover.row);
     const turns = groups.get(hover.row);
     if (bounds && turns && hits.has(hover.row)) {
@@ -252,20 +287,23 @@ export function conversationMarkers(
   }
 
   function target({x, y}: Point) {
-    // Pi paints notifications over our rightmost cells after composition.
+    // Pi paints notifications over our rightmost cells after composition, so
+    // check that the marker still shows.
     if (x === column && hits.has(y)) {
       if (cell(tui.getScreenLines()[y], column) !== hits.get(y)) return;
       const group = groups.get(y);
       return {track: true, turn: group?.length === 1 ? group[0] : undefined};
     }
+
     if (
       panel &&
       x >= panel.left &&
       x < column &&
       y >= panel.top &&
       y <= panel.top + panel.items.length + 1
-    )
+    ) {
       return {track: false, turn: panel.items[y - panel.top - 1]};
+    }
   }
 
   function pointAt(pointer: Point, track: boolean) {
@@ -273,16 +311,22 @@ export function conversationMarkers(
       panel = undefined;
       hover = {row: pointer.y, offset: 0, pointer};
     }
+
     if (!hover) return;
     hover.pointer = pointer;
     clearHover();
+
     const host: unknown = tui;
     if (Host.Check(host)) host.updateScrollbarHover(column, hover.row);
     tui["requestViewRender"]();
   }
 
-  // Pi scrolls on press. Defer only a painted marker's press, then return
-  // the original sequence to Pi before the first drag event.
+  /**
+   * Ends a press on a painted marker.
+   *
+   * Pi scrolls on press, so a marker's press is held back and returned to Pi
+   * before the first drag event.
+   */
   function finish(
     start: Press,
     event: MouseEvent,
@@ -290,6 +334,7 @@ export function conversationMarkers(
   ) {
     const {x, y, release} = event;
     pressed = undefined;
+
     if (release) {
       const turn = target(event)?.turn;
       if (
@@ -304,9 +349,10 @@ export function conversationMarkers(
       }
       return true;
     }
+
     dismiss();
-    // A resize may have put ordinary text under the original press. Never
-    // dispatch it through the layout or Pi's selection handler.
+    // A resize may have put ordinary text under the original press, so it goes
+    // only to the scrollbar, not through the layout or Pi's selection handler.
     return !start.track || !host.handleScrollbarMouseEvent(start.event);
   }
 
@@ -321,20 +367,25 @@ export function conversationMarkers(
       dismiss();
       return false;
     }
+
     const event = host.parseSgrMouseEvent(data);
     if (!Mouse.Check(event)) return false;
-    // SGR packs Shift, Alt and Ctrl in bits 2–4. Preserve the original
-    // event when handing a drag to Pi, regardless of modifier changes.
+
+    // SGR packs Shift, Alt and Ctrl in bits 2–4. Only this comparison ignores
+    // them, so a drag handed to Pi keeps its original event.
     const button = event.button & ~28;
-    if (pressed && (event.release || button === 32))
+
+    if (pressed && (event.release || button === 32)) {
       return finish(pressed, event, host);
+    }
     return handleMouse(event, button);
   }
 
   function handleMouse(event: MouseEvent, button: number) {
     const {x, y, release} = event;
-    // The first move onto an auto-hidden track also reveals it. Let the
-    // paint pass check whether Pi drew track or thumb at that row.
+
+    // The first move onto an auto-hidden track also reveals it. The paint pass
+    // then checks whether Pi drew track or thumb at that row.
     if (
       !view.isScrollbarVisible &&
       view.scrollbar === "auto" &&
@@ -345,11 +396,13 @@ export function conversationMarkers(
       pointAt(event, true);
       return true;
     }
+
     const hit = target(event);
     if (!hit || !view.isScrollbarVisible) {
       dismiss();
       return false;
     }
+
     if (release) return false;
     if (button === 35 || button === 0) {
       pointAt(event, hit.track);
@@ -359,6 +412,7 @@ export function conversationMarkers(
       }
       return true;
     }
+
     if (!hit.track && scrollPanel(event, button)) return true;
     dismiss();
     return false;
@@ -368,6 +422,7 @@ export function conversationMarkers(
     if (!hover || !panel || (button !== 64 && button !== 65)) return false;
     const max = (groups.get(hover.row)?.length ?? 0) - panel.items.length;
     if (max <= 0) return false;
+
     hover.offset = Math.min(
       max,
       Math.max(0, hover.offset + (button === 64 ? -1 : 1)),

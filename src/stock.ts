@@ -30,9 +30,20 @@ import {blockText, resultText, toolActions} from "./copy.js";
 import {expand} from "./native.js";
 import type {CardFields, ToolPart} from "./projection.js";
 
-// A renderer extension may override a built-in without replacing the tool.
-// Pi shares these render functions across definitions. No tool is run here.
+// ─── Stock renderers ───
+
+/**
+ * Pi creates new render functions for each Bash definition, so `stockRenderer`
+ * compares their source text.
+ */
 const BASH = createBashToolDefinition(".");
+
+/**
+ * Pi shares these render functions across definitions, so identity shows
+ * whether an extension overrides one.
+ *
+ * No tool runs here.
+ */
 const RENDERERS = [
   createReadToolDefinition("."),
   createEditToolDefinition("."),
@@ -45,9 +56,10 @@ const RENDERERS = [
 function stockRenderer(card: ToolExecutionComponent, fields: CardFields) {
   const {toolName: name, toolDefinition: definition} = fields;
   if (!definition) return false;
-  // Pi creates fresh shell closures. Compare both implementations from the
-  // same host build. An override can return stock-looking Text and Container
-  // while redacting arguments or output that we must not offer to copy.
+
+  // Both implementations come from the same host build. An override can return
+  // stock-looking Text and Container while it redacts arguments or output,
+  // which we must not offer to copy.
   if (name === "bash") {
     const result: unknown = card["resultRendererComponent"];
     return (
@@ -63,6 +75,7 @@ function stockRenderer(card: ToolExecutionComponent, fields: CardFields) {
       (result === undefined || result instanceof Container)
     );
   }
+
   const stock = RENDERERS.find((tool) => tool.name === name);
   return (
     stock &&
@@ -72,14 +85,17 @@ function stockRenderer(card: ToolExecutionComponent, fields: CardFields) {
   );
 }
 
-// Reuse Pi's expanded result for syntax, truncation warnings and timers,
-// without wrapping another native title and success box around it.
+/**
+ * Renders Pi's expanded result with its syntax colors, truncation warnings and
+ * timers, but without the native title and success box.
+ */
 function detail(
   card: ToolExecutionComponent,
   width: number,
   expandedHere: WeakSet<Component>,
 ) {
   expand(card, expandedHere);
+
   const result: unknown = card["resultRendererComponent"];
   if (result instanceof Text || result instanceof Container) {
     const lines = result.render(width);
@@ -88,14 +104,21 @@ function detail(
   return [];
 }
 
+// ─── Edits and writes ───
+
 const Diff = Compile(Type.Object({diff: Type.String()}));
 const Preview = Compile(
   Type.Object({preview: Type.Object({diff: Type.String()})}),
 );
 
 type Change = Pick<Call, "changes" | "note"> & Pick<Body, "detail">;
-// Keep only the current rendering per card. Pi rebuilds the projection on
-// every streaming frame, including edits far above the viewport.
+
+/**
+ * The current rendering of each card's change.
+ *
+ * Pi rebuilds the projection on every streaming frame, including edits far
+ * above the viewport.
+ */
 export const changeCache = new WeakMap<
   Component,
   {source: string; path: string; colors: Theme["colors"]; change: Change}
@@ -112,10 +135,13 @@ function changeDetail(
     cached?.source === source &&
     cached.path === path &&
     cached.colors === theme.colors
-  )
+  ) {
     return cached.change;
+  }
+
   const edit = card["toolName"] === "edit" ? parseEdit(source) : undefined;
   if (!edit && card["toolName"] === "edit") return;
+
   let columns = 0;
   let rendered: ReturnType<NonNullable<Body["detail"]>> = {rows: [], gutter: 0};
   const change: Change = {
@@ -131,6 +157,7 @@ function changeDetail(
       return rendered;
     },
   };
+
   changeCache.set(card, {source, path, colors: theme.colors, change});
   return change;
 }
@@ -144,11 +171,15 @@ function changeSource(
     const {content} = part.arguments;
     return typeof content === "string" ? content : undefined;
   }
+
   const details = fields.result?.details;
   if (Diff.Check(details)) return details.diff;
+
   const call: unknown = card["callRendererComponent"];
   if (fields.isPartial && Preview.Check(call)) return call.preview.diff;
 }
+
+// ─── Headers ───
 
 function stockOutcome(
   state: Call["state"],
@@ -159,9 +190,11 @@ function stockOutcome(
   const outcome: Pick<Call, "state" | "failure" | "timeout"> = {state};
   if (bash && typeof timeout === "number") outcome.timeout = timeout;
   if (state === "failed" && error) {
-    if (bash && /(?:^|\n\n)Command aborted$/u.test(error))
+    if (bash && /(?:^|\n\n)Command aborted$/u.test(error)) {
       outcome.state = "cancelled";
-    else outcome.failure = failureLine(error, bash);
+    } else {
+      outcome.failure = failureLine(error, bash);
+    }
   }
   return outcome;
 }
@@ -170,33 +203,41 @@ function bashTail(name: string, state: Call["state"], fields: CardFields) {
   if (name !== "bash" || state !== "running") return;
   const output = fields.result?.content.at(-1);
   if (output?.type !== "text" || !output.text) return;
+
   const text = blockText(output).trimEnd();
   const previous = text.lastIndexOf("\n", text.lastIndexOf("\n") - 1);
   return text.slice(previous + 1).split("\n");
 }
 
-// Match Pi's tool path expansion without probing the filesystem on render.
 function openPath(
   part: ToolPart,
   card: ToolExecutionComponent,
   state: Call["state"],
 ) {
   // Interrupted streams can have a synthesized final result but partial args.
-  if (state === "not run" || state === "cancelled" || state === "queued")
+  if (state === "not run" || state === "cancelled" || state === "queued") {
     return;
+  }
+
   const {name, arguments: args} = part;
   if (!["read", "edit", "write", "ls"].includes(name)) return;
   const raw = toolPath(name, args);
   const cwd: unknown = card["cwd"];
-  if (typeof raw === "string" && raw && typeof cwd === "string")
+  if (typeof raw === "string" && raw && typeof cwd === "string") {
     return resolveToolPath(raw, cwd);
+  }
 }
 
+/**
+ * Expands a path the way Pi's tools do, but without probing the filesystem on
+ * render.
+ */
 function resolveToolPath(raw: string, cwd: string) {
   const path = raw
     .replace(/^@/u, "")
     .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ");
   if (!path || path.includes("\0")) return;
+
   if (path.startsWith("file://")) {
     try {
       return fileURLToPath(path);
@@ -204,19 +245,26 @@ function resolveToolPath(raw: string, cwd: string) {
       return;
     }
   }
+
   if (path === "~") return homedir();
   if (
     path.startsWith("~/") ||
     (process.platform === "win32" && path.startsWith("~\\"))
-  )
+  ) {
     return join(homedir(), path.slice(2));
+  }
+
   if (process.platform === "win32" && !path.includes("\\")) {
     const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/iu.exec(path);
-    if (drive?.[1])
+    if (drive?.[1]) {
       return resolve(`${drive[1].toUpperCase()}:/${drive[2] ?? ""}`);
+    }
   }
+
   return resolve(cwd, path);
 }
+
+// ─── Calls ───
 
 export function stockCall(
   part: ToolPart,
@@ -226,11 +274,14 @@ export function stockCall(
   theme: Theme,
   images?: ResultImages,
 ): Call | undefined {
-  if (part.name === "codemode")
+  if (part.name === "codemode") {
     return codemode(card, part.arguments.code, state, fields, images);
+  }
   if (images && part.name !== "read") return;
+
   const label = describeCall(part.name, part.arguments);
   if (!label || !stockRenderer(card, fields)) return;
+
   const error = fields.result?.isError
     ? resultText(fields.result.content)
     : undefined;
@@ -242,12 +293,15 @@ export function stockCall(
     card,
     durationMs: fields.result?.durationMs,
   };
+
   // Pi synthesizes the same provider error on every unexecuted card.
   if (state === "not run") return {...header, actions: []};
+
   const isChange = part.name === "edit" || part.name === "write";
   if (isChange && error !== undefined) {
-    // Pi suppresses an Edit result that repeats the preview error. Both
-    // stock renderers display the recorded error, never a completed change.
+    // Pi suppresses an Edit result that repeats the preview error. Both stock
+    // renderers show the recorded error, so this must not look like a completed
+    // change.
     return {
       ...header,
       actions: [],
@@ -257,6 +311,7 @@ export function stockCall(
       },
     };
   }
+
   const actions =
     !fields.isPartial && fields.result ? toolActions(part, fields.result) : [];
   const call: Call = {
@@ -274,6 +329,7 @@ export function stockCall(
       };
     },
   };
+
   // Closed Read normally has no body. Its compact renderer does surface
   // model-support warnings and errors, which must survive the fold.
   if (images) {
@@ -285,6 +341,7 @@ export function stockCall(
       return {rows: rows[0]?.trim() === "" ? rows.slice(1) : rows, gutter: 0};
     };
   }
+
   if (isChange) {
     const source = changeSource(card, part, fields);
     if (source === undefined) {
@@ -295,5 +352,6 @@ export function stockCall(
       return {...call, ...change};
     }
   }
+
   return call;
 }

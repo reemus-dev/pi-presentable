@@ -33,8 +33,12 @@ type BuiltinLabel = {
   target: string;
 };
 
-// Stock bodies are known at projection time. Native renderers can change
-// both their preview and their available actions when expanded.
+/**
+ * Stock calls carry their body from the start.
+ *
+ * A native renderer can change its preview and actions when expanded, so those
+ * calls supply `view` instead.
+ */
 export type Call = {
   card: Component;
   verb: BuiltinLabel["verb"] | "Tool" | "Notice" | "Codemode" | "Section";
@@ -66,9 +70,14 @@ export type Call = {
     }
 );
 
-// Pi exposes executionStarted, but not the start time. Keep the first
-// observation tied to the live card, never the session or tool call ID.
+/**
+ * Pi exposes `executionStarted` but not the start time, so this keeps the first
+ * time a running card was seen.
+ *
+ * The live card is the key, because a reopened session repeats its call IDs.
+ */
 const starts = new WeakMap<Component, number>();
+
 export function observedStart(card: Component) {
   const start = starts.get(card) ?? Date.now();
   starts.set(card, start);
@@ -94,6 +103,7 @@ export function describeCall(
   const path = typeof file === "string" ? file : "…";
   const limit = typeof args.limit === "number" ? args.limit : undefined;
   const suffix = limit === undefined ? "" : ` (limit ${limit})`;
+
   switch (name) {
     case "read":
       return {verb: "Read", target: path + readRange(args.offset, limit)};
@@ -131,28 +141,40 @@ export function writtenLines(content: string) {
   return `${count} ${count === 1 ? "line" : "lines"}`;
 }
 
-// Count distinct recorded targets, not basenames or repeated edits.
+/**
+ * Counts distinct recorded paths, so repeated edits count once and files that
+ * share a name stay separate.
+ */
 export function changedFileCount(calls: readonly Call[]) {
   const files = new Set<string>();
+
   function record(path: string) {
     if (path && path !== "…") files.add(path);
   }
+
   for (const call of calls) {
     if (call.nested) continue;
     if (call.nestedFiles) {
       for (const path of call.nestedFiles) record(path);
     }
+
     if (call.state !== "done" || !("target" in call)) continue;
     if (call.verb === "Edit" || call.verb === "Write") record(call.target);
   }
+
   return files.size;
 }
 
-// Use sanitized stock output only. Bash appends its diagnostic after stdout.
+/**
+ * Summarizes sanitized stock output.
+ *
+ * Bash appends its diagnostic after stdout, so its reason is the last line.
+ */
 export function failureLine(error: string, bash = false) {
   const text = error.trim();
   if (text.startsWith("ENOENT: no such file or directory,")) return "Not found";
   if (text.startsWith("EACCES: permission denied,")) return "Permission denied";
+
   const last = text.slice(text.lastIndexOf("\n") + 1);
   const line =
     bash &&
@@ -161,5 +183,6 @@ export function failureLine(error: string, bash = false) {
     )
       ? last
       : text.split("\n", 1)[0];
+
   if (line) return truncateToWidth(line.replaceAll(/\s+/gu, " "), 160, "…");
 }

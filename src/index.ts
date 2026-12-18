@@ -22,6 +22,7 @@ export default function presentable(pi: ExtensionAPI) {
 
   function enable(ctx: ExtensionContext) {
     if (ctx.mode !== "tui") return;
+
     if (VERSION !== SUPPORTED_PI) {
       if (!warned) {
         warned = true;
@@ -32,6 +33,7 @@ export default function presentable(pi: ExtensionAPI) {
       }
       return;
     }
+
     identifyCodemode(pi);
     ctx.ui.setWidget(
       key,
@@ -39,10 +41,15 @@ export default function presentable(pi: ExtensionAPI) {
         let unsubscribe: (() => void) | undefined;
         enabled = true;
 
-        // Pi keeps the widget and invalidates it after switching renderers.
-        // A session started in regular mode has no viewport to mount yet.
+        /**
+         * Runs when the widget mounts and on every invalidation, which Pi
+         * triggers after switching renderers.
+         *
+         * A session started in regular mode has no viewport to mount yet.
+         */
         function attach() {
           if (!enabled || view || tui.mode !== "fullscreen") return;
+
           view = mount({
             tui,
             theme,
@@ -75,6 +82,7 @@ export default function presentable(pi: ExtensionAPI) {
               );
             },
           });
+
           enabled = view !== undefined;
           if (view) {
             const flag = pi.getFlag("presentable-inspect");
@@ -86,6 +94,7 @@ export default function presentable(pi: ExtensionAPI) {
         }
 
         attach();
+
         return {
           render: () => [],
           invalidate: attach,
@@ -137,6 +146,7 @@ export default function presentable(pi: ExtensionAPI) {
     },
     async handler(args, ctx) {
       if (ctx.mode !== "tui") return;
+
       let mode = args.trim();
       if (!mode) {
         const active = view?.mode ?? "native";
@@ -145,10 +155,12 @@ export default function presentable(pi: ExtensionAPI) {
         );
         const selected = await ctx.ui.select("Presentable", options);
         if (selected === undefined) return;
+
         const choice = views[options.indexOf(selected)];
         if (!choice) return;
         mode = choice.value;
       }
+
       if (mode === "conversation") {
         if (!enabled) enable(ctx);
       } else if (mode === "native") {

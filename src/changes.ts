@@ -28,21 +28,28 @@ function clean(text: string) {
   );
 }
 
-// Pi numbers context on the old side, additions on the new side. Skipped
-// context advances both equally, so the running difference survives gaps.
+/**
+ * Reads Pi's numbered diff.
+ *
+ * Context rows carry the old line number and additions the new one. Skipped
+ * context advances both equally, so the running difference survives gaps.
+ */
 export function parseEdit(diff: string) {
   const lines: Line[] = [];
   let added = 0;
   let removed = 0;
+
   for (const row of diff.split("\n")) {
     if (row.trim() === "...") {
       lines.push({old: "", next: "", sign: " ", text: "…", source: "…"});
       continue;
     }
+
     const match = /^([ +-]) *(\d+) (.*)$/u.exec(row);
     if (!match) return;
     const [, sign = "", number = "", text = ""] = match;
     const old = sign === "+" ? "" : number;
+
     let next = "";
     if (sign === "+") {
       added++;
@@ -52,14 +59,20 @@ export function parseEdit(diff: string) {
     } else {
       next = String(Number(number) + added - removed);
     }
+
     lines.push({old, next, sign, text: clean(text), source: text});
   }
+
   return {lines, added, removed};
 }
 
 const SEGMENTER = new Intl.Segmenter(undefined, {granularity: "word"});
 
-// Tokenize only replacement candidates, not whole files or minified lines.
+/**
+ * Splits a line for comparison.
+ *
+ * Very long lines, such as minified code, return no words.
+ */
 function words({text}: Line) {
   if (text.length > 2048) return [];
   return Array.from(SEGMENTER.segment(text), (part) => part.segment);
@@ -69,8 +82,10 @@ function commonEdges(a: string[], b: string[]) {
   let start = 0;
   let end = 0;
   const length = Math.min(a.length, b.length);
+
   while (start < length && a[start] === b[start]) start++;
   while (end < length - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+
   return start + end;
 }
 
@@ -84,6 +99,7 @@ function emphasize(
   const ranges = [];
   let column = 0;
   let changed = 0;
+
   for (const part of parts) {
     if (added ? part.removed : part.added) continue;
     const width = visibleWidth(part.value.join(""));
@@ -93,14 +109,17 @@ function emphasize(
     }
     column += width;
   }
-  // A mostly rewritten line already has a full-row tint. Ignore indentation
-  // when deciding whether more emphasis would help.
+
+  // A mostly rewritten line already has a full-row tint, so more emphasis
+  // wouldn't help. Indentation doesn't count toward its width.
   if (!changed || changed * 2 > visibleWidth(line.text.trimStart())) return;
+
   const colors = theme.colors;
   const bg = added
     ? mixColors(colors.toolSuccessBg, colors.toolDiffAdded, 0.2, "srgb")
     : mixColors(colors.toolErrorBg, colors.toolDiffRemoved, 0.2, "srgb");
   const code = styled.get(line) ?? line.text;
+
   let result = "";
   let left = 0;
   for (const range of ranges) {
@@ -113,6 +132,7 @@ function emphasize(
     );
     left = range.column + range.width;
   }
+
   styled.set(line, result + sliceByColumn(code, left, Infinity, true));
 }
 
@@ -123,14 +143,18 @@ function emphasizeRun(
   theme: Theme,
 ) {
   if (removed.length === 0 || added.length === 0) return;
+
   const [short, long] =
     removed.length <= added.length ? [removed, added] : [added, removed];
   const candidates = long.map((line) => ({line, tokens: words(line)}));
+
   let cursor = 0;
   for (const [i, line] of short.entries()) {
     const tokens = words(line);
-    // Allow extra lines on either side without an all-pairs comparison.
+    // Look a few lines ahead, so extra lines on either side still match without
+    // comparing every pair.
     const last = Math.min(cursor + 4, long.length - (short.length - i));
+
     let best = candidates[cursor];
     if (!best) break;
     let score = commonEdges(tokens, best.tokens);
@@ -145,11 +169,14 @@ function emphasizeRun(
       }
     }
     cursor++;
+
     if (tokens.length === 0 || best.tokens.length === 0) continue;
+
     const [before, after] =
       line.sign === "-" ? [tokens, best.tokens] : [best.tokens, tokens];
     const parts = diffArrays(before, after, {maxEditLength: 48});
     if (!parts) continue;
+
     emphasize(line, parts, styled, theme);
     emphasize(best.line, parts, styled, theme);
   }
@@ -158,20 +185,28 @@ function emphasizeRun(
 function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
   const language = getLanguageFromPath(path);
   const styled = new Map<Line, string>();
-  // Lex each side independently, restarting at omitted context. Shared rows
-  // take their syntax from the new side.
+
+  /**
+   * Highlights one side on its own and starts over at omitted context.
+   *
+   * Shared rows keep the syntax of the new side, which runs last.
+   */
   function highlight(side: Line[]) {
     if (side.length === 0) return;
+
     const code = highlightCode(
       side.map((line) => line.text).join("\n"),
       language,
     );
-    for (const [i, line] of side.entries())
+    for (const [i, line] of side.entries()) {
       styled.set(line, code[i] ?? line.text);
+    }
     side.length = 0;
   }
+
   const before: Line[] = [];
   const after: Line[] = [];
+
   for (const line of lines) {
     if (!line.old && !line.next) {
       highlight(before);
@@ -180,6 +215,7 @@ function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
     if (line.old) before.push(line);
     if (line.next) after.push(line);
   }
+
   highlight(before);
   highlight(after);
 
@@ -188,10 +224,12 @@ function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
       i++;
       continue;
     }
+
     const start = i;
     while (lines[i]?.sign === "-") i++;
     const middle = i;
     while (lines[i]?.sign === "+") i++;
+
     emphasizeRun(
       lines.slice(start, middle),
       lines.slice(middle, i),
@@ -199,6 +237,7 @@ function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
       theme,
     );
   }
+
   return styled;
 }
 
@@ -214,9 +253,11 @@ export function renderEdit(
   );
   const both = width >= 2 * digits + 18;
   const gutter = both ? digits * 2 + 4 : digits + 3;
+
   const {toolPendingBg, toolSuccessBg, toolErrorBg} = theme.colors;
   const add = mixColors(toolPendingBg, toolSuccessBg, 0.8, "srgb");
   const remove = mixColors(toolPendingBg, toolErrorBg, 0.8, "srgb");
+
   const styled = styleEdit(lines, path, theme);
   const rows: string[] = [];
   for (const line of lines) {
@@ -224,12 +265,14 @@ export function renderEdit(
     const numbers = both
       ? `${old.padStart(digits)} ${next.padStart(digits)}`
       : (next || old).padStart(digits);
+
     const added = sign === "+";
     const changed = sign !== " ";
     const color = added ? "toolDiffAdded" : "toolDiffRemoved";
     const bg = added ? add : remove;
     const marker = changed ? theme.fg(color, sign) : " ";
     const prefix = `${theme.fg("dim", numbers)} ${marker} `;
+
     const content = styled.get(line) ?? text;
     for (const [i, part] of wrapTextWithAnsi(
       content,
@@ -239,6 +282,7 @@ export function renderEdit(
       rows.push(changed ? fill(theme, row, width, bg) : row);
     }
   }
+
   return {rows, gutter, source: lines.map((line) => line.source).join("\n")};
 }
 
@@ -249,11 +293,13 @@ export function renderWrite(
   theme: Theme,
 ) {
   if (!content) return {rows: [theme.fg("muted", "Empty file")], gutter: 0};
+
   const source = content.replaceAll("\r\n", "\n").replace(/\n$/u, "");
   const lines = highlightCode(
     source.split("\n").map(clean).join("\n"),
     getLanguageFromPath(path),
   );
+
   const digits = String(lines.length).length;
   const rows = lines.flatMap((line, index) => {
     const number = theme.fg("dim", String(index + 1).padStart(digits));
@@ -261,5 +307,6 @@ export function renderWrite(
       (part, i) => (i === 0 ? `${number}  ` : " ".repeat(digits + 2)) + part,
     );
   });
+
   return {rows, gutter: digits + 2, source};
 }

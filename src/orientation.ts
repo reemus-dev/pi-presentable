@@ -14,8 +14,6 @@ import type {Folds} from "./folds.js";
 import type {SelectionFrame} from "./selection.js";
 import {locate, ownerAt, panelPadding, type Stop} from "./stops.js";
 
-// Search uses Pi's rendered lines and Pi's own matching, never raw payloads.
-// On exit, keep only the selected result's path open in addition to prior folds.
 const Search = Compile(
   Type.Object({
     query: Type.String(),
@@ -26,6 +24,13 @@ const Search = Compile(
 const Match = Compile(
   Type.Object({segments: Type.Array(Type.Object({row: Type.Integer()}))}),
 );
+
+/**
+ * Tracks Pi's search, which matches its own rendered lines.
+ *
+ * When search ends, only the path to the selected result opens, in addition to
+ * earlier folds.
+ */
 export function searchSession(tui: TuiAltScreen, folds: Folds) {
   let active: unknown;
   return (stops: Stop[]) => {
@@ -36,13 +41,16 @@ export function searchSession(tui: TuiAltScreen, folds: Folds) {
       "query" in search &&
       typeof search.query === "string" &&
       !!search.query.trim();
+
     const previous = active;
     active = searching ? search : undefined;
+
     if (search === undefined && Search.Check(previous)) {
       const match = previous.matches[previous.selectedIndex];
       const row = Match.Check(match) ? match.segments[0]?.row : undefined;
       if (row !== undefined) revealMatch(stops, folds, row);
     }
+
     return searching;
   };
 }
@@ -50,9 +58,12 @@ export function searchSession(tui: TuiAltScreen, folds: Folds) {
 function revealMatch(stops: Stop[], folds: Folds, row: number) {
   const owner = ownerAt(stops, row);
   if (!owner) return;
+
   // A call header is visible without its result. Its parents still need to open.
-  if (owner.kind !== "message" && (owner.kind !== "call" || row > owner.row))
+  if (owner.kind !== "message" && (owner.kind !== "call" || row > owner.row)) {
     folds.reveal(owner);
+  }
+
   for (let parent = owner.parent; parent; parent = parent.parent) {
     if (parent.kind !== "message") folds.reveal(parent);
   }
@@ -62,8 +73,12 @@ function dividerRow(item: Stop) {
   return item.row - panelPadding(item) - 1;
 }
 
-// A focus report is only a reading bookmark. Keep no timestamps or second
-// timeline. A terminal without focus reporting simply never shows the marker.
+/**
+ * Marks where new activity starts after the reader leaves and returns.
+ *
+ * This is only a reading bookmark, so it keeps no timestamps. Without focus
+ * reports from the terminal, the marker never shows.
+ */
 export function bookmark(
   view: ScrollView,
   stops: () => Stop[],
@@ -73,6 +88,7 @@ export function bookmark(
   let marker: Stop | undefined;
   let seen = false;
   let inserted: number | undefined;
+
   return {
     focus(incoming: boolean) {
       const current = stops();
@@ -80,10 +96,12 @@ export function bookmark(
         left = current.at(-1);
         return;
       }
+
       if (!left) return;
       const prior = locate(current, left);
       left = undefined;
       if (!prior) return;
+
       const first = current[current.indexOf(prior) + 1];
       if (first) {
         marker = first;
@@ -95,18 +113,25 @@ export function bookmark(
       marker = undefined;
       left = undefined;
     },
-    // Use existing spacing when possible. Adjacent calls need one blank
-    // document row, with the divider itself painted outside search and copy.
+    /**
+     * Uses existing spacing when possible.
+     *
+     * Adjacent calls need one blank document row. The divider itself is painted
+     * later, outside search and copy.
+     */
     place(frame: Pick<SelectionFrame, "rows" | "spans"> & {stops: Stop[]}) {
       inserted = undefined;
       if (!marker) return;
+
       const item = locate(frame.stops, marker);
       if (!item) return;
       const row = dividerRow(item);
       if (frame.rows[row] === "") return;
+
       const at = row + 1;
       inserted = at;
       frame.rows = frame.rows.toSpliced(at, 0, "");
+
       for (const stop of frame.stops) {
         if (stop.row < at) {
           for (const gap of stop.guideGaps ?? []) {
@@ -120,6 +145,7 @@ export function bookmark(
         stop.row++;
         stop.lastRow++;
       }
+
       for (const span of frame.spans) {
         if (span.at >= at) span.at++;
       }
@@ -127,33 +153,42 @@ export function bookmark(
     get insertedRow() {
       return inserted;
     },
-    // Pi dispatches against the view's original measured child rows.
+    /**
+     * Removes the inserted row from an event, because Pi dispatches against the
+     * rows the view measured.
+     */
     mouse(event: TuiMouseEvent) {
       if (inserted === undefined || event.y < inserted) return event;
-      if (event.y > inserted)
+      if (event.y > inserted) {
         return {...event, y: event.y - 1, height: event.height - 1};
+      }
     },
     paint(screen: string[], theme: Theme, width: number) {
       const item = marker && locate(stops(), marker);
       if (!item) return;
+
       const row = dividerRow(item) - view.scrollTop;
       if (row < 0 && seen) {
         marker = undefined;
         if (inserted !== undefined) redraw();
         return;
       }
+
       const line = screen[row];
       if (
         row < 0 ||
         row >= view.viewportHeight ||
         line === undefined ||
         stripTerminalSequences(sliceByColumn(line, 0, width - 1, true)).trim()
-      )
+      ) {
         return;
+      }
+
       const text = width >= 32 ? " New since you left " : " New ";
       const room = width - 6;
       const length = Math.floor((room - visibleWidth(text)) / 2);
       if (length < 1) return;
+
       const rule = "─".repeat(length);
       const divider =
         theme.fg("dim", rule) + theme.fg("muted", text) + theme.fg("dim", rule);
@@ -164,6 +199,7 @@ export function bookmark(
         visibleWidth(divider),
         width,
       );
+
       seen = true;
     },
   };

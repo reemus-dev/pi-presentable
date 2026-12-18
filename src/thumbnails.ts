@@ -33,6 +33,7 @@ export class ThumbnailWorker {
     const {promise, resolve} = Promise.withResolvers<string | undefined>();
     this.pending = resolve;
     const timeout = setTimeout(() => this.stop(), 10_000).unref();
+
     try {
       this.worker ??= this.start();
       const strip: ThumbnailStrip = {width, height, tiles};
@@ -45,8 +46,9 @@ export class ThumbnailWorker {
       clearTimeout(timeout);
       this.pending = undefined;
       // Release the WASM heap after a burst of image reads.
-      if (this.worker)
+      if (this.worker) {
         this.idle = setTimeout(() => this.stop(), 15_000).unref();
+      }
     }
   }
 
@@ -60,11 +62,14 @@ export class ThumbnailWorker {
         stdout: true,
       },
     );
+
     worker.on("message", (png: unknown) => {
       // Node can also send watch notifications through this channel.
-      if (this.worker === worker && typeof png === "string")
+      if (this.worker === worker && typeof png === "string") {
         this.pending?.(png);
+      }
     });
+
     const failed = () => {
       if (this.worker === worker) this.stop();
     };

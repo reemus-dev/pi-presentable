@@ -1,7 +1,12 @@
 export type Role = "user" | "progress" | "pending" | "reply";
 
-// A provider may finish a text block before it knows whether a call follows.
-// Keep unclassified prose in the reading column so answers don't move on stop.
+/**
+ * Classifies prose.
+ *
+ * A provider may finish a text block before it knows whether a call follows.
+ * Unclassified prose stays in the reading column, so answers don't move when
+ * streaming ends.
+ */
 export function proseRole(
   signature: string | undefined,
   hasCalls: boolean,
@@ -30,6 +35,7 @@ export function proseRole(
       // Most signatures are opaque, not versioned JSON.
     }
   }
+
   if (hasCalls) {
     return "progress";
   }
