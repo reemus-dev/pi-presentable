@@ -12,7 +12,6 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import {imageOrientation} from "./image-orientation.js";
-import type {ImageRecords} from "./image-records.js";
 import {ThumbnailWorker} from "./thumbnails.js";
 
 const COMPACT_ROWS = 3;
@@ -176,17 +175,14 @@ export class ImagePreviews {
   private busy = false;
   private disposed = false;
   private settings?: ImageSettings;
-  readonly records: ImageRecords;
   private readonly redraw: (reflow: boolean) => void;
   private readonly readSettings: () => ImageSettings | undefined;
 
   constructor(
     redraw: (reflow: boolean) => void,
-    records: ImageRecords,
     readSettings: () => ImageSettings | undefined,
   ) {
     this.redraw = redraw;
-    this.records = records;
     this.readSettings = readSettings;
   }
 

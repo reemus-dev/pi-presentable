@@ -638,27 +638,24 @@ export function activity(
     if (!call.images || (call.verb === "Codemode" && expanded)) return;
     const settings = validImages(call.images);
     if (!settings) return;
-    let area: ImageArea | undefined;
-    if (call.images.status === "recorded") {
-      const left = indent + 2;
-      area = state.previews.layout(
-        call.images.blocks,
-        left,
-        width - left - 2,
-        lines.length - row,
-        expanded,
-        theme,
-        settings,
-      );
-      if (
-        expanded &&
-        area.strips.length === 0 &&
-        call.images.nativeFallback &&
-        (!settings.showImages || !getCapabilities().images)
-      )
-        return;
-      for (const line of area.rows) lines.push(" ".repeat(left) + line);
-    }
+    const left = indent + 2;
+    const area = state.previews.layout(
+      call.images.blocks,
+      left,
+      width - left - 2,
+      lines.length - row,
+      expanded,
+      theme,
+      settings,
+    );
+    if (
+      expanded &&
+      area.strips.length === 0 &&
+      call.images.nativeFallback &&
+      (!settings.showImages || !getCapabilities().images)
+    )
+      return;
+    for (const line of area.rows) lines.push(" ".repeat(left) + line);
     if (!expanded && call.compact)
       appendResult(lines, call, call.compact, indent);
     return area;

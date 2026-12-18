@@ -64,20 +64,7 @@ const Details = Compile(
     fullOutputPath: Type.Optional(Type.String()),
   }),
 );
-const Arguments = Type.Record(Type.String(), Type.Unknown());
-const Args = Compile(Arguments);
-const Saved = Compile(
-  Type.Object({
-    calls: Type.Array(
-      Type.Object({
-        id: Type.String(),
-        name: Type.String(),
-        status: Type.String(),
-        arguments: Type.Optional(Arguments),
-      }),
-    ),
-  }),
-);
+const Args = Compile(Type.Record(Type.String(), Type.Unknown()));
 type NestedCall = Type.Static<typeof Nested> & {
   label?: ReturnType<typeof nestedLabel>;
 };
@@ -137,16 +124,10 @@ function previewPath(args: string) {
   }
 }
 
-function nestedLabel(
-  name: string,
-  args: string,
-  saved?: Record<string, unknown>,
-) {
+function nestedLabel(name: string, args: string) {
   const change = name === "edit" || name === "write";
   const input: Record<string, unknown> | undefined =
-    saved ??
-    parseArgs(args) ??
-    (change ? {path: previewPath(args)} : undefined);
+    parseArgs(args) ?? (change ? {path: previewPath(args)} : undefined);
   if (!input) return;
   const label = describeCall(name, input);
   if (!label) return;
@@ -171,36 +152,16 @@ function nestedLabel(
   };
 }
 
-// On replay Pi may also retain full arguments, independently of the short
-// preview. Use them for file metadata only, never as the displayed excerpt.
-function nestedSummary(
-  previews: Type.Static<typeof Nested>[],
-  snapshot: unknown,
-) {
-  const recorded = Saved.Check(snapshot) ? snapshot.calls : [];
+function nestedSummary(previews: Type.Static<typeof Nested>[]) {
   const nestedFiles: string[] = [];
   let failures = 0;
   const calls = previews.map((item): NestedCall => {
-    const {id, name, args, status} = item;
-    if (status === "error") failures++;
-    let saved;
+    const label = nestedLabel(item.name, item.args);
+    if (item.status === "error") failures++;
     if (
-      id &&
-      status === "ok" &&
-      (name === "edit" || name === "write") &&
-      args.endsWith("...")
-    ) {
-      const matches = recorded.filter((call) => call.id === id);
-      const [match] = matches;
-      if (
-        matches.length === 1 &&
-        match?.name === name &&
-        match.status === status
-      )
-        saved = match.arguments;
-    }
-    const label = nestedLabel(name, args, saved);
-    if (status === "ok" && (label?.verb === "Edit" || label?.verb === "Write"))
+      item.status === "ok" &&
+      (label?.verb === "Edit" || label?.verb === "Write")
+    )
       nestedFiles.push(label.target);
     return {...item, label};
   });
@@ -257,7 +218,6 @@ type Fields = {
   result?: {
     content: OutputBlock[];
     details?: unknown;
-    nestedCalls?: unknown;
     durationMs?: number;
   };
 };
@@ -334,10 +294,7 @@ export function codemode(
   if (!verified(toolDefinition, code)) return;
   const details = result?.details;
   if (details !== undefined && !Details.Check(details)) return;
-  const {calls, failures, nestedFiles} = nestedSummary(
-    details?.calls ?? [],
-    result?.nestedCalls,
-  );
+  const {calls, failures, nestedFiles} = nestedSummary(details?.calls ?? []);
   const count = `${calls.length} nested ${calls.length === 1 ? "call" : "calls"}`;
   const output =
     isPartial || state === "not run" ? "" : scriptOutput(result?.content ?? []);

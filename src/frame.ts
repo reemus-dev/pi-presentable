@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Call} from "./activity.js";
 import {type Group, requestOwner, ThinkingBox} from "./history.js";
+import type {RequestImages} from "./image-records.js";
 import type {ImageArea} from "./images.js";
 import {
   markPrompt,
@@ -296,9 +297,10 @@ function requestPanel(
   all: boolean,
   theme: Theme,
   panels: Map<Component, ImageArea>,
+  requestImages: RequestImages,
 ): Component {
   const card = requestOwner(group);
-  const images = card && state.previews.records.request(card);
+  const images = card && requestImages(card);
   if (!card || !images || images.length === 0) return content;
   const expanded = all || state.folds.isOpen({kind: "images", card});
   let height = 0;
@@ -344,6 +346,7 @@ export function renderChat(
   theme: Theme,
   width: number,
   focus: Stop | undefined,
+  requestImages: RequestImages,
 ) {
   const activities = new Map<number, ActivityLayout>();
   const messages = new Map<number, MessageLayout>();
@@ -361,6 +364,7 @@ export function renderChat(
           expand.requests,
           theme,
           panels,
+          requestImages,
         );
       }
       if (component instanceof ThinkingBox) component.setNested(!!group.parent);
@@ -381,6 +385,7 @@ export function renderChat(
         expand.requests,
         theme,
         panels,
+        requestImages,
       );
     }
     const item = groupView(group, state, expand.activity, theme, width, focus);

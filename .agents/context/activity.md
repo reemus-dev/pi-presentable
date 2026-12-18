@@ -151,6 +151,7 @@ parent. Each child call can expose its recorded argument preview, status, cost,
 timing and error. Count successful nested Edit and Write targets once per
 distinct recorded path alongside direct changes. Require a complete path value,
 even inside a truncated preview. Show written lines only with complete content.
-Pi does not record a separate result for each child. Never invent edit
-statistics, run a script to reconstruct output or count children as top-level
-calls.
+Use that preview alone. Pi keeps full arguments only on replay, so using them
+would make live and reopened sessions disagree. Pi does not record a separate
+result for each child. Never invent edit statistics, run a script to reconstruct
+output or count children as top-level calls.

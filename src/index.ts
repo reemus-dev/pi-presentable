@@ -47,7 +47,7 @@ export default function presentable(pi: ExtensionAPI) {
             tui,
             theme,
             cwd: ctx.cwd,
-            records: images.records,
+            requestImages: images.request,
             imageSettings: () => pi.getSettings().terminal,
             builtins: () =>
               new Set(
@@ -121,7 +121,7 @@ export default function presentable(pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     conflictReported = false;
-    images = imageRecords(ctx);
+    images = imageRecords(ctx.sessionManager);
     enable(ctx);
   });
 

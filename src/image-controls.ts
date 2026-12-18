@@ -54,7 +54,7 @@ type Hit = {
   y: number;
   width: number;
   height: number;
-  action: "toggle" | {tile: Strip["tiles"][number]; strip: Strip};
+  action: "toggle" | Strip["tiles"][number];
 };
 
 type Point = Pick<TuiMouseEvent, "screenX" | "screenY">;
@@ -165,7 +165,7 @@ export function imageControls(
             y,
             width: tile.columns,
             height,
-            action: {tile, strip},
+            action: tile,
           });
       }
     }
@@ -196,23 +196,7 @@ export function imageControls(
     imageAt(point: Point) {
       const target = hit(point);
       if (!target || target.action === "toggle") return;
-      const {tile, strip} = target.action;
-      const before = target.stop.images;
-      return {
-        action: {image: tile.source.image},
-        matches({images}: Stop) {
-          // The strip key identifies the ordered sources and their fitted sizes.
-          return (
-            !!images &&
-            images.left === before?.left &&
-            images.offset === before.offset &&
-            images.expanded === before.expanded &&
-            images.strips.some(
-              (next) => next.offset === strip.offset && next.key === strip.key,
-            )
-          );
-        },
-      };
+      return {image: target.action.source.image};
     },
     mouse(event: TuiMouseEvent, all: boolean) {
       const target = hit(event);
@@ -234,7 +218,7 @@ export function imageControls(
       const {stop, action} = target;
       if (action === "toggle")
         return stop.images?.expanded ? " Collapse images" : " Expand images";
-      return ` Image ${action.tile.index + 1} of ${stop.images?.count}`;
+      return ` Image ${action.index + 1} of ${stop.images?.count}`;
     },
   };
 }

@@ -84,10 +84,14 @@ on the skill if it stands alone.
 
 Live cards lack that ID. At `message_start`, retain the original message
 reference and the insertion boundary in Pi's chat. At `message_end`, verify the
-boundary and the exact cards Pi added. Wait for the same message object in the
-active session's `buildContextEntries()` before using its final images. Pi
-persists **after** the callbacks and can replace content in place. Reject a
-changed request text, an ambiguous range or a missed association.
+boundary and require exactly one card after it to show the message's text. Omit
+the preview if none or several do. The text confirms a card within that range.
+It never identifies one on its own.
+
+Read the images from the message itself, not an index of session history. Later
+handlers can replace its content in place while Pi keeps showing the original
+text. Compare the text again on every read, live and restored, and omit the
+preview if it differs.
 
 Pi can save an image-only request without creating any card, live or on replay.
 Without a verified position, omit the strip rather than attach it to a neighbor.
@@ -100,9 +104,10 @@ pairs after the renderer. Compose those images once. Recheck the sources on
 result, expansion and settings changes. Leave partial or conflicting content
 native.
 
-Pi updates each card at `tool_execution_end` but records parallel results only
-once the whole batch finishes. Keep a finished call in its group with its
-warnings and controls. Wait for a matching record before showing its strip.
+Show the strip from the card's own result as soon as the call finishes. Pi
+records parallel results only once the whole batch finishes, from the same
+result it gave the card. Only a `message_end` handler can make them differ. Keep
+the card's images then, as Pi does until the session reopens.
 
 Preserve custom controls and redactions. Never mine arguments or private details
 for previews. Leave opaque image layouts native. Don't suppress an independent

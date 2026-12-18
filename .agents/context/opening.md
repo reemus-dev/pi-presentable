@@ -33,10 +33,11 @@ original file to substitute for an image.
   links or over images. Keep opening instructions and destinations off the
   editor border.
 - Let Pi start a selection even on a control. Open once on an unmodified primary
-  click. For `↗` and thumbnails, follow the same rule as Copy: if live output
-  scrolls the view beneath a stationary pointer, act on the original target on
-  release. Never act on the row that moved under the pointer. Cancel on a drag,
-  deliberate scrolling, an overlay or a change to the original target. Keep Pi's
+  click. For `↗` and thumbnails, follow the same rule as Copy: the release must
+  find the same target as the press. If the view was following live output and
+  scrolled forward beneath a stationary pointer, act on the original target.
+  Never act on the row that moved under the pointer. Cancel on a drag, any other
+  scrolling, an overlay or a visible change to the original row. Keep Pi's
   same-cell click requirement for Markdown links.
 - Preserve native modified clicks. In Rex, **Cmd+click** opens a terminal
   hyperlink (OSC 8) in the system default app. Give `↗` an absolute `file:` URL

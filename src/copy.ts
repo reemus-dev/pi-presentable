@@ -14,6 +14,7 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
+import type {Control} from "./controls.js";
 import {ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
@@ -200,27 +201,6 @@ function target(stops: Stop[], row: number) {
   if (stop.kind !== "call" || row === stop.row) return stop;
 }
 
-function sameAction(hit: Hit, stop: Stop) {
-  if (stop.buttons?.end !== hit.stop.buttons?.end) return false;
-  if (hit.action.label === "open")
-    return (
-      stop.buttons?.openPath === hit.action.text &&
-      stop.buttons.copies.length === hit.stop.buttons?.copies.length
-    );
-  const index = hit.stop.buttons?.copies.indexOf(hit.action) ?? -1;
-  const action = stop.buttons?.copies[index];
-  return (
-    (stop.kind !== "message" ||
-      (hit.stop.kind === "message" &&
-        stop.part === hit.stop.part &&
-        stop.role === hit.stop.role)) &&
-    action?.label === hit.action.label &&
-    action.text === hit.action.text &&
-    action.offset === hit.action.offset &&
-    action.paddingAbove === hit.action.paddingAbove
-  );
-}
-
 export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
   let pointer: Point | undefined;
   let hits: Hit[] = [];
@@ -256,16 +236,8 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
     // single reply with a long list of links or code samples.
     const start = view.scrollTop - stop.row;
     if (openPath) slots.set(-start, []);
-    let low = 0;
-    let high = actions.length;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if ((actions[mid]?.offset ?? 0) < start) low = mid + 1;
-      else high = mid;
-    }
-    for (let i = low; i < actions.length; i++) {
-      const action = actions[i];
-      if (!action || action === message) continue;
+    for (const action of actions) {
+      if (action === message) continue;
       const y =
         (action.offset ?? 0) - start - Number(action.paddingAbove === true);
       if (y < 0) continue;
@@ -378,13 +350,11 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
   return {
     clear,
     mouse,
-    buttonAt(point: Point) {
+    buttonAt(point: Point): Control | undefined {
       if (paintedTop !== view.scrollTop) return;
       const hit = hitAt(point);
       if (!hit) return;
-      const matches = (stop: Stop) => sameAction(hit, stop);
-      if (hit.action.label !== "open")
-        return {action: {copy: hit.action.text}, matches};
+      if (hit.action.label !== "open") return {copy: hit.action.text};
       // Flashes composite after the buttons. Don't open a covered target.
       const line = tui.getScreenLines()[hit.y];
       if (
@@ -392,7 +362,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
         stripTerminalSequences(sliceByColumn(line, hit.x, hit.width)) ===
           OPEN_BUTTON
       )
-        return {action: {path: hit.action.text}, matches};
+        return {path: hit.action.text};
     },
     paint(
       screen: string[],

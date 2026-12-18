@@ -1,44 +1,14 @@
 import {isDeepStrictEqual} from "node:util";
-import type {
-  AssistantMessage,
-  ImageContent,
-  TextContent,
-  ToolResultMessage,
-  UserMessage,
-} from "@earendil-works/pi-ai";
+import type {ImageContent, UserMessage} from "@earendil-works/pi-ai";
 import {
   type ExtensionContext,
   parseSkillBlock,
   SkillInvocationMessageComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
-import {type Component, type Container, Spacer} from "@earendil-works/pi-tui";
-import type {ToolPart} from "./projection.js";
+import type {Component, Container} from "@earendil-works/pi-tui";
 
-export type ImageRecords = {
-  request(card: Component): readonly ImageContent[] | undefined;
-  resultStatus(
-    part: ToolPart,
-    content: readonly (TextContent | ImageContent)[],
-    isError: boolean,
-    details: unknown,
-  ): "recorded" | "pending" | "conflict";
-};
-
-function imageWarning(details: unknown) {
-  if (
-    typeof details === "object" &&
-    details !== null &&
-    "imageUnsupportedByModel" in details
-  )
-    return details.imageUnsupportedByModel;
-}
-
-function hasImages({content}: UserMessage) {
-  return (
-    Array.isArray(content) && content.some((part) => part?.type === "image")
-  );
-}
+export type RequestImages = (card: Component) => readonly ImageContent[];
 
 function requestText({content}: UserMessage) {
   return typeof content === "string"
@@ -49,165 +19,76 @@ function requestText({content}: UserMessage) {
         .join("");
 }
 
-type Insertion = {
-  chat: Container;
-  offset: number;
-  previous: Component | undefined;
-  message: UserMessage;
-  text: string;
-};
-
-// Pi 1.10 inserts a leading spacer except at the start of chat, then either
-// one card or a skill followed by a spacer and its separate request.
-function insertedCard({chat, offset: start, previous, text}: Insertion) {
-  const {children} = chat;
-  let offset = start;
-  if (!text || children[offset - 1] !== previous) return;
-  if (offset && !(children[offset++] instanceof Spacer)) return;
+// A card owns the images of the message whose text it shows. A skill with
+// arguments adds two cards, and its images belong to the separate request.
+function shows(card: Component, message: UserMessage) {
+  const text = requestText(message);
   const skill = parseSkillBlock(text);
-  if (skill) {
-    const card = children[offset++];
-    if (
-      !(card instanceof SkillInvocationMessageComponent) ||
-      card["messageId"] !== undefined ||
-      !isDeepStrictEqual(card["skillBlock"], skill)
-    )
-      return;
-    if (!skill.userMessage)
-      return offset === children.length ? card : undefined;
-    if (!(children[offset++] instanceof Spacer)) return;
-  }
-  const card = children[offset++];
-  if (
-    offset === children.length &&
-    card instanceof UserMessageComponent &&
-    card["messageId"] === undefined &&
-    card["text"] === (skill?.userMessage ?? text)
-  )
-    return card;
+  if (card instanceof UserMessageComponent)
+    return card["text"] === (skill ? skill.userMessage : text);
+  return (
+    card instanceof SkillInvocationMessageComponent &&
+    !!skill &&
+    !skill.userMessage &&
+    isDeepStrictEqual(card["skillBlock"], skill)
+  );
 }
 
 export function imageRecords(
-  ctx: Pick<ExtensionContext, "sessionManager" | "isIdle">,
+  session: Pick<ExtensionContext["sessionManager"], "getEntry">,
 ) {
-  const session = ctx.sessionManager;
-  let pending: Insertion | undefined;
-  let latest: AssistantMessage | undefined;
-  const live = new WeakMap<Component, {message: UserMessage; text: string}>();
-  const requests = new Map<UserMessage, ImageContent[]>();
-  const results = new Map<string, ToolResultMessage | undefined>();
-  let leaf: string | null | undefined;
-
-  // Persistence follows message_end. Index the active context only once per
-  // leaf, including when navigating back to another branch or compacting.
-  function refresh() {
-    const current = session.getLeafId();
-    if (leaf === current) return;
-    requests.clear();
-    results.clear();
-    latest = undefined;
-    for (const entry of session.buildContextEntries()) {
-      if (entry.type !== "message") continue;
-      const {message} = entry;
-      if (message.role === "assistant") latest = message;
-      if (message.role === "user" && Array.isArray(message.content)) {
-        const images = message.content.filter((part) => part?.type === "image");
-        if (
-          images.length > 0 &&
-          images.every(
-            (part) =>
-              typeof part.data === "string" &&
-              typeof part.mimeType === "string",
-          )
-        )
-          requests.set(message, images);
+  // Restored cards carry their entry ID. Live cards don't, so pair the message
+  // with the card Pi adds between its start and end events.
+  const live = new WeakMap<Component, UserMessage>();
+  let started:
+    | {
+        chat: Container;
+        offset: number;
+        previous: Component | undefined;
+        message: UserMessage;
       }
-      if (message.role === "toolResult") {
-        const id = message.toolCallId;
-        results.set(id, results.has(id) ? undefined : message);
-      }
-    }
-    leaf = current;
-  }
+    | undefined;
 
-  function request(card: Component) {
-    const source = live.get(card);
-    if (source) {
-      if (!hasImages(source.message)) return;
-      refresh();
-      const images = requests.get(source.message);
-      if (images && requestText(source.message) === source.text) return images;
-      return;
-    }
-    if (!("messageId" in card) || typeof card.messageId !== "string") return;
+  function messageOf(card: Component) {
+    if (!("messageId" in card) || typeof card.messageId !== "string")
+      return live.get(card);
     const entry = session.getEntry(card.messageId);
-    if (
-      entry?.type !== "message" ||
-      entry.message.role !== "user" ||
-      !hasImages(entry.message)
-    )
-      return;
-    refresh();
-    const images = requests.get(entry.message);
-    if (!images) return;
-    const text = requestText(entry.message);
-    if (!text) return;
-    const skill = parseSkillBlock(text);
-    if (card instanceof UserMessageComponent) {
-      if (card["text"] === (skill ? skill.userMessage : text)) return images;
-    } else if (
-      card instanceof SkillInvocationMessageComponent &&
-      skill &&
-      !skill.userMessage &&
-      isDeepStrictEqual(card["skillBlock"], skill)
-    ) {
-      return images;
-    }
+    if (entry?.type === "message" && entry.message.role === "user")
+      return entry.message;
   }
 
-  const records: ImageRecords = {
-    request,
-    resultStatus(part, content, isError, details) {
-      refresh();
-      // Pi updates cards as calls finish, then records the whole parallel
-      // batch in order. Only the current assistant's own calls can be waiting.
-      if (
-        !results.has(part.id) &&
-        !ctx.isIdle() &&
-        latest?.content.some((block) => block === part)
-      )
-        return "pending";
-      const result = results.get(part.id);
-      if (
-        result?.toolName !== part.name ||
-        result.isError !== isError ||
-        (part.name === "read" &&
-          imageWarning(result.details) !== imageWarning(details)) ||
-        !isDeepStrictEqual(result.content, content)
-      )
-        return "conflict";
-      return "recorded";
-    },
-  };
+  // Later handlers can replace a live message's content in place, while Pi
+  // keeps showing the original text. Check the text again on every read.
+  function request(card: Component) {
+    const message = messageOf(card);
+    if (!message || !Array.isArray(message.content)) return [];
+    const images = message.content.filter((part) => part.type === "image");
+    // Layout decodes these fields. A malformed recording must not stop the view.
+    const valid = images.every(
+      ({data, mimeType}) =>
+        typeof data === "string" && typeof mimeType === "string",
+    );
+    return images.length > 0 && valid && shows(card, message) ? images : [];
+  }
+
   return {
-    records,
+    request,
     start(chat: Container, message: UserMessage) {
-      pending = {
-        chat,
-        offset: chat.children.length,
-        previous: chat.children.at(-1),
-        message,
-        text: requestText(message),
-      };
+      const {children} = chat;
+      const offset = children.length;
+      started = {chat, offset, previous: children.at(-1), message};
     },
     end(chat?: Container) {
-      const insertion = pending;
-      pending = undefined;
+      const insertion = started;
+      started = undefined;
       if (!insertion || insertion.chat !== chat) return;
-      const card = insertedCard(insertion);
-      // Later handlers can replace content in place on the original object.
-      if (card)
-        live.set(card, {message: insertion.message, text: insertion.text});
+      const {offset, previous, message} = insertion;
+      // Pi rebuilt the chat, so the offset no longer marks our message.
+      if (chat.children[offset - 1] !== previous) return;
+      const [card, ...others] = chat.children
+        .slice(offset)
+        .filter((child) => shows(child, message));
+      if (card && others.length === 0) live.set(card, message);
     },
   };
 }

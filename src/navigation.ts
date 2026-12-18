@@ -207,7 +207,6 @@ function pointerControls(
   ) {
     const active = available(tui);
     if (blocked()) press.cancel();
-    else press.reconcile(stops);
     const enabled = active && !selected;
     controls.paint(
       screen,

@@ -84,15 +84,12 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
   chat.addChild(skill);
 
   const failed = t.mock.fn();
-  const {records} = imageRecords({
-    sessionManager: SessionManager.inMemory("."),
-    isIdle: () => true,
-  });
+  const {request} = imageRecords(SessionManager.inMemory("."));
   const view = mount({
     tui,
     theme,
     cwd: ".",
-    records,
+    requestImages: request,
     imageSettings: () => ({}),
     builtins: () => new Set(["read"]),
     expandAll: () => false,

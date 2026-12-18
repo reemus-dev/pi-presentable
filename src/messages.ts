@@ -631,9 +631,7 @@ function layout(
   if (
     !Parsed.Check(parsed) ||
     !Native.Check(renderer) ||
-    native.some(
-      (row) => row.includes("\u001B_G") || row.includes("\u001B]1337;File="),
-    )
+    native.some((row) => row.includes("\u001B_G"))
   ) {
     return [...native];
   }

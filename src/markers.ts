@@ -41,23 +41,19 @@ type Hover = {row: number; offset: number; pointer: Point};
 type Panel = {left: number; top: number; items: Turn[]};
 type Press = {event: MouseEvent; track: boolean; turn?: Turn};
 
-// Pi draws Kitty images down from their anchor and iTerm2 images up to it.
+// Pi draws Kitty images down from their anchor.
 // Keep each preview beside its marker, within a contiguous run of text rows.
 function previewSpace(screen: string[], height: number) {
   const blocked = new Set<number>();
   for (let y = 0; y < height; y++) {
     const line = screen[y] ?? "";
     const kitty = line.indexOf("\u001B_G");
-    const iterm = line.indexOf("\u001B]1337;File=");
     if (kitty >= 0) {
       const controls = line.slice(kitty + 3, line.indexOf(";", kitty));
       const count = Number(
         /(?:^|,)r=(\d+)(?:,|$)/u.exec(controls)?.[1] ?? height,
       );
       for (let i = y; i < Math.min(height, y + count); i++) blocked.add(i);
-    } else if (iterm >= 0) {
-      const above = Number(/\[(\d+)A$/u.exec(line.slice(0, iterm))?.[1] ?? 0);
-      for (let i = y; i >= Math.max(0, y - above); i--) blocked.add(i);
     }
   }
   const space = new Map<number, {start: number; end: number}>();

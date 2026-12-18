@@ -10,7 +10,7 @@ import {
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
-import type {ImageRecords} from "./image-records.js";
+import type {RequestImages} from "./image-records.js";
 import {ImagePreviews, type ImageSettings} from "./images.js";
 import {conversationMarkers} from "./markers.js";
 import {restoreExpansion} from "./native.js";
@@ -42,7 +42,7 @@ type Host = {
   tui: TUI;
   theme: Theme;
   cwd: string;
-  records: ImageRecords;
+  requestImages: RequestImages;
   imageSettings: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
@@ -82,19 +82,15 @@ function inspectHost(tui: TUI) {
 // The conversation view, without its attachment to Pi. It changes no Pi
 // hook and may throw. `mount` installs it and restores Pi when it fails.
 function conversation(
-  {theme, cwd, records, imageSettings, builtins, expandAll}: Host,
+  {theme, cwd, requestImages, imageSettings, builtins, expandAll}: Host,
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
   dock: ReturnType<typeof decorate>,
 ) {
-  const previews = new ImagePreviews(
-    (reflow) => {
-      if (tui.mode !== "fullscreen") return;
-      if (reflow) tui.requestRender();
-      else tui["requestViewRender"]();
-    },
-    records,
-    imageSettings,
-  );
+  const previews = new ImagePreviews((reflow) => {
+    if (tui.mode !== "fullscreen") return;
+    if (reflow) tui.requestRender();
+    else tui["requestViewRender"]();
+  }, imageSettings);
   const state = new ActivityState(previews);
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
@@ -172,12 +168,21 @@ function conversation(
     all = search(nav.stops) || explicit;
     if (all) state.hover = undefined;
     const groups = exchanges(
-      project(chat.children, builtins(), theme, records),
+      project(chat.children, builtins(), theme),
       state.folds,
       all,
     );
     const open = {activity: all, requests: explicit};
-    frame = renderChat(content, groups, state, open, theme, width, nav.focus);
+    frame = renderChat(
+      content,
+      groups,
+      state,
+      open,
+      theme,
+      width,
+      nav.focus,
+      requestImages,
+    );
     away.place(frame);
     measureGuides(frame.stops);
     releaseFocus(frame.spans);

@@ -20,7 +20,6 @@ import {proseRole} from "./conversation.js";
 import {outputText} from "./copy.js";
 import {timelineEvent} from "./events.js";
 import {type Item, ThinkingBox} from "./history.js";
-import type {ImageRecords} from "./image-records.js";
 import type {Prose} from "./messages.js";
 import {nativeCall, notice, validImages} from "./native.js";
 import {changeCache, stockCall} from "./stock.js";
@@ -138,7 +137,6 @@ function callItem(
   stop: StopReason,
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records: ImageRecords,
 ): Item | undefined {
   if (!(sibling instanceof ToolExecutionComponent)) {
     return;
@@ -153,18 +151,11 @@ function callItem(
   let images;
   const {result} = fields;
   if (result?.content.some((block) => block.type !== "text")) {
-    const {content, isError, details} = result;
+    const {content} = result;
     if (fields.isPartial || !ImageResult.Check(content))
-      return {component: sibling};
-    const status = records.resultStatus(part, content, isError, details);
-    if (
-      status === "conflict" ||
-      (status === "pending" && !fields.executionStarted)
-    )
       return {component: sibling};
     images = {
       card: sibling,
-      status,
       blocks: content.filter((block) => block.type === "image"),
       nativeFallback: fields.toolDefinition?.renderResult === undefined,
     };
@@ -233,7 +224,6 @@ function assistantItems(
   start: number,
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records: ImageRecords,
 ) {
   const parts = assistantContent(assistant, theme);
   if (!parts) return;
@@ -257,14 +247,7 @@ function assistantItems(
       items.push({component: spacer}, {component: text});
       next += 2;
     }
-    const item = callItem(
-      part,
-      siblings[next++],
-      stopReason,
-      builtins,
-      theme,
-      records,
-    );
+    const item = callItem(part, siblings[next++], stopReason, builtins, theme);
     if (!item) return false;
     ids.add(part.id);
     if ("call" in item && item.call.state === "running")
@@ -442,7 +425,6 @@ export function project(
   children: readonly Component[],
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records: ImageRecords,
 ): Item[] {
   const items: Item[] = [];
   for (let index = 0; index < children.length; index++) {
@@ -453,14 +435,7 @@ export function project(
     if (child instanceof AssistantMessageComponent) {
       let batch = settled.get(child)?.(children, index + 1, builtins, theme);
       if (!batch) {
-        batch = assistantItems(
-          child,
-          children,
-          index + 1,
-          builtins,
-          theme,
-          records,
-        );
+        batch = assistantItems(child, children, index + 1, builtins, theme);
         const reuse = batch && settledBatch(child, batch, theme);
         if (reuse) settled.set(child, reuse);
         else settled.delete(child);

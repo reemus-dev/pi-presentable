@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import type {
   ScrollView,
   TuiAltScreen,
@@ -6,16 +7,11 @@ import type {
 import {claimLink, linkAt, type OpenTarget} from "./opening.js";
 import {ownerAt, type Stop} from "./stops.js";
 
-type Control = {
-  action: OpenTarget | {copy: string};
-  matches: (stop: Stop) => boolean;
-};
-
+export type Control = OpenTarget | {copy: string};
 type Press = {
   event: TuiMouseEvent;
   top: number;
   following: boolean;
-  stop: Stop;
   control: Control;
 };
 
@@ -26,7 +22,7 @@ function plain(event: TuiMouseEvent) {
 export function controlPress(
   tui: TuiAltScreen,
   view: ScrollView,
-  controlAt: (event: TuiMouseEvent) => Control | undefined,
+  buttonAt: (event: TuiMouseEvent) => Control | undefined,
   copy: (text: string) => void,
   open: (target: OpenTarget) => void,
 ) {
@@ -45,74 +41,30 @@ export function controlPress(
     ready = undefined;
   }
 
-  function start(event: TuiMouseEvent, stops: Stop[]): Press | undefined {
-    const {scrollTop: top, isFollowingEnd: following} = view;
-    const stop = ownerAt(stops, event.screenY + top);
-    if (!stop) return;
-    const control = controlAt(event);
-    if (control) {
-      if (!plain(event) && !("copy" in control.action)) return;
-      // Adjacent controls can sit on one word of whitespace in Pi's document.
-      // A quick second press must not start a double-click selection.
-      tui.resetTextSelection();
-      return {event, top, following, stop, control};
-    }
-    if (!plain(event) || stop.kind !== "message") return;
-    const href = linkAt(tui, stop, event, top);
-    if (!href) return;
-    return {
-      event,
-      top,
-      following,
-      stop,
-      control: {
-        action: {href},
-        matches: (next) =>
-          next.kind === "message" &&
-          next.part === stop.part &&
-          linkAt(tui, next, event, top) === href,
-      },
-    };
+  function controlAt(event: TuiMouseEvent, stops: Stop[]): Control | undefined {
+    const button = buttonAt(event);
+    if (button) return plain(event) || "copy" in button ? button : undefined;
+    const stop = ownerAt(stops, event.screenY + view.scrollTop);
+    if (!plain(event) || stop?.kind !== "message") return;
+    const href = linkAt(tui, stop, event, view.scrollTop);
+    if (href) return {href};
   }
 
-  function valid({top, following, stop, event, control}: Press, stops: Stop[]) {
-    // Follow the original document cell, never the row that slid under the
-    // pointer. Markdown links still require Pi's same-cell click.
-    if (
-      top !== view.scrollTop &&
-      ("href" in control.action ||
-        !following ||
-        !view.isFollowingEnd ||
-        top > view.scrollTop)
-    )
-      return false;
-    const next = ownerAt(stops, top + event.screenY);
+  // The release must find what the press found. Only followed output may carry
+  // the row away from a still pointer, and Pi never clicks a link that moved.
+  function remains(
+    {top, following, control}: Press,
+    event: TuiMouseEvent,
+    stops: Stop[],
+  ) {
+    if (top === view.scrollTop)
+      return isDeepStrictEqual(controlAt(event, stops), control);
     return (
-      next?.card === stop.card &&
-      next.kind === stop.kind &&
-      next.row === stop.row &&
-      control.matches(next)
+      following &&
+      view.isFollowingEnd &&
+      view.scrollTop > top &&
+      !("href" in control)
     );
-  }
-
-  function reconcile(stops: Stop[]) {
-    if (!pressed || "href" in pressed.control.action) return;
-    if (!stationary()) pressed = undefined;
-    else if (!valid(pressed, stops)) cancel();
-  }
-
-  function canActivate(press: Press, event: TuiMouseEvent, stops: Stop[]) {
-    if (!valid(press, stops)) return false;
-    const {action} = press.control;
-    if ("copy" in action) return true;
-    if (!plain(event)) return false;
-    if ("href" in action || press.top !== view.scrollTop) return true;
-    // A flash or a missing placement can hide an otherwise unchanged control.
-    const visible = controlAt(event)?.action;
-    if (!visible) return false;
-    return "path" in action
-      ? "path" in visible && visible.path === action.path
-      : "image" in visible && visible.image === action.image;
   }
 
   function mouse(event: TuiMouseEvent, stops: Stop[]) {
@@ -126,7 +78,14 @@ export function controlPress(
     if (event.type === "drag") pressed = undefined;
     if (event.button !== "left") return;
     // Leave the press to Pi so a drag can start even on a button.
-    if (event.type === "press") pressed = start(event, stops);
+    if (event.type === "press") {
+      const control = controlAt(event, stops);
+      const {scrollTop: top, isFollowingEnd: following} = view;
+      pressed = control && {event, top, following, control};
+      // Adjacent controls can sit on one word of whitespace in Pi's document.
+      // A quick second press must not start a double-click selection.
+      if (control && !("href" in control)) tui.resetTextSelection();
+    }
     if (event.type !== "release" || !pressed) return;
     const press = pressed;
     pressed = undefined;
@@ -136,21 +95,21 @@ export function controlPress(
       press.event.screenY !== event.screenY
     )
       return;
-    const {action} = press.control;
-    const activate = canActivate(press, event, stops);
-    if (activate && "href" in action) {
-      if (claimLink(tui, action.href)) ready = action;
+    const {control} = press;
+    const activate = remains(press, event, stops);
+    if (activate && "href" in control) {
+      if (claimLink(tui, control.href)) ready = control;
       return;
     }
     // Pi would turn a stationary release after followed output into a
     // selection, potentially triggering copy-on-select instead of the action.
     tui.resetTextSelection();
     if (activate) {
-      if ("copy" in action) copy(action.copy);
-      else open(action);
+      if ("copy" in control) copy(control.copy);
+      else open(control);
     }
     return {handled: true, render: true};
   }
 
-  return {mouse, reconcile, cancel};
+  return {mouse, cancel};
 }
