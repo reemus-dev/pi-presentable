@@ -10,13 +10,39 @@ Pi's transcript.
 
 `src/index.ts` registers the extension. Use a named widget for TUI access and
 disposal so the user keeps their own footer. `src/transcript.ts` mounts and
-restores the version-checked fullscreen layout.
+restores the version-checked fullscreen layout. Its `mount` owns Pi's hooks and
+every failure. Its `conversation` presents frames and input and may throw.
 
 Keep private Pi access version-checked and reversible. Pi can switch renderers
 before disposal. Restore only what the extension owns without assuming the old
 renderer is still active. Warn once on an unsupported version. On uncertainty
 prefer native content and input. Never replay a failed inspection key as an
 editor action.
+
+### Attachment
+
+Present the conversation only while all six hooks are in place: the transcript
+slot, the layout pass and root mouse on Pi's document, and the paint pass,
+selection text and viewport input on the current renderer. A partial view
+misleads. Without root mouse, a click in the editor leaves inspection active.
+Without selection text, a reflow leaves the selection on other text.
+
+Install the hooks together or not at all, and undo a partial installation.
+Install them last and release them first, so no other failure can strand one.
+Another extension can take a hook at any time, and no entry point is certain to
+run again afterwards. Check all six before presenting a frame, acting on input
+or mapping a selection. When a hook is unavailable or lost, restore Pi, report
+it and wait for `/presentable conversation`. Never retry unprompted or stay half
+attached. Once restored, pass any callback another extension still holds
+straight to Pi.
+
+Pi offers a key to the viewport hook, then to the key handler, then to the
+focused component. When a failure or a lost hook stops the view in between,
+consume that key if the reader was inspecting or a tool result had focus. It was
+aimed at the conversation. Pass the next key to Pi.
+
+Stay silent when Pi switches to its regular renderer. Attach again when
+fullscreen returns.
 
 ## Projecting the transcript
 

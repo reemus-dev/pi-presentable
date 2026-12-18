@@ -47,6 +47,7 @@ type Host = {
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
+  unattached: () => void;
 };
 
 function inspectHost(tui: TUI) {
@@ -64,7 +65,12 @@ function inspectHost(tui: TUI) {
     return;
   }
   const root: unknown = tui["layoutRoot"];
-  if (!(root instanceof Container)) return;
+  if (
+    !(root instanceof Container) ||
+    root.handleMouse !== Container.prototype.handleMouse ||
+    Object.hasOwn(root, "handleMouse")
+  )
+    return;
   const viewport = root.children[0];
   if (
     !(viewport instanceof ScrollView) ||
@@ -162,7 +168,7 @@ function conversation(
       return rows;
     }
 
-    previews.beginFrame(dock.active());
+    previews.beginFrame();
     const explicit = expandAll();
     all = search(nav.stops) || explicit;
     if (all) state.hover = undefined;
@@ -219,11 +225,7 @@ function conversation(
     }
     guides.paint(screen, width, theme, nav.stops);
     const labels = nav.paint(screen, width, theme, selection !== undefined);
-    markers.paint(
-      screen,
-      width,
-      decorateView && dock.viewport() && nav.available(),
-    );
+    markers.paint(screen, width, decorateView && nav.available());
     return labels;
   }
 
@@ -268,7 +270,7 @@ function conversation(
   function viewportInput(data: string) {
     if (data === "\u001B[I" || data === "\u001B[O")
       away.focus(data === "\u001B[I");
-    return markers.input(data, dock.active() && nav.available());
+    return markers.input(data, nav.available());
   }
 
   return {
@@ -291,6 +293,9 @@ function conversation(
     get anchor() {
       return nav.anchor;
     },
+    get inspecting() {
+      return nav.inspecting;
+    },
     release() {
       frame = undefined;
       current = chat;
@@ -304,7 +309,10 @@ function conversation(
 
 export function mount(options: Host) {
   const host = inspectHost(options.tui);
-  if (!host) return;
+  if (!host) {
+    queueMicrotask(options.unattached);
+    return;
+  }
   const {tui, document, chat, viewport, root} = host;
 
   // `dock` and `view` need each other. `decorate` attaches nothing, so no
@@ -312,6 +320,7 @@ export function mount(options: Host) {
   const dock = decorate(
     tui,
     viewport,
+    attached,
     (screen, width, selection) => view.paint(screen, width, selection),
     fail,
     (data) => view.viewportInput(data),
@@ -319,33 +328,74 @@ export function mount(options: Host) {
   const view = conversation(options, host, dock);
   let disposed = false;
 
-  // `failed` may change Pi's widgets. Pi is inside a frame or an input event
+  // Pi offers a key to the viewport hook, then to `input`, then to the focused
+  // component. When the view stops in between, a key the reader aimed at the
+  // conversation must not reach the editor.
+  let claimed = false;
+
+  // A report may change Pi's widgets. Pi is inside a frame or an input event
   // here, so report after it returns.
-  function fail(error: unknown) {
+  function halt(report: () => void) {
     if (disposed) return;
-    queueMicrotask(() => options.failed(diagnostic(error)));
+    queueMicrotask(() => {
+      claimed = false;
+      report();
+    });
+    const focus = tui.getFocusedComponent();
+    claimed = view.inspecting;
     restore();
+    // Restoring returns focus from a tool result to the editor.
+    claimed ||= tui.getFocusedComponent() !== focus;
+  }
+
+  function fail(error: unknown) {
+    halt(() => options.failed(diagnostic(error)));
+  }
+
+  function detach() {
+    halt(options.unattached);
+  }
+
+  // Another extension can take a hook at any time, and Pi replaces the
+  // renderer's hooks with the renderer. No entry point is certain to run
+  // again after that, so each one asks here before it acts.
+  function attached() {
+    if (disposed) return false;
+    try {
+      dock.sync();
+    } catch (error) {
+      fail(error);
+      return false;
+    }
+    if (
+      document.children[2] === wrapper &&
+      viewport.updateLayout === update &&
+      root.handleMouse === leave &&
+      (tui.mode !== "fullscreen" || dock.active())
+    )
+      return true;
+    detach();
+    return false;
   }
 
   const wrapper: Component = {
     invalidate: view.invalidate,
     handleMouse(event) {
       try {
-        return view.pointer(event);
+        if (attached()) return view.pointer(event);
       } catch (error) {
         fail(error);
         return {handled: true};
       }
+      return chat.handleMouse(event);
     },
     render(width) {
-      if (disposed) return chat.render(width);
       try {
-        dock.sync();
-        return view.render(width);
+        if (attached()) return view.render(width);
       } catch (error) {
         fail(error);
-        return chat.render(width);
       }
+      return chat.render(width);
     },
   };
 
@@ -353,7 +403,8 @@ export function mount(options: Host) {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
     ScrollView.prototype.updateLayout.call(viewport, height, rows, request);
     try {
-      view.layout(height, scrollTop, isFollowingEnd, viewportHeight);
+      if (attached())
+        view.layout(height, scrollTop, isFollowingEnd, viewportHeight);
     } catch (error) {
       fail(error);
     }
@@ -363,21 +414,26 @@ export function mount(options: Host) {
   // event. Observe unhandled moves over the editor and footer at the root.
   const leave = (event: TuiMouseEvent): undefined => {
     try {
-      view.rootMouse(event);
+      if (attached()) view.rootMouse(event);
     } catch (error) {
       fail(error);
     }
   };
 
-  dock.sync();
-  viewport.updateLayout = update;
-  if (
-    root.handleMouse === Container.prototype.handleMouse &&
-    !Object.hasOwn(root, "handleMouse")
-  ) {
+  // Install every hook or none.
+  try {
+    dock.sync();
+    if (!dock.active()) {
+      detach();
+      return;
+    }
+    viewport.updateLayout = update;
     root.handleMouse = leave;
+    document.children[2] = wrapper;
+  } catch (error) {
+    fail(error);
+    return;
   }
-  document.children[2] = wrapper;
 
   function restore() {
     if (disposed) return;
@@ -396,22 +452,25 @@ export function mount(options: Host) {
       return disposed || tui.mode !== "fullscreen" ? "native" : "conversation";
     },
     prompt(active: boolean) {
-      if (!disposed) view.prompt(active);
+      try {
+        if (attached()) view.prompt(active);
+      } catch (error) {
+        fail(error);
+      }
     },
     input(data: string, alternate?: string) {
-      if (disposed) return;
       try {
-        return view.input(data, alternate);
+        if (attached()) return view.input(data, alternate);
       } catch (error) {
         // Do not let a failed inspection keystroke submit the user's draft.
         fail(error);
         return {consume: true};
       }
+      if (claimed) return {consume: true};
     },
     submitted() {
-      if (disposed) return;
       try {
-        view.submitted();
+        if (attached()) view.submitted();
       } catch (error) {
         fail(error);
       }

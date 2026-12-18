@@ -72,6 +72,7 @@ const Screen = Compile(
       [Type.Array(Type.String()), Type.Unknown(), Type.Number()],
       Type.Array(Type.String()),
     ),
+    handleViewportInput: Type.Function([Type.String()], Type.Unknown()),
   }),
 );
 
@@ -81,17 +82,17 @@ function projectSelection(
   renderer: TuiAltScreen,
   host: ReturnType<typeof Screen.Parse>,
   view: ScrollView,
+  active: () => boolean,
   fail: (error: unknown) => void,
 ) {
-  const key = "getActiveSelectionText";
-  if (
-    Object.hasOwn(renderer, key) ||
-    renderer[key] !== TuiAltScreen.prototype[key]
-  )
-    return;
   const native = host.getActiveSelectionText.bind(host);
   let frame: SelectionFrame | undefined;
+
   function text() {
+    // Ask Pi first. Finding a lost hook resets the selection, and Pi copies
+    // the last reply when a copy finds no text.
+    const plain = native();
+    if (!active()) return plain;
     try {
       const bounds = host.getSelectionBounds();
       if (
@@ -99,43 +100,43 @@ function projectSelection(
         !Selection.Check(bounds) ||
         bounds.start.scrollView !== view
       )
-        return native();
+        return plain;
       const value = selectedText(
         frame,
         bounds.start.row,
         bounds.end.row,
         (line, row) => host.getSelectionColumns(line, row, bounds),
       );
-      return value ?? native();
+      return value ?? plain;
     } catch (error) {
       fail(error);
       // An uncertain selection must not fall through to copying the last reply.
       return "";
     }
   }
-  if (!Reflect.set(renderer, key, text)) return;
-  return {
-    update(next: SelectionFrame) {
-      const previous = frame;
-      frame = next;
-      const anchor = host.selectionAnchor;
-      if (!Anchor.Check(anchor) || anchor.scrollView !== view) return;
-      const bounds = host.getSelectionBounds();
-      const {start, end} = Selection.Check(bounds)
-        ? bounds
-        : {start: anchor, end: anchor};
-      if (!previous || moved(previous, next, start.row, end.row))
-        renderer.resetTextSelection();
-    },
-    restore() {
-      if (renderer[key] === text) {
-        Reflect.deleteProperty(renderer, key);
-        const anchor = host.selectionAnchor;
-        if (Anchor.Check(anchor) && anchor.scrollView === view)
-          renderer.resetTextSelection();
-      }
-    },
-  };
+
+  function update(next: SelectionFrame) {
+    const previous = frame;
+    frame = next;
+    const anchor = host.selectionAnchor;
+    if (!Anchor.Check(anchor) || anchor.scrollView !== view) return;
+    const bounds = host.getSelectionBounds();
+    const {start, end} = Selection.Check(bounds)
+      ? bounds
+      : {start: anchor, end: anchor};
+    if (!previous || moved(previous, next, start.row, end.row))
+      renderer.resetTextSelection();
+  }
+
+  // A selection anchored in rows we stop presenting is stale.
+  function reset() {
+    frame = undefined;
+    const anchor = host.selectionAnchor;
+    if (Anchor.Check(anchor) && anchor.scrollView === view)
+      renderer.resetTextSelection();
+  }
+
+  return {text, update, reset};
 }
 
 type Labels = {hint: string; latest: string};
@@ -196,34 +197,43 @@ type Paint = (
 // both before extension listeners. A marker can defer a press until drag.
 type ViewportInput = (data: string) => boolean;
 
-function observeViewport(
+// Replace Pi's methods on one renderer together, each only while it is still
+// Pi's own. The result removes those still ours and keeps anyone else's.
+function replaceMethods(
   renderer: TuiAltScreen,
-  input: ViewportInput,
-  fail: (error: unknown) => void,
+  methods: Record<string, unknown>,
 ) {
-  const key = "handleViewportInput";
-  const original: unknown = renderer[key];
-  if (typeof original !== "function" || Object.hasOwn(renderer, key)) return;
-  const observe = (data: string): unknown => {
-    try {
-      if (input(data)) return {consume: true};
-    } catch (error) {
-      fail(error);
+  const replaced: [string, unknown][] = [];
+  function restore() {
+    for (const [key, value] of replaced.splice(0)) {
+      if (Reflect.get(renderer, key) === value)
+        Reflect.deleteProperty(renderer, key);
     }
-    return Reflect.apply(original, renderer, [data]);
-  };
-  if (!Reflect.set(renderer, key, observe)) return;
-  return {
-    active: () => renderer[key] === observe,
-    restore() {
-      if (renderer[key] === observe) Reflect.deleteProperty(renderer, key);
-    },
-  };
+  }
+  try {
+    for (const [key, value] of Object.entries(methods)) {
+      if (
+        Object.hasOwn(renderer, key) ||
+        Reflect.get(renderer, key) !==
+          Reflect.get(TuiAltScreen.prototype, key) ||
+        !Reflect.set(renderer, key, value)
+      ) {
+        restore();
+        return;
+      }
+      replaced.push([key, value]);
+    }
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  return restore;
 }
 
 function attach(
   tui: TuiAltScreen,
   view: ScrollView,
+  attached: () => boolean,
   paint: Paint,
   fail: (error: unknown) => void,
   input: ViewportInput,
@@ -231,20 +241,24 @@ function attach(
   // The stable TUI proxy binds valueOf to the current renderer. Restore only
   // that instance, even if Pi switches renderers before widget disposal.
   const renderer = tui.valueOf();
-  const key = "compositeScrollToEndIndicator";
   const host: unknown = renderer;
-  if (
-    !(renderer instanceof TuiAltScreen) ||
-    Object.hasOwn(renderer, key) ||
-    renderer[key] !== TuiAltScreen.prototype[key] ||
-    !Screen.Check(host)
-  )
-    return;
+  if (!(renderer instanceof TuiAltScreen) || !Screen.Check(host)) return;
+
+  // Another extension can replace a method later, or keep calling ours after
+  // we restore. Each hook passes straight to Pi unless these three and the
+  // document's hooks, which `attached` checks, are all ours.
   const active = () =>
-    tui.valueOf() === renderer && renderer[key] === composite;
-  const fallback = host[key].bind(host);
-  const selection = host.getSelectionBounds.bind(host);
+    tui.valueOf() === renderer &&
+    renderer["compositeScrollToEndIndicator"] === composite &&
+    renderer["getActiveSelectionText"] === selection.text &&
+    renderer["handleViewportInput"] === observe;
+  const intact = () => active() && attached();
+  const selection = projectSelection(renderer, host, view, intact, fail);
+  const fallback = host.compositeScrollToEndIndicator.bind(host);
+  const bounds = host.getSelectionBounds.bind(host);
+  const nativeInput = host.handleViewportInput.bind(host);
   let editorRows: {y: number; height: number} | undefined;
+
   function composite(
     screen: string[],
     layout: {
@@ -253,10 +267,10 @@ function attach(
     },
     width: number,
   ) {
-    if (!active() || layout.primaryScrollView !== view)
+    if (!intact() || layout.primaryScrollView !== view)
       return fallback(screen, layout, width);
     try {
-      const labels = paint(screen, width, selection());
+      const labels = paint(screen, width, bounds());
       const editor = layout.root?.children?.[1]?.children?.[3];
       editorRows =
         EditorBox.Check(editor) && editor.component === tui.children[4]
@@ -273,15 +287,29 @@ function attach(
       return fallback(screen, layout, width);
     }
   }
-  if (!Reflect.set(renderer, key, composite)) return;
-  Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
-  const projection = projectSelection(renderer, host, view, fail);
-  const viewport = observeViewport(renderer, input, fail);
+
+  function observe(data: string) {
+    if (intact()) {
+      try {
+        if (input(data)) return {consume: true};
+      } catch (error) {
+        fail(error);
+      }
+    }
+    return nativeInput(data);
+  }
+
+  const release = replaceMethods(renderer, {
+    compositeScrollToEndIndicator: composite,
+    getActiveSelectionText: selection.text,
+    handleViewportInput: observe,
+  });
+  if (!release) return;
+
   return {
     renderer,
-    update: (frame: SelectionFrame) => projection?.update(frame),
     active,
-    viewport: viewport?.active,
+    update: selection.update,
     inEditor(row: number) {
       return (
         editorRows &&
@@ -296,12 +324,8 @@ function attach(
         );
     },
     restore() {
-      if (renderer[key] === composite) {
-        Reflect.set(renderer, "scrollToEndIndicatorRect", undefined);
-        Reflect.deleteProperty(renderer, key);
-      }
-      viewport?.restore();
-      projection?.restore();
+      release();
+      selection.reset();
     },
   };
 }
@@ -311,6 +335,7 @@ function attach(
 export function decorate(
   tui: TuiAltScreen,
   view: ScrollView,
+  attached: () => boolean,
   paint: Paint,
   fail: (error: unknown) => void,
   input: ViewportInput,
@@ -322,11 +347,10 @@ export function decorate(
       current?.restore();
       current =
         tui.mode === "fullscreen"
-          ? attach(tui, view, paint, fail, input)
+          ? attach(tui, view, attached, paint, fail, input)
           : undefined;
     },
     active: () => current?.active() ?? false,
-    viewport: () => current?.viewport?.() ?? false,
     inEditor: (row: number) => current?.active() && current.inEditor(row),
     copy: (text: string) => current?.copy(text),
     update: (frame: SelectionFrame) => current?.update(frame),

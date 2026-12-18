@@ -190,10 +190,10 @@ export class ImagePreviews {
     this.readSettings = readSettings;
   }
 
-  beginFrame(active: boolean) {
+  beginFrame() {
     // pi.getSettings() clones the entire settings tree. Only do that on
     // frames which actually lay out a preview, at most once per frame.
-    this.settings = active ? undefined : {showImages: false};
+    this.settings = undefined;
   }
 
   private source(image: ImageContent): Source {

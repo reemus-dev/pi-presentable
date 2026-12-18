@@ -41,6 +41,10 @@ export default function presentable(pi: ExtensionAPI) {
         // A session started in regular mode has no viewport to mount yet.
         function attach() {
           if (!enabled || view || tui.mode !== "fullscreen") return;
+          const stop = (message: string) => {
+            ctx.ui.setWidget(key, undefined);
+            ctx.ui.notify(message, "warning");
+          };
           view = mount({
             tui,
             theme,
@@ -55,13 +59,14 @@ export default function presentable(pi: ExtensionAPI) {
                   .map((tool) => tool.name),
               ),
             expandAll: () => ctx.ui.getToolsExpanded(),
-            failed(reason) {
-              ctx.ui.setWidget(key, undefined);
-              ctx.ui.notify(
+            failed: (reason) =>
+              stop(
                 `Presentable disabled (${reason}). Restored Pi's transcript.`,
-                "warning",
-              );
-            },
+              ),
+            unattached: () =>
+              stop(
+                "Presentable can't attach to Pi's fullscreen view. Using native rendering. Run /presentable conversation to retry.",
+              ),
           });
           enabled = view !== undefined;
           if (view) {

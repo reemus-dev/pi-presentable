@@ -555,6 +555,10 @@ export function navigation(
       if (!view.isFollowingEnd || focus)
         return anchorAt(view.scrollTop, view.viewportHeight);
     },
+    // Whether the reader's keys act on the transcript instead of the draft.
+    get inspecting() {
+      return inspecting && draftEditor(tui) !== undefined;
+    },
     get focus() {
       return focus;
     },
