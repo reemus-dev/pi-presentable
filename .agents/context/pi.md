@@ -21,25 +21,25 @@ editor action.
 
 ### Attachment
 
-Present the conversation only while all six hooks are in place: the transcript
-slot, the layout pass and root mouse on Pi's document, and the paint pass,
-selection text and viewport input on the current renderer. A partial view
-misleads. Without root mouse, a click in the editor leaves inspection active.
-Without selection text, a reflow leaves the selection on other text.
+The view takes six hooks: the transcript slot, the layout pass and root mouse on
+Pi's document, and the paint pass, selection text and viewport input on the
+current renderer.
 
-Install the hooks together or not at all, and undo a partial installation.
-Install them last and release them first, so no other failure can strand one.
-Another extension can take a hook at any time, and no entry point is certain to
-run again afterwards. Check all six before presenting a frame, acting on input
-or mapping a selection. When a hook is unavailable or lost, restore Pi, report
-it and wait for `/presentable conversation`. Never retry unprompted or stay half
-attached. Once restored, pass any callback another extension still holds
-straight to Pi.
+Another extension may already hold a hook or replace one later, and its handler
+may still call ours. Warn once per session and keep running. Let the reader
+choose `/presentable native`. Don't reclaim displaced hooks.
+
+Delegate to the handlers present at installation. On disposal, restore those
+handlers only where ours are still installed. A wrapper may retain our callback
+after disposal, so it must still pass through to the previous handler.
+
+If the transcript structure is unknown, installation fails or the view throws,
+undo any partial installation, report the failure and leave Pi in control.
 
 Pi offers a key to the viewport hook, then to the key handler, then to the
-focused component. When a failure or a lost hook stops the view in between,
-consume that key if the reader was inspecting or a tool result had focus. It was
-aimed at the conversation. Pass the next key to Pi.
+focused component. When a failure stops the view in between, consume that key if
+the reader was inspecting or a tool result had focus. It was aimed at the
+conversation. Pass the next key to Pi.
 
 Stay silent when Pi switches to its regular renderer. Attach again when
 fullscreen returns.

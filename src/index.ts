@@ -13,6 +13,8 @@ export default function presentable(pi: ExtensionAPI) {
   let view: ReturnType<typeof mount>;
   let images: ReturnType<typeof imageRecords>;
   let warned = false;
+  let conflictReported = false;
+
   pi.registerFlag("presentable-inspect", {
     type: "string",
     description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
@@ -41,10 +43,6 @@ export default function presentable(pi: ExtensionAPI) {
         // A session started in regular mode has no viewport to mount yet.
         function attach() {
           if (!enabled || view || tui.mode !== "fullscreen") return;
-          const stop = (message: string) => {
-            ctx.ui.setWidget(key, undefined);
-            ctx.ui.notify(message, "warning");
-          };
           view = mount({
             tui,
             theme,
@@ -59,14 +57,23 @@ export default function presentable(pi: ExtensionAPI) {
                   .map((tool) => tool.name),
               ),
             expandAll: () => ctx.ui.getToolsExpanded(),
-            failed: (reason) =>
-              stop(
+            conflict() {
+              if (conflictReported) return;
+              conflictReported = true;
+              queueMicrotask(() =>
+                ctx.ui.notify(
+                  "Another extension may interfere with Presentable. Some features may not work correctly. Use /presentable native to disable Presentable.",
+                  "warning",
+                ),
+              );
+            },
+            failed(reason) {
+              ctx.ui.setWidget(key, undefined);
+              ctx.ui.notify(
                 `Presentable disabled (${reason}). Restored Pi's transcript.`,
-              ),
-            unattached: () =>
-              stop(
-                "Presentable can't attach to Pi's fullscreen view. Using native rendering. Run /presentable conversation to retry.",
-              ),
+                "warning",
+              );
+            },
           });
           enabled = view !== undefined;
           if (view) {
@@ -99,15 +106,21 @@ export default function presentable(pi: ExtensionAPI) {
   pi.on("input", (event) => {
     if (event.source === "interactive") view?.submitted();
   });
+
   pi.on("ui_prompt_start", () => view?.prompt(true));
+
   pi.on("ui_prompt_end", () => view?.prompt(false));
+
   pi.on("message_start", ({message}) => {
     if (view && message.role === "user") images.start(view.chat, message);
   });
+
   pi.on("message_end", ({message}) => {
     if (view) images.end(message.role === "user" ? view.chat : undefined);
   });
+
   pi.on("session_start", (_event, ctx) => {
+    conflictReported = false;
     images = imageRecords(ctx);
     enable(ctx);
   });
@@ -116,6 +129,7 @@ export default function presentable(pi: ExtensionAPI) {
     {value: "conversation", label: "Conversation · group completed work"},
     {value: "native", label: "Native · turn Presentable off"},
   ];
+
   pi.registerCommand("presentable", {
     description: "Choose a transcript view",
     getArgumentCompletions(prefix) {

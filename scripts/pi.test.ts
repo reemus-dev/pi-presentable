@@ -97,7 +97,7 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
     builtins: () => new Set(["read"]),
     expandAll: () => false,
     failed,
-    unattached: failed,
+    conflict: failed,
   });
   assert.ok(view, "fullscreen document and scroll view");
   t.after(view.restore);

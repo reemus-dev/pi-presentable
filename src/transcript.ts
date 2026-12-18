@@ -18,7 +18,7 @@ import {currentEditor, navigation} from "./navigation.js";
 import {bookmark, searchSession} from "./orientation.js";
 import {ActivityState, paintHover} from "./presentation.js";
 import {invalidateProjection, project} from "./projection.js";
-import {decorate, selectedMarkers} from "./screen.js";
+import {decorate, installHooks, selectedMarkers} from "./screen.js";
 import type {SelectionFrame} from "./selection.js";
 
 // [UNTIL] Pi offers a transcript presentation hook. InteractiveMode mounts the
@@ -47,8 +47,10 @@ type Host = {
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
-  unattached: () => void;
+  conflict: () => void;
 };
+
+const UNKNOWN_LAYOUT = "unexpected fullscreen layout";
 
 function inspectHost(tui: TUI) {
   const document = tui.children[0];
@@ -65,18 +67,13 @@ function inspectHost(tui: TUI) {
     return;
   }
   const root: unknown = tui["layoutRoot"];
-  if (
-    !(root instanceof Container) ||
-    root.handleMouse !== Container.prototype.handleMouse ||
-    Object.hasOwn(root, "handleMouse")
-  )
+  if (!(root instanceof Container) || typeof root.handleMouse !== "function")
     return;
   const viewport = root.children[0];
   if (
     !(viewport instanceof ScrollView) ||
     viewport.children[0] !== document ||
-    viewport.updateLayout !== ScrollView.prototype.updateLayout ||
-    Object.hasOwn(viewport, "updateLayout")
+    typeof viewport.updateLayout !== "function"
   )
     return;
   return {tui, document, chat, viewport, root};
@@ -118,6 +115,7 @@ function conversation(
 
   let initial = nativeAnchor(document, chat, viewport);
   let current = chat;
+  let renderedBy = document.children[2];
   let all = false;
   let frame: ReturnType<typeof renderChat> | undefined;
 
@@ -155,6 +153,7 @@ function conversation(
   }
 
   function render(width: number) {
+    renderedBy = document.children[2];
     if (tui.mode !== "fullscreen" || width < 18) {
       if (current === content) {
         markers.dismiss();
@@ -204,7 +203,17 @@ function conversation(
       dock.update({...frame, top: prefix, divider: away.insertedRow});
       markers.layout(frame.stops, height, frame.rows);
     }
-    nav.layout(frame?.stops, height, scrollTop, isFollowingEnd, viewportHeight);
+    // Pi can lay out cached rows. Only discard their positions if a different
+    // component produced the transcript without calling our renderer.
+    const replaced = renderedBy !== document.children[2];
+    if (replaced) dock.reset();
+    nav.layout(
+      replaced ? [] : frame?.stops,
+      height,
+      scrollTop,
+      isFollowingEnd,
+      viewportHeight,
+    );
 
     if (frame && initial) {
       const anchor = initial;
@@ -217,6 +226,11 @@ function conversation(
   }
 
   function paint(screen: string[], width: number, selection: unknown) {
+    // Without layout the new rows have no positions. Don't reuse the old map.
+    if (frame) {
+      dock.reset();
+      return;
+    }
     selectedMarkers(screen, width, viewport, nav.stops, selection);
     const decorateView = selection === undefined && !tui.hasOverlay();
     if (decorateView) {
@@ -310,7 +324,7 @@ function conversation(
 export function mount(options: Host) {
   const host = inspectHost(options.tui);
   if (!host) {
-    queueMicrotask(options.unattached);
+    queueMicrotask(() => options.failed(UNKNOWN_LAYOUT));
     return;
   }
   const {tui, document, chat, viewport, root} = host;
@@ -320,13 +334,14 @@ export function mount(options: Host) {
   const dock = decorate(
     tui,
     viewport,
-    attached,
+    options.conflict,
     (screen, width, selection) => view.paint(screen, width, selection),
     fail,
     (data) => view.viewportInput(data),
   );
   const view = conversation(options, host, dock);
   let disposed = false;
+  let release: (() => void) | undefined;
 
   // Pi offers a key to the viewport hook, then to `input`, then to the focused
   // component. When the view stops in between, a key the reader aimed at the
@@ -335,11 +350,11 @@ export function mount(options: Host) {
 
   // A report may change Pi's widgets. Pi is inside a frame or an input event
   // here, so report after it returns.
-  function halt(report: () => void) {
+  function halt(reason: string) {
     if (disposed) return;
     queueMicrotask(() => {
       claimed = false;
-      report();
+      options.failed(reason);
     });
     const focus = tui.getFocusedComponent();
     claimed = view.inspecting;
@@ -349,16 +364,10 @@ export function mount(options: Host) {
   }
 
   function fail(error: unknown) {
-    halt(() => options.failed(diagnostic(error)));
+    halt(diagnostic(error));
   }
 
-  function detach() {
-    halt(options.unattached);
-  }
-
-  // Another extension can take a hook at any time, and Pi replaces the
-  // renderer's hooks with the renderer. No entry point is certain to run
-  // again after that, so each one asks here before it acts.
+  // A changed method may still call us. Warn without reclaiming the hook.
   function attached() {
     if (disposed) return false;
     try {
@@ -367,15 +376,17 @@ export function mount(options: Host) {
       fail(error);
       return false;
     }
+    if (tui.mode === "fullscreen" && !dock.active()) {
+      halt(UNKNOWN_LAYOUT);
+      return false;
+    }
     if (
-      document.children[2] === wrapper &&
-      viewport.updateLayout === update &&
-      root.handleMouse === leave &&
-      (tui.mode !== "fullscreen" || dock.active())
+      document.children[2] !== wrapper ||
+      viewport.updateLayout !== update ||
+      root.handleMouse !== leave
     )
-      return true;
-    detach();
-    return false;
+      options.conflict();
+    return true;
   }
 
   const wrapper: Component = {
@@ -399,9 +410,10 @@ export function mount(options: Host) {
     },
   };
 
+  const layout = viewport.updateLayout.bind(viewport);
   const update: ScrollView["updateLayout"] = (height, rows, request) => {
     const {scrollTop, isFollowingEnd, viewportHeight} = viewport;
-    ScrollView.prototype.updateLayout.call(viewport, height, rows, request);
+    layout(height, rows, request);
     try {
       if (attached())
         view.layout(height, scrollTop, isFollowingEnd, viewportHeight);
@@ -412,23 +424,33 @@ export function mount(options: Host) {
 
   // Pi sends moves only to the layout beneath the pointer, with no leave
   // event. Observe unhandled moves over the editor and footer at the root.
-  const leave = (event: TuiMouseEvent): undefined => {
+  // Pi skips the stock container handler here to avoid dispatching twice.
+  const priorMouse =
+    root.handleMouse === Container.prototype.handleMouse
+      ? undefined
+      : root.handleMouse.bind(root);
+  const leave = (event: TuiMouseEvent) => {
     try {
       if (attached()) view.rootMouse(event);
     } catch (error) {
       fail(error);
     }
+    return priorMouse?.(event);
   };
 
-  // Install every hook or none.
   try {
     dock.sync();
     if (!dock.active()) {
-      detach();
+      halt(UNKNOWN_LAYOUT);
       return;
     }
-    viewport.updateLayout = update;
-    root.handleMouse = leave;
+    release = installHooks(
+      [
+        [viewport, ScrollView.prototype, "updateLayout", update],
+        [root, Container.prototype, "handleMouse", leave],
+      ],
+      options.conflict,
+    );
     document.children[2] = wrapper;
   } catch (error) {
     fail(error);
@@ -438,9 +460,7 @@ export function mount(options: Host) {
   function restore() {
     if (disposed) return;
     disposed = true;
-    if (viewport.updateLayout === update)
-      Reflect.deleteProperty(viewport, "updateLayout");
-    if (root.handleMouse === leave) Reflect.deleteProperty(root, "handleMouse");
+    release?.();
     if (document.children[2] === wrapper) document.children[2] = chat;
     dock.restore();
     view.release();
