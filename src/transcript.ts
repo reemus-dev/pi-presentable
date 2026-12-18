@@ -64,7 +64,8 @@ function inspectHost(tui: TUI) {
     return;
   }
   const root: unknown = tui["layoutRoot"];
-  const viewport = root instanceof Container ? root.children[0] : undefined;
+  if (!(root instanceof Container)) return;
+  const viewport = root.children[0];
   if (
     !(viewport instanceof ScrollView) ||
     viewport.children[0] !== document ||
@@ -203,7 +204,6 @@ export function mount({
     }
   };
   if (
-    root instanceof Container &&
     root.handleMouse === Container.prototype.handleMouse &&
     !Object.hasOwn(root, "handleMouse")
   ) {
@@ -238,7 +238,7 @@ export function mount({
     current = chat;
     if (viewport.updateLayout === update)
       Reflect.deleteProperty(viewport, "updateLayout");
-    if (root instanceof Container && root.handleMouse === leave) {
+    if (root.handleMouse === leave) {
       Reflect.deleteProperty(root, "handleMouse");
     }
     if (document.children[2] === wrapper) {

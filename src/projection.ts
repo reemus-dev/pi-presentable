@@ -15,13 +15,14 @@ import {
   Spacer,
   Text,
 } from "@earendil-works/pi-tui";
+import {observedStart} from "./activity.js";
 import {proseRole} from "./conversation.js";
 import {outputText} from "./copy.js";
 import {timelineEvent} from "./events.js";
 import {type Item, ThinkingBox} from "./history.js";
 import type {ImageRecords} from "./image-records.js";
 import type {Prose} from "./messages.js";
-import {nativeCall, notice, observedStart, validImages} from "./native.js";
+import {nativeCall, notice, validImages} from "./native.js";
 import {changeCache, stockCall} from "./stock.js";
 
 const padding = Type.Integer({minimum: 0});
@@ -154,20 +155,20 @@ function callItem(
   if (result?.content.some((block) => block.type !== "text")) {
     const {content, isError, details} = result;
     if (fields.isPartial || !ImageResult.Check(content))
-      return {other: sibling};
+      return {component: sibling};
     const status = records.resultStatus(part, content, isError, details);
     if (
       status === "conflict" ||
       (status === "pending" && !fields.executionStarted)
     )
-      return {other: sibling};
+      return {component: sibling};
     images = {
       card: sibling,
       status,
       blocks: content.filter((block) => block.type === "image"),
       nativeFallback: fields.toolDefinition?.renderResult === undefined,
     };
-    if (!validImages(images)) return {other: sibling};
+    if (!validImages(images)) return {component: sibling};
   }
   const state = callState(fields, stop);
   if (builtins.has(part.name)) {
@@ -183,7 +184,7 @@ function callItem(
   );
   return call
     ? {call: {...call, durationMs: fields.result?.durationMs}}
-    : {other: sibling};
+    : {component: sibling};
 }
 
 function assistantContent(assistant: AssistantMessageComponent, theme: Theme) {
@@ -253,7 +254,7 @@ function assistantItems(
     const spacer = siblings[next];
     const text = siblings[next + 1];
     if (spacer instanceof Spacer && text instanceof Text) {
-      items.push({other: spacer}, {other: text});
+      items.push({component: spacer}, {component: text});
       next += 2;
     }
     const item = callItem(
@@ -284,7 +285,7 @@ function assistantItems(
         if (!(region instanceof MouseRegion)) return;
         const thinking = new ThinkingBox(fields.outputPad);
         thinking.addChild(region);
-        items.push({other: new Spacer(1)}, {other: thinking});
+        items.push({component: new Spacer(1)}, {component: thinking});
         previous = undefined;
       }
       inThinking = true;
@@ -298,7 +299,11 @@ function assistantItems(
         // Leave unmatched siblings native without losing the provider warning.
         if (stopReason !== "error" || !warning) return;
         return {
-          items: [{other: assistant}, {other: new Spacer(1)}, {other: warning}],
+          items: [
+            {component: assistant},
+            {component: new Spacer(1)},
+            {component: warning},
+          ],
           consumed: 0,
         };
       }
@@ -319,12 +324,12 @@ function assistantItems(
         first,
         last: true,
       };
-      items.push({other: previous});
+      items.push({prose: previous});
       index++;
     }
   }
   if (cursor !== visible.length) return;
-  if (warning) items.push({other: new Spacer(1)}, {other: warning});
+  if (warning) items.push({component: new Spacer(1)}, {component: warning});
   return {items, consumed: next - start};
 }
 
@@ -420,20 +425,14 @@ export function invalidateProjection(children: readonly Component[]) {
   }
 }
 
-function panel(item: Item | undefined) {
-  if (
-    item &&
-    "other" in item &&
-    "role" in item.other &&
-    item.other.role !== "progress"
-  )
-    return item.other;
+function panel(item: Item) {
+  return "prose" in item && item.prose.role !== "progress";
 }
 
 function needsSpacer(prior: Item) {
   if (
-    "other" in prior &&
-    prior.other instanceof SkillInvocationMessageComponent
+    "component" in prior &&
+    prior.component instanceof SkillInvocationMessageComponent
   )
     return false;
   return !panel(prior);
@@ -467,7 +466,7 @@ export function project(
         else settled.delete(child);
       }
       if (!batch) {
-        items.push({other: child});
+        items.push({component: child});
         continue;
       }
       // A reply follows its request directly but needs a gap after activity.
@@ -475,7 +474,7 @@ export function project(
       for (const item of batch.items) {
         const prior = items.at(-1);
         if (panel(item) && prior && needsSpacer(prior)) {
-          items.push({other: new Spacer(1)});
+          items.push({component: new Spacer(1)});
         }
         items.push(item);
       }
@@ -490,7 +489,7 @@ export function project(
       child.children[0] instanceof Markdown
     ) {
       items.push({
-        other: {
+        prose: {
           owner: child,
           part: 0,
           markdown: child.children[0],
@@ -503,7 +502,7 @@ export function project(
       });
     } else {
       const entry = timelineEvent(child) ?? notice(child);
-      items.push({other: entry ? {notice: entry} : child});
+      items.push(entry ? {notice: entry} : {component: child});
     }
   }
   return items;

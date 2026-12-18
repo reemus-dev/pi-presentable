@@ -17,7 +17,6 @@ import {
   Spacer,
   stripTerminalSequences,
   Text,
-  truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type {Body, Call, ResultImages} from "./activity.js";
 import type {CopyAction} from "./copy.js";
@@ -42,31 +41,6 @@ const Child = Compile(
     invalidate: Type.Function([], Type.Void()),
   }),
 );
-
-// Pi exposes executionStarted, but not the start time. Keep the first
-// observation tied to the live card, never the session or tool call ID.
-const starts = new WeakMap<Component, number>();
-export function observedStart(card: Component) {
-  const start = starts.get(card) ?? Date.now();
-  starts.set(card, start);
-  return start;
-}
-
-// Use sanitized stock output only. Bash appends its diagnostic after stdout.
-export function failureLine(error: string, bash = false) {
-  const text = error.trim();
-  if (text.startsWith("ENOENT: no such file or directory,")) return "Not found";
-  if (text.startsWith("EACCES: permission denied,")) return "Permission denied";
-  const last = text.slice(text.lastIndexOf("\n") + 1);
-  const line =
-    bash &&
-    /^Command (?:exited with code |timed out after |terminated without an exit code)/u.test(
-      last,
-    )
-      ? last
-      : text.split("\n", 1)[0];
-  if (line) return truncateToWidth(line.replaceAll(/\s+/gu, " "), 160, "…");
-}
 
 export function expand(
   card: ToolExecutionComponent,

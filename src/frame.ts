@@ -281,7 +281,7 @@ function trackWork(
   height: number,
 ) {
   if (!work || group.parent) return work;
-  if ("other" in group && !("render" in group.other)) return;
+  if ("prose" in group) return;
   const start = top - work.row;
   (work.guideGaps ??= []).push({start, end: start + height});
   return work;
@@ -326,9 +326,9 @@ function requestPanel(
       const pictures = area.rows.map((line) =>
         fill(theme, " ".repeat(left) + line, width, bg),
       );
-      if (height === 0 && "other" in group && !("render" in group.other)) {
+      if (height === 0 && "prose" in group) {
         const panel = [blank, ...pictures, blank];
-        markPrompt(panel, group.other);
+        markPrompt(panel, group.prose);
         return panel;
       }
       return rows.toSpliced(height - 1, 0, blank, ...pictures);
@@ -349,22 +349,25 @@ export function renderChat(
   const messages = new Map<number, MessageLayout>();
   const panels = new Map<Component, ImageArea>();
   view.children = groups.map((group, index) => {
-    if ("other" in group) {
-      const block = group.other;
-      if (block instanceof SkillInvocationMessageComponent) {
+    if ("component" in group) {
+      const {component} = group;
+      if (component instanceof SkillInvocationMessageComponent) {
         const meta: MessageLayout = {end: 0, local: [], spans: []};
         messages.set(index, meta);
         return requestPanel(
           group,
-          skillView(block, theme, meta.spans),
+          skillView(component, theme, meta.spans),
           state,
           expand.requests,
           theme,
           panels,
         );
       }
-      if (block instanceof ThinkingBox) block.setNested(!!group.parent);
-      if ("render" in block) return block;
+      if (component instanceof ThinkingBox) component.setNested(!!group.parent);
+      return component;
+    }
+    if ("prose" in group) {
+      const block = group.prose;
       const focused =
         focus?.kind === "message" &&
         focus.card === block.owner &&
@@ -388,18 +391,17 @@ export function renderChat(
   const stops: Stop[] = [];
   const addMessage = messageStops(stops);
   function addPanel(
-    group: Extract<Group, {other: unknown}>,
+    group: Exclude<Group, {calls: Call[]}>,
     meta: MessageLayout | undefined,
     top: number,
     height: number,
     parent?: Stop,
   ) {
-    const block = group.other;
     const card = requestOwner(group);
     const images = card && panels.get(card);
     const textHeight = images ? height - images.rows.length - 1 : height;
-    if (!("render" in block) && meta && (!images || textHeight > 1)) {
-      addMessage(block, meta, top, textHeight, parent);
+    if ("prose" in group && meta && (!images || textHeight > 1)) {
+      addMessage(group.prose, meta, top, textHeight, parent);
     } else if (card && textHeight > 1) {
       stops.push({
         kind: "message",
@@ -438,22 +440,21 @@ export function renderChat(
     const height = part.length;
     work = trackWork(work, group, top, height);
     const parent = group.parent ? work : undefined;
-    if ("other" in group) {
-      const block = group.other;
-      const meta = messages.get(index);
-      if (meta) {
-        const owner = "render" in block ? block : block.owner;
-        for (const span of meta.spans)
-          spans.push({...span, owner, at: top + span.at});
-      }
-      addPanel(group, meta, top, height, parent);
-    } else {
+    if ("calls" in group) {
       const meta = activities.get(index);
       if (meta) {
         for (const span of meta.spans) spans.push({...span, at: top + span.at});
         const root = addActivity(stops, group, meta, top, parent);
         if (group.work) work = root;
       }
+    } else {
+      const meta = messages.get(index);
+      if (meta) {
+        const owner = "prose" in group ? group.prose.owner : group.component;
+        for (const span of meta.spans)
+          spans.push({...span, owner, at: top + span.at});
+      }
+      addPanel(group, meta, top, height, parent);
     }
     top += height;
   }

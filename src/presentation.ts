@@ -18,8 +18,12 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import {type Body, type Call, changedFileCount} from "./activity.js";
-import {type Activity, groupTitle} from "./conversation.js";
+import {
+  type Body,
+  type Call,
+  changedFileCount,
+  groupTitle,
+} from "./activity.js";
 import {type ButtonArea, buttonWidth, callButtons} from "./copy.js";
 import {Folds, type Header} from "./folds.js";
 import type {ImageArea, ImagePreviews} from "./images.js";
@@ -39,7 +43,9 @@ const TOOLS = {
   Notice: {icon: "", fg: "accent"},
   Codemode: {icon: "λ", fg: "syntaxType"},
   Section: {icon: "", fg: "muted"},
-} satisfies Record<Activity["verb"], {icon: string; fg: ThemeColor}>;
+} satisfies Record<Call["verb"], {icon: string; fg: ThemeColor}>;
+
+const PATH_VERBS = new Set<Call["verb"]>(["Read", "Edit", "Write", "List"]);
 
 function pad(text: string, width: number) {
   return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
@@ -60,7 +66,7 @@ function plain(text: string) {
 }
 
 function compactTarget(
-  verb: Activity["verb"],
+  verb: Call["verb"],
   text: string,
   room: number,
   buttons: number,
@@ -69,7 +75,7 @@ function compactTarget(
   const size = visibleWidth(text);
   if (size <= width) return text;
   if (width <= 1) return width === 1 ? "…" : "";
-  if (!["Read", "Edit", "Write", "List"].includes(verb)) {
+  if (!PATH_VERBS.has(verb)) {
     const head = sliceByColumn(text, 0, width - 1, true);
     const space = head.lastIndexOf(" ");
     if (text[head.length] !== " " && space >= head.length * 0.75) {
@@ -134,7 +140,7 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
 }
 
 function summary(
-  calls: Activity[],
+  calls: Call[],
   scope: "work" | "open" | "closed",
   theme: Theme,
 ) {
@@ -164,7 +170,7 @@ function summary(
 }
 
 function groupTotals(
-  calls: Activity[],
+  calls: Call[],
   theme: Theme,
   width: number,
   open: boolean,
@@ -210,9 +216,6 @@ type FoldedRow = {
 
 export class ActivityState {
   readonly previews: ImagePreviews;
-  constructor(previews: ImagePreviews) {
-    this.previews = previews;
-  }
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Header | {kind: "guide"; target: Header} | undefined;
   prompt = false;
@@ -220,6 +223,10 @@ export class ActivityState {
   readonly expandedHere = new WeakSet<Component>();
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
+
+  constructor(previews: ImagePreviews) {
+    this.previews = previews;
+  }
 
   toggle(header: Header) {
     this.folds.toggle(header);
@@ -261,10 +268,7 @@ function pathRows(source: string, width: number) {
 }
 
 function targetRows(source: string, call: Call, width: number, next?: string) {
-  if (
-    ["Read", "Edit", "Write", "List"].includes(call.verb) &&
-    !source.includes("\n")
-  ) {
+  if (PATH_VERBS.has(call.verb) && !source.includes("\n")) {
     const rows = pathRows(source, width);
     if (stripTerminalSequences(next ?? "").trim()) rows.push("");
     return rows;

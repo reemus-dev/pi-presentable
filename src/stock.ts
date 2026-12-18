@@ -18,14 +18,16 @@ import {type Component, Container, Text} from "@earendil-works/pi-tui";
 import {
   type Body,
   type Call,
+  describeCall,
+  failureLine,
   type ResultImages,
+  toolPath,
   writtenLines,
 } from "./activity.js";
 import {parseEdit, renderEdit, renderWrite} from "./changes.js";
 import {codemode} from "./codemode.js";
-import {describeCall, toolPath} from "./conversation.js";
 import {blockText, resultText, toolActions} from "./copy.js";
-import {expand, failureLine} from "./native.js";
+import {expand} from "./native.js";
 import type {CardFields, ToolPart} from "./projection.js";
 
 // A renderer extension may override a built-in without replacing the tool.

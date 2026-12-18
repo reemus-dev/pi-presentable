@@ -30,7 +30,7 @@ contains progress or thinking.
 
 Keep folds in memory only. Reopening Work restores its child folds.
 
-`src/conversation.ts` classifies activity independently of Pi. `src/history.ts`
+`src/activity.ts` models a call and labels the stock tools. `src/history.ts`
 groups calls and exchanges. `src/folds.ts` owns fold choices.
 
 ## Groups and calls
