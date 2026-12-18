@@ -307,6 +307,7 @@ function attach(
 }
 
 // A mode switch retains the widget and viewport but replaces the renderer.
+// Attach on the first `sync` and again whenever the renderer changes.
 export function decorate(
   tui: TuiAltScreen,
   view: ScrollView,
@@ -314,7 +315,7 @@ export function decorate(
   fail: (error: unknown) => void,
   input: ViewportInput,
 ) {
-  let current = attach(tui, view, paint, fail, input);
+  let current: ReturnType<typeof attach>;
   return {
     sync() {
       if (current?.renderer === tui.valueOf()) return;
