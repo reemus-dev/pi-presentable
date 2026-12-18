@@ -152,10 +152,12 @@ export function imageControls(
       // Never run a bitmap through visibleWidth. Pi caches the entire
       // measured string for lines containing non-ASCII controls like ⊕.
       const line = screen[y] ?? "";
+      // Slicing drops the trailing reset, and Pi skips resets on image rows.
       screen[y] =
         sliceByColumn(line, 0, left) +
         clip(placement, strip, y - start, rows) +
-        sliceByColumn(line, left, width - left);
+        sliceByColumn(line, left, width - left) +
+        "\u001B[0m";
       for (const tile of strip.tiles) {
         const height = Math.min(rows, start + tile.rows - y);
         if (height > 0)

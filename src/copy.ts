@@ -131,11 +131,11 @@ const OPEN_BUTTON = " ↗ ";
 type Action = CopyAction | {label: "open"; text: string};
 
 export function buttonWidth(actions: CopyAction[], openPath?: string) {
-  const space = openPath ? OPEN_BUTTON.length + 1 : 0;
-  return actions.reduce(
-    (size, action) => size + button(action).length + 1,
-    space,
+  const width = actions.reduce(
+    (size, action) => size + button(action).length,
+    openPath ? OPEN_BUTTON.length : 0,
   );
+  return width ? width + 1 : 0;
 }
 
 export function callButtons(
@@ -144,6 +144,10 @@ export function callButtons(
   openPath?: string,
 ) {
   if (copies.length > 0 || openPath) return {copies, end, openPath};
+}
+
+function urlButton(number: number) {
+  return ` ⧉ ${number} `;
 }
 
 // A long sources list can have more links than fit on the padding row.
@@ -165,14 +169,17 @@ function fit(
     });
   for (const action of fixed) controls.push({action, label: button(action)});
   if (urls.length < 2) return controls;
-  const room = Math.max(0, end - buttonWidth(fixed));
-  const count = Math.floor(room / (4 + String(urls.length).length));
+  const room = controls.reduce((n, {label}) => n - label.length - 1, end);
+  const count = Math.max(
+    0,
+    Math.floor(room / (urlButton(urls.length).length + 1)),
+  );
   const index = selected ? urls.indexOf(selected) : -1;
   const start = Math.max(0, index - count + 1);
   for (const [i, action] of urls.slice(start, start + count).entries())
     controls.push({
       action,
-      label: ` ⧉${start + i + 1} `,
+      label: urlButton(start + i + 1),
     });
   return controls;
 }
@@ -265,7 +272,11 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       right: number,
     ) {
       const controls = fit(slot, right, actions[choice], openPath);
-      const size = controls.reduce((n, {label}) => n + label.length + 1, -1);
+      const gap = stop.kind === "call" ? 0 : 1;
+      const size = controls.reduce(
+        (n, {label}) => n + label.length + gap,
+        -gap,
+      );
       let x = right - size;
       if (x < 1 || right > width) return;
       if (stop.kind === "message") {
@@ -301,7 +312,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
           width,
         );
         hits.push(hit);
-        x += label.length + 1;
+        x += label.length + gap;
       }
       return true;
     }
