@@ -9,6 +9,7 @@ import {
   AssistantMessageComponent,
   createReadToolDefinition,
   initTheme,
+  SessionManager,
   SkillInvocationMessageComponent,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -22,6 +23,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {createChatViewport} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
 import {theme} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import {imageRecords} from "../src/image-records.js";
 import {mount} from "../src/transcript.js";
 
 // Exercise the projection even on versions the extension won't enable yet.
@@ -82,9 +84,16 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
   chat.addChild(skill);
 
   const failed = t.mock.fn();
+  const {records} = imageRecords({
+    sessionManager: SessionManager.inMemory("."),
+    isIdle: () => true,
+  });
   const view = mount({
     tui,
     theme,
+    cwd: ".",
+    records,
+    imageSettings: () => ({}),
     builtins: () => new Set(["read"]),
     expandAll: () => false,
     failed,

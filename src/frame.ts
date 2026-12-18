@@ -298,7 +298,7 @@ function requestPanel(
   panels: Map<Component, ImageArea>,
 ): Component {
   const card = requestOwner(group);
-  const images = card && state.previews.records?.request(card);
+  const images = card && state.previews.records.request(card);
   if (!card || !images || images.length === 0) return content;
   const expanded = all || state.folds.isOpen({kind: "images", card});
   let height = 0;

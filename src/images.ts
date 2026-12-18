@@ -176,14 +176,14 @@ export class ImagePreviews {
   private busy = false;
   private disposed = false;
   private settings?: ImageSettings;
-  readonly records?: ImageRecords;
+  readonly records: ImageRecords;
   private readonly redraw: (reflow: boolean) => void;
-  private readonly readSettings?: () => ImageSettings | undefined;
+  private readonly readSettings: () => ImageSettings | undefined;
 
   constructor(
     redraw: (reflow: boolean) => void,
-    records?: ImageRecords,
-    readSettings?: () => ImageSettings | undefined,
+    records: ImageRecords,
+    readSettings: () => ImageSettings | undefined,
   ) {
     this.redraw = redraw;
     this.records = records;
@@ -228,7 +228,7 @@ export class ImagePreviews {
   }
 
   private widthLimit(settings?: ImageSettings) {
-    this.settings ??= this.readSettings?.() ?? {};
+    this.settings ??= this.readSettings() ?? {};
     if (
       this.settings.showImages === false ||
       settings?.showImages === false ||

@@ -41,9 +41,9 @@ function diagnostic(error: unknown) {
 type Host = {
   tui: TUI;
   theme: Theme;
-  cwd?: string;
-  records?: ImageRecords;
-  imageSettings?: () => ImageSettings | undefined;
+  cwd: string;
+  records: ImageRecords;
+  imageSettings: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
@@ -78,7 +78,7 @@ function inspectHost(tui: TUI) {
 export function mount({
   tui,
   theme,
-  cwd = process.cwd(),
+  cwd,
   records,
   imageSettings,
   builtins,

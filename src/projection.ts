@@ -137,7 +137,7 @@ function callItem(
   stop: StopReason,
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records?: ImageRecords,
+  records: ImageRecords,
 ): Item | undefined {
   if (!(sibling instanceof ToolExecutionComponent)) {
     return;
@@ -153,7 +153,7 @@ function callItem(
   const {result} = fields;
   if (result?.content.some((block) => block.type !== "text")) {
     const {content, isError, details} = result;
-    if (fields.isPartial || !ImageResult.Check(content) || !records)
+    if (fields.isPartial || !ImageResult.Check(content))
       return {other: sibling};
     const status = records.resultStatus(part, content, isError, details);
     if (
@@ -232,7 +232,7 @@ function assistantItems(
   start: number,
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records?: ImageRecords,
+  records: ImageRecords,
 ) {
   const parts = assistantContent(assistant, theme);
   if (!parts) return;
@@ -443,7 +443,7 @@ export function project(
   children: readonly Component[],
   builtins: ReadonlySet<string>,
   theme: Theme,
-  records?: ImageRecords,
+  records: ImageRecords,
 ): Item[] {
   const items: Item[] = [];
   for (let index = 0; index < children.length; index++) {
@@ -470,7 +470,8 @@ export function project(
         items.push({other: child});
         continue;
       }
-      // Keep Pi's spacer between exchanges, not between a folded Work row and its reply.
+      // A reply follows its request directly but needs a gap after activity.
+      // Keep the gap a separate item so it folds with Work.
       for (const item of batch.items) {
         const prior = items.at(-1);
         if (panel(item) && prior && needsSpacer(prior)) {

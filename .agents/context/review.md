@@ -44,10 +44,10 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
    return to Calls with the keyboard. Check the same gestures on an unfamiliar
    renderer.
 
-6. **Search and folds.** Queue a request and let Pi display it. Earlier Work
-   should stay open. Close Work and search for `ENOENT`. Exit search and inspect
-   the selected match. Its enclosing folds should remain open while unrelated
-   folds return to their previous state.
+6. **Search and folds.** Close one Work and open a result in another. Submit a
+   request. Both should stay as you left them. Search for `ENOENT`. Exit search
+   and inspect the selected match. Its enclosing folds should remain open while
+   unrelated folds return to their previous state.
 
 7. **View selection and following.** The selector should mark the current view
    and leave it unchanged on cancel. Switch to Native and back. While following,
