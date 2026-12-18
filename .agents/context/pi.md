@@ -1,5 +1,11 @@
 # Pi integration
 
+## Transcript selection
+
+`/presentable` opens Pi's selector. Mark the current view and accept either name
+as a command argument. Default to `conversation`. Choose `native` to restore
+Pi's transcript.
+
 ## Mounting and disposal
 
 `src/index.ts` registers the extension. Use a named widget for TUI access and
@@ -25,8 +31,8 @@ example when restoring queued input. Leave it visible between groups and verify
 the next card as usual.
 
 `src/stock.ts` recognizes stock renderers for specialized presentation. See
-[activity](activity.md) for how to compose renderers and when to leave content
-native.
+[tool activity](activity.md) for how to compose renderers and when to leave
+content native.
 
 `src/frame.ts` reuses settled activity. Keep live results and custom renderers
 out of the settled cache. Their visible content can change independently of the

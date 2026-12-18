@@ -27,7 +27,7 @@ Include refactors and optimizations that could affect the experience.
 - [Images](.agents/context/images.md): attachments, tool images, thumbnail
   layout, expansion and opening targets. Start with `src/image-records.ts` and
   `src/images.ts`.
-- [Activity](.agents/context/activity.md): Work, views, folds, groups, tool and
+- [Tool activity](.agents/context/activity.md): Work, folds, groups, tool and
   notice rendering, diffs and nested calls. Start with `src/history.ts` and
   `src/presentation.ts`.
 - [Interaction](.agents/context/interaction.md): inspection, input, navigation,
@@ -37,9 +37,9 @@ Include refactors and optimizations that could affect the experience.
   controls. Start with `src/selection.ts` and `src/copy.ts`.
 - [Opening](.agents/context/opening.md): transcript links, file and image
   actions, terminal gestures and external openers. Start with `src/opening.ts`.
-- [Pi integration](.agents/context/pi.md): mounting, projection, renderer
-  compatibility, lifecycle, Pi upgrades and proposed Pi hooks. Start with
-  `src/transcript.ts`.
+- [Pi integration](.agents/context/pi.md): `/presentable`, mounting, projection,
+  renderer compatibility, lifecycle, Pi upgrades and proposed Pi hooks. Start
+  with `src/index.ts` and `src/transcript.ts`.
 - [Review](.agents/context/review.md): use the cross-feature scenarios when
   changing the demo, evaluating the experience or supporting a new Pi version.
 

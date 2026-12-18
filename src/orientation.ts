@@ -12,7 +12,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Folds} from "./folds.js";
 import type {SelectionFrame} from "./selection.js";
-import {isTurn, locate, ownerAt, panelPadding, type Stop} from "./stops.js";
+import {locate, ownerAt, panelPadding, type Stop} from "./stops.js";
 
 // Search uses Pi's rendered lines and Pi's own matching, never raw payloads.
 // On exit, keep only the selected result's path open in addition to prior folds.
@@ -56,22 +56,6 @@ function revealMatch(stops: Stop[], folds: Folds, row: number) {
   for (let parent = owner.parent; parent; parent = parent.parent) {
     if (parent.kind !== "message") folds.reveal(parent);
   }
-}
-
-export function keepReadingOpen(
-  stops: Stop[],
-  anchor: Stop | undefined,
-  folds: Folds,
-) {
-  if (!anchor) return;
-  const request = requestAt(stops, anchor.row);
-  if (!request || request === anchor) return;
-  folds.reveal({kind: "work", card: request.card});
-}
-
-function requestAt(stops: Stop[], row: number) {
-  const turn = stops.findLast((item) => item.row <= row && isTurn(item));
-  if (turn?.kind === "message" && turn.role === "user") return turn;
 }
 
 function dividerRow(item: Stop) {

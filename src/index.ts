@@ -10,14 +10,9 @@ import {mount, SUPPORTED_PI} from "./transcript.js";
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
-  let showWork = true;
   let view: ReturnType<typeof mount>;
   let images: ReturnType<typeof imageRecords>;
   let warned = false;
-  pi.registerFlag("presentable-activity", {
-    type: "boolean",
-    description: "Show activity without Work headings",
-  });
   pi.registerFlag("presentable-inspect", {
     type: "string",
     description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
@@ -60,7 +55,6 @@ export default function presentable(pi: ExtensionAPI) {
                   .map((tool) => tool.name),
               ),
             expandAll: () => ctx.ui.getToolsExpanded(),
-            showWork,
             failed(reason) {
               ctx.ui.setWidget(key, undefined);
               ctx.ui.notify(
@@ -110,13 +104,11 @@ export default function presentable(pi: ExtensionAPI) {
   });
   pi.on("session_start", (_event, ctx) => {
     images = imageRecords(ctx);
-    showWork = pi.getFlag("presentable-activity") !== true;
     enable(ctx);
   });
 
   const views = [
     {value: "conversation", label: "Conversation · group completed work"},
-    {value: "activity", label: "Activity · hide Work headings"},
     {value: "native", label: "Native · turn Presentable off"},
   ];
   pi.registerCommand("presentable", {
@@ -138,15 +130,13 @@ export default function presentable(pi: ExtensionAPI) {
         if (!choice) return;
         mode = choice.value;
       }
-      if (mode === "conversation" || mode === "activity") {
-        showWork = mode === "conversation";
+      if (mode === "conversation") {
         if (!enabled) enable(ctx);
-        view?.conversation(showWork);
       } else if (mode === "native") {
         view?.disable();
         ctx.ui.setWidget(key, undefined);
       } else {
-        ctx.ui.notify("Use /presentable [conversation | activity | native]");
+        ctx.ui.notify("Use /presentable [conversation | native]");
       }
     },
   });

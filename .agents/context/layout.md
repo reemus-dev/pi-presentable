@@ -45,7 +45,7 @@ not text or link colors as backgrounds.
 
 `src/messages.ts` lays out Pi's parsed Markdown blocks. `src/surfaces.ts`
 derives panel colors from Pi's terminal report and theme. See
-[activity](activity.md) for tool colors and guides.
+[tool activity](activity.md) for tool colors and guides.
 
 ## Skills
 

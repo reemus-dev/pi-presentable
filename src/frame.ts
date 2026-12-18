@@ -164,7 +164,7 @@ function sameBatch(
   );
 }
 
-function activityView(
+function groupView(
   group: Extract<Group, {calls: Call[]}>,
   state: ActivityState,
   all: boolean,
@@ -380,14 +380,7 @@ export function renderChat(
         panels,
       );
     }
-    const item = activityView(
-      group,
-      state,
-      expand.activity,
-      theme,
-      width,
-      focus,
-    );
+    const item = groupView(group, state, expand.activity, theme, width, focus);
     activities.set(index, item.meta);
     return item.component;
   });

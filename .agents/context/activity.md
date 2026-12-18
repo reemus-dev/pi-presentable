@@ -1,4 +1,4 @@
-# Activity
+# Tool activity
 
 Readers should see what the agent did without opening every group. They should
 be able to inspect a result, copy part of it and return to their draft without
@@ -6,19 +6,6 @@ losing their place.
 
 The same rules must work in live and reopened sessions without relying on demo
 fixtures.
-
-## Views
-
-`/presentable` opens Pi's selector. Mark the current view and accept each view
-name as a command argument.
-
-| View           | Behavior                                   |
-| -------------- | ------------------------------------------ |
-| `conversation` | Group completed work under Work (default). |
-| `activity`     | Keep exchanges open without Work headings. |
-| `native`       | Restore Pi's transcript.                   |
-
-`--presentable-activity` starts in activity view.
 
 ## Grouping completed work
 

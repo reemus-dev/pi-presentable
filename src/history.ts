@@ -170,16 +170,10 @@ function foldExchange(
   }
 }
 
-export function exchanges(
-  items: Item[],
-  folds: Folds | undefined,
-  all: boolean,
-) {
-  const groups = groupCalls(items);
-  if (!folds) return groups;
+export function exchanges(items: Item[], folds: Folds, all: boolean) {
   const result: Group[] = [];
   let start = -1;
-  for (const group of groups) {
+  for (const group of groupCalls(items)) {
     const block = prose(group);
     if (requestOwner(group)) start = result.length;
     else if (block && block.role !== "progress") {

@@ -15,7 +15,7 @@ import {ImagePreviews, type ImageSettings} from "./images.js";
 import {conversationMarkers} from "./markers.js";
 import {restoreExpansion} from "./native.js";
 import {currentEditor, navigation} from "./navigation.js";
-import {bookmark, keepReadingOpen, searchSession} from "./orientation.js";
+import {bookmark, searchSession} from "./orientation.js";
 import {ActivityState, paintHover} from "./presentation.js";
 import {invalidateProjection, project} from "./projection.js";
 import {decorate, selectedMarkers} from "./screen.js";
@@ -47,7 +47,6 @@ type Host = {
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
-  showWork?: boolean;
 };
 
 function inspectHost(tui: TUI) {
@@ -85,9 +84,7 @@ export function mount({
   builtins,
   expandAll,
   failed,
-  showWork: initialShowWork = true,
 }: Host) {
-  let showWork = initialShowWork;
   const host = inspectHost(tui);
   if (!host || !(tui instanceof TuiAltScreen)) return;
   const {document, chat, viewport, root} = host;
@@ -312,7 +309,7 @@ export function mount({
         if (all) state.hover = undefined;
         const groups = exchanges(
           project(chat.children, builtins(), theme, records),
-          showWork ? state.folds : undefined,
+          state.folds,
           all,
         );
         const open = {activity: all, requests: explicit};
@@ -332,20 +329,11 @@ export function mount({
   return {
     chat,
     get mode() {
-      if (disposed || tui.mode !== "fullscreen") return "native";
-      return showWork ? "conversation" : "activity";
+      return disposed || tui.mode !== "fullscreen" ? "native" : "conversation";
     },
     prompt(active: boolean) {
       if (disposed) return;
       state.prompt = active;
-      tui.requestRender();
-    },
-    conversation(enabled: boolean) {
-      if (disposed || enabled === showWork) return;
-      if (enabled) keepReadingOpen(nav.stops, nav.anchor, state.folds);
-      showWork = enabled;
-      clearHover();
-      tui.resetTextSelection();
       tui.requestRender();
     },
     input(data: string, alternate?: string) {
