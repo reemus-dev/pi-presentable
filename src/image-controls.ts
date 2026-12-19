@@ -148,8 +148,7 @@ export function imageControls(
 
       const placement = state.previews.placement(strip);
       if (!placement) {
-        const text = placement === null ? "Image".slice(0, strip.columns) : "…";
-        put(y, left, theme.fg("dim", text), text.length);
+        put(y, left, theme.fg("dim", "…"), 1);
         continue;
       }
 
@@ -212,6 +211,7 @@ export function imageControls(
           draw(screen, width, theme, stop, stop.images, focus === stop);
         }
       }
+      state.previews.trimCache();
     },
     clear() {
       const changed = !!pointer;

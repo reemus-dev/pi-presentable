@@ -81,14 +81,23 @@ function fit(
     return;
   }
 
-  const scale = Math.min(
-    1,
-    (columns * cell.widthPx) / size.widthPx,
-    (rows * cell.heightPx) / size.heightPx,
+  // At high pixel densities even one tile can exceed the worker's canvas.
+  // Try shorter boxes only while they can give the image more width.
+  const maxCells = Math.floor(
+    MAX_CANVAS_PIXELS / (cell.widthPx * cell.heightPx),
   );
+  let scale = 0;
+  for (let heightCells = rows; heightCells > 0; heightCells--) {
+    const widthCells = Math.min(columns, Math.floor(maxCells / heightCells));
+    const heightScale = (heightCells * cell.heightPx) / size.heightPx;
+    const widthScale = (widthCells * cell.widthPx) / size.widthPx;
+    scale = Math.max(scale, Math.min(1, widthScale, heightScale));
+    if (widthCells === columns || scale >= heightScale) break;
+  }
+  if (!scale) return;
+
   const width = Math.max(1, Math.round(size.widthPx * scale));
   const height = Math.max(1, Math.round(size.heightPx * scale));
-
   return {
     source,
     index,
@@ -193,7 +202,6 @@ export class ImagePreviews {
   private readonly cache = new Map<string, string>();
   private bytes = 0;
   private readonly visible = new Set<string>();
-  private reserved = 0;
   private readonly pending = new Map<string, Strip>();
   private busy = false;
   private disposed = false;
@@ -332,30 +340,10 @@ export class ImagePreviews {
   beginPaint() {
     this.pending.clear();
     this.visible.clear();
-    this.reserved = 0;
   }
 
-  /**
-   * Returns the graphic, `null` when the strip is over budget, or nothing while
-   * the graphic is still pending.
-   */
   placement(strip: Strip) {
-    // Strips are admitted in screen order, budgeting for uncompressed RGBA plus
-    // base64 and framing. A visible strip keeps its place, so a later one can't
-    // evict it.
-    if (!this.visible.has(strip.key)) {
-      const pixels =
-        strip.columns * strip.cell.widthPx * strip.rows * strip.cell.heightPx;
-      const cost = 1024 + 6 * pixels;
-      if (
-        this.visible.size >= MAX_CACHED_STRIPS ||
-        this.reserved + cost > MAX_CACHE_BYTES
-      ) {
-        return null;
-      }
-      this.visible.add(strip.key);
-      this.reserved += cost;
-    }
+    this.visible.add(strip.key);
 
     const cached = this.cache.get(strip.key);
     if (cached) {
@@ -366,6 +354,22 @@ export class ImagePreviews {
 
     this.pending.set(strip.key, strip);
     if (!this.busy) void this.process();
+  }
+
+  // Visible graphics are bounded by the viewport. Evicting one would queue it
+  // again on the next paint. Trim on scroll too, even if every lookup hit.
+  trimCache() {
+    for (const [key, sequence] of this.cache) {
+      if (
+        this.bytes <= MAX_CACHE_BYTES &&
+        this.cache.size <= MAX_CACHED_STRIPS
+      ) {
+        break;
+      }
+      if (this.visible.has(key)) continue;
+      this.cache.delete(key);
+      this.bytes -= sequence.length;
+    }
   }
 
   private async process() {
@@ -418,18 +422,7 @@ export class ImagePreviews {
       if (graphic) {
         this.cache.set(key, graphic.sequence);
         this.bytes += graphic.sequence.length;
-
-        for (const [old, sequence] of this.cache) {
-          if (
-            this.bytes <= MAX_CACHE_BYTES &&
-            this.cache.size <= MAX_CACHED_STRIPS
-          ) {
-            break;
-          }
-          if (this.visible.has(old)) continue;
-          this.cache.delete(old);
-          this.bytes -= sequence.length;
-        }
+        this.trimCache();
       } else {
         // A failure belongs to the source, so a resize doesn't retry it. A
         // failed strip is retried as separate images before falling back to
