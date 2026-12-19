@@ -183,7 +183,9 @@ function renderBlock(
       (max, row) => Math.max(max, visibleWidth(row) + 2),
       prose,
     );
-    return {rows: code.map((row) => fill(theme, " " + row, size, codeBg))};
+    const padding = fill(theme, "", size, codeBg);
+    const rows = code.map((row) => fill(theme, " " + row, size, codeBg));
+    return {rows: [padding, ...rows, padding]};
   }
 
   if (token.type === "table") {
@@ -698,11 +700,12 @@ function labelledBlock(markdown: string, links: Block[]) {
 /**
  * Places a block's copy button.
  *
- * A continuation starts directly below the previous part, so only a block
- * separator or the message's own top padding leaves a free row above.
+ * The first part's copy offsets are relative to its first content row.
+ * Continuations start directly below the previous part.
  */
-function placement({first, role}: Prose, offset: number) {
-  return {offset, paddingAbove: offset > 0 || (first && role !== "progress")};
+function placement({first, role}: Prose, at: number, spans: Span[]) {
+  const offset = first ? at - (spans[0]?.at ?? at) : at;
+  return {offset, paddingAbove: at > 0 || (first && role !== "progress")};
 }
 
 function proseCopy(
@@ -842,10 +845,6 @@ function layout(
       lines.push(panel(""));
     }
 
-    const {code, markdown, nested} = blocks.get(token) ?? {};
-    const position = placement(block, lines.length);
-    if (code) meta.local.push({label: "code", text: code, ...position});
-
     // The marker hangs outside the reading column. Only a block that needs
     // the extra space moves its left edge, and all its rows move together.
     const size =
@@ -853,6 +852,12 @@ function layout(
         ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
         : prose;
     const left = progress ? PROGRESS_INDENT + inset : readingInset(width, size);
+
+    const padding = Number(token.type === "code");
+    const at = lines.length + padding;
+    const {code, markdown, nested} = blocks.get(token) ?? {};
+    const position = placement(block, at, meta.spans);
+    if (code) meta.local.push({label: "code", text: code, ...position});
 
     const commands = nestedCode(
       nested,
@@ -865,16 +870,16 @@ function layout(
       meta.local.push({
         label: "code",
         text: command.source,
-        offset: lines.length + command.at,
+        offset: position.offset + command.at,
       });
     }
 
     meta.spans.push({
       nested: commands,
-      at: lines.length,
-      left: left + Number(token.type === "code"),
+      at,
+      left: left + padding,
       gutters,
-      height: rows.length,
+      height: rows.length - 2 * padding,
       kind: token.type,
       source: code ?? source,
       ...proseCopy(token, markdown, rows, source, render, meta, position),
@@ -889,7 +894,7 @@ function layout(
 
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {
-      const leading = first && lines.length === 0;
+      const leading = first && lines.length === padding;
       if (leading) meta.marker = gutter.length;
       lines.push(panel(gutter + (leading ? marker : " ") + " " + row));
     }
