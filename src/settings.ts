@@ -211,7 +211,12 @@ export function settings(cwd: string, report: (message: string) => void) {
       return layer(parent, target, path);
     }
 
-    const global = {...DEFAULTS, ...file("global", DEFAULTS)};
+    const saved = file("global", DEFAULTS);
+    const global = {...DEFAULTS, ...saved};
+    const inheritedNerdFont =
+      saved["icons.style"] === undefined && process.env.PI_NERD_FONTS === "1";
+    if (inheritedNerdFont) global["icons.style"] = "nerd";
+
     const overrides = file("project", global);
     const project = {...global, ...overrides};
     const env: Record<string, unknown> = {};
@@ -221,7 +226,14 @@ export function settings(cwd: string, report: (message: string) => void) {
     }
     const environment = layer(project, env, "environment");
     const effective = {...project, ...environment};
-    return {global, project, effective, overrides, environment};
+    return {
+      global,
+      project,
+      effective,
+      overrides,
+      environment,
+      inheritedNerdFont,
+    };
   }
 
   const state = {

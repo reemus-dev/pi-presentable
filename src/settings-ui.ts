@@ -341,6 +341,8 @@ export function settingsPanel(
         scope === "global"
           ? `This project uses ${display(selected, project)}.`
           : `Global: ${display(selected, current.global[selected])}.`;
+    } else if (selected === "icons.style" && current.inheritedNerdFont) {
+      source = "Nerd Font from PI_NERD_FONTS=1.";
     }
     const explain = description(selected, values, columns);
     // Let readers compare both fonts even when the dock has only three rows.

@@ -26,9 +26,11 @@ within a segment. Keep defaults and validation in `src/settings.ts`. In
 Never maintain a second imitation of a transcript renderer. Keep the panel
 height stable while navigating. Drop illustrations before controls.
 
-Keep Unicode as the default. Preview both styles because terminal and font names
-cannot establish glyph coverage or spacing. Keep the catalog in `src/icons.ts`
-and spacing in the renderer. Keep request and reply markers simple in the
+Default to Unicode unless `PI_NERD_FONTS=1`. Treat this shared terminal
+preference as a fallback for `icons.style` only, below every explicit
+Presentable setting. Preview both styles because terminal and font names cannot
+establish glyph coverage or spacing. Keep the catalog in `src/icons.ts` and
+spacing in the renderer. Keep request and reply markers simple in the
 transcript. Reserve participant pictograms for the scrollbar and its previews,
 where readers lack the surrounding conversation. Keep inline heading markers,
 dense tool labels and continuous guides in Unicode. Measure heading decorations
