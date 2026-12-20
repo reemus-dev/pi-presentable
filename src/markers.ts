@@ -12,7 +12,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {outputText} from "./copy.js";
-import {MARKERS} from "./messages.js";
+import type {Icons} from "./icons.js";
 import {isTurn, type Stop, type Turn} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
@@ -85,10 +85,15 @@ function cell(line: string | undefined, column: number) {
  * Reads the preview from the rendered rows, so it shows the transformed message
  * and not the raw session entry.
  */
-function excerpt(turn: Turn, rows: readonly string[], prefix: number) {
+function excerpt(
+  turn: Turn,
+  rows: readonly string[],
+  prefix: number,
+  icons: Icons,
+) {
   const first = turn.row - prefix;
   const line = outputText(rows[first] ?? "").trim();
-  const marker = MARKERS[turn.role];
+  const marker = icons[turn.role];
   const text = line.startsWith(marker)
     ? line.slice(marker.length).trim()
     : line;
@@ -111,6 +116,7 @@ function drawPanel(
   bounds: {start: number; end: number},
   hover: Hover,
   turns: Turn[],
+  icons: Icons,
   preview: (turn: Turn) => string,
 ) {
   const height = bounds.end - bounds.start;
@@ -159,7 +165,7 @@ function drawPanel(
     const glyph =
       index && turns.length === 1
         ? " "
-        : theme.fg("accent", MARKERS[turn.role]);
+        : theme.fg("accent", icons.track[turn.role]);
 
     const text = truncateToWidth(excerpts[index] ?? "", width - 6, "…");
     const edge = theme.fg("dim", "│");
@@ -192,6 +198,7 @@ export function conversationMarkers(
   theme: Theme,
   jump: (turn: Turn) => void,
   clearHover: () => void,
+  state: {icons: Icons},
 ) {
   const groups = new Map<number, Turn[]>();
   const hits = new Map<number, string>();
@@ -250,6 +257,7 @@ export function conversationMarkers(
       return;
     }
 
+    const {icons} = state;
     const space = previewSpace(screen, view.viewportHeight);
     for (const [y, turns] of groups) {
       const line = screen[y];
@@ -258,8 +266,9 @@ export function conversationMarkers(
         continue;
       }
 
-      const symbol = turns.length === 1 ? MARKERS[first.role] : "◇";
-      const glyph = view.isScrollbarActive ? symbol : "•";
+      const {track} = icons;
+      const symbol = turns.length === 1 ? track[first.role] : track.shared;
+      const glyph = view.isScrollbarActive ? symbol : track.idle;
       const marker = theme.fg(y === hover?.row ? "accent" : "dim", glyph);
       screen[y] = compositeTuiLine(line, marker, column, 1, width);
       hits.set(y, glyph);
@@ -270,8 +279,15 @@ export function conversationMarkers(
     const bounds = space.get(hover.row);
     const turns = groups.get(hover.row);
     if (bounds && turns && hits.has(hover.row)) {
-      panel = drawPanel(screen, theme, column, bounds, hover, turns, (turn) =>
-        excerpt(turn, rows, prefix),
+      panel = drawPanel(
+        screen,
+        theme,
+        column,
+        bounds,
+        hover,
+        turns,
+        icons,
+        (turn) => excerpt(turn, rows, prefix, icons),
       );
     }
     if (!panel) dismiss();

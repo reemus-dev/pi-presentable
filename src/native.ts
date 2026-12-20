@@ -20,6 +20,7 @@ import {
 } from "@earendil-works/pi-tui";
 import type {Body, Call, ResultImages} from "./activity.js";
 import type {CopyAction} from "./copy.js";
+import {ICONS} from "./icons.js";
 import {markdownAction} from "./messages.js";
 import type {CardFields} from "./projection.js";
 import {questionReceipt} from "./questions.js";
@@ -515,7 +516,7 @@ function noticeStatus(name: string, metadata: object, summary: string) {
     failed,
     checks: event,
     label: event === "turn_end" ? "Checks" : "Final checks",
-    note: failed ? undefined : "✓ passed",
+    note: failed ? undefined : `${ICONS.unicode.success} passed`,
   } as const;
 }
 

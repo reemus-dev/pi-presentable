@@ -14,6 +14,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import {outputText} from "./copy.js";
+import type {Icons} from "./icons.js";
 import {message, readingInset} from "./messages.js";
 import type {Span} from "./selection.js";
 import {fill, surfaces} from "./surfaces.js";
@@ -28,6 +29,7 @@ function skillBody(
   name: string,
   offset: number,
   spans: Span[],
+  icons: Icons,
 ) {
   // Only the visible selection spans go back to the transcript. The skill's
   // instructions get no whole-message copy action.
@@ -47,6 +49,7 @@ function skillBody(
     theme,
     false,
     meta,
+    icons,
   ).render(width);
 
   // Pi prepends a bold name outside the transform. Only an exact match is
@@ -63,6 +66,7 @@ export function skillView(
   card: SkillInvocationMessageComponent,
   theme: Theme,
   spans: Span[],
+  icons: Icons,
 ): Component {
   let region: MouseRegion | undefined;
 
@@ -119,8 +123,14 @@ export function skillView(
       const bg = surfaces(theme).user.bg;
       const blank = fill(theme, "", width, bg);
 
-      const marker = theme.style("❯", {fg: "accent", bold: true});
-      const arrow = theme.fg("accent", expanded ? "▾" : "▸");
+      const marker = theme.style(icons.user, {
+        fg: "accent",
+        bold: true,
+      });
+      const arrow = theme.fg(
+        "accent",
+        expanded ? icons.expanded : icons.collapsed,
+      );
       const label = theme.fg("muted", "[skill]");
       const title = `${arrow} ${label} /${outputText(name)}`;
       const heading = wrapTextWithAnsi(title, width - 2 * left).map((line, i) =>
@@ -142,6 +152,7 @@ export function skillView(
               name,
               1 + heading.length,
               spans,
+              icons,
             )
           : [];
 

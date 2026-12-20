@@ -1,15 +1,18 @@
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   type Component,
+  compositeTuiLine,
   Container,
   ScrollView,
   type TUI,
   TuiAltScreen,
   type TuiMouseEvent,
+  visibleWidth,
 } from "@earendil-works/pi-tui";
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
+import type {Icons} from "./icons.js";
 import type {RequestImages} from "./image-records.js";
 import {ImagePreviews, type ImageSettings} from "./images.js";
 import {conversationMarkers} from "./markers.js";
@@ -47,6 +50,7 @@ type Host = {
   tui: TUI;
   theme: Theme;
   cwd: string;
+  icons?: Icons;
   requestImages: RequestImages;
   imageSettings: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
@@ -102,7 +106,7 @@ function inspectHost(tui: TUI) {
  * it fails.
  */
 function conversation(
-  {theme, cwd, requestImages, imageSettings, builtins, expandAll}: Host,
+  {theme, cwd, icons, requestImages, imageSettings, builtins, expandAll}: Host,
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
   dock: ReturnType<typeof decorate>,
 ) {
@@ -112,7 +116,7 @@ function conversation(
     else tui["requestViewRender"]();
   }, imageSettings);
 
-  const state = new ActivityState(previews);
+  const state = new ActivityState(previews, icons);
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
   const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
@@ -127,8 +131,10 @@ function conversation(
     theme,
     nav.jumpTo,
     clearHover,
+    state,
   );
   const content = new Container();
+  const headingLabels = new Map<number, {left: number; text: string}>();
 
   let initial = nativeAnchor(document, chat, viewport);
   let current = chat;
@@ -240,6 +246,12 @@ function conversation(
         stop.row += prefix;
         stop.lastRow += prefix;
       }
+      headingLabels.clear();
+      for (const span of frame.spans) {
+        if (span.headingLabel) {
+          headingLabels.set(prefix + span.at, span.headingLabel);
+        }
+      }
       dock.update({...frame, top: prefix, divider: away.insertedRow});
       markers.layout(frame.stops, height, frame.rows);
     }
@@ -247,7 +259,10 @@ function conversation(
     // Pi can lay out cached rows, so their positions stay unless a different
     // component produced the transcript without calling our renderer.
     const replaced = renderedBy !== document.children[2];
-    if (replaced) dock.reset();
+    if (replaced) {
+      headingLabels.clear();
+      dock.reset();
+    }
     nav.layout(
       replaced ? [] : frame?.stops,
       height,
@@ -274,6 +289,20 @@ function conversation(
       return;
     }
 
+    // Paint outside Pi's document so labels never enter search or selection.
+    for (let y = 0; y < viewport.viewportHeight; y++) {
+      const label = headingLabels.get(viewport.scrollTop + y);
+      const line = screen[y];
+      if (label && line) {
+        screen[y] = compositeTuiLine(
+          line,
+          label.text,
+          label.left,
+          visibleWidth(label.text),
+          width,
+        );
+      }
+    }
     selectedMarkers(screen, width, viewport, nav.stops, selection);
     const decorateView = selection === undefined && !tui.hasOverlay();
     if (decorateView) {
@@ -344,6 +373,10 @@ function conversation(
     viewportInput,
     invalidate,
     input: nav.input,
+    setIcons(this: void, next: Icons) {
+      state.icons = next;
+      tui.requestRender();
+    },
     submitted() {
       away.clear();
       nav.submitted();
@@ -537,6 +570,7 @@ export function mount(options: Host) {
 
   return {
     chat,
+    setIcons: view.setIcons,
     get mode() {
       return disposed || tui.mode !== "fullscreen" ? "native" : "conversation";
     },

@@ -111,12 +111,18 @@ export function imageControls(
 
     function drawZoom() {
       if (!stop.parent) {
-        put(first, left - 4, theme.style("❯", {fg: "accent", bold: true}), 1);
+        put(
+          first,
+          left - 4,
+          theme.style(state.icons.user, {fg: "accent", bold: true}),
+          1,
+        );
       }
       if (!area.resizable) return;
 
-      const [closed, open] =
-        strips.length > 0 ? (["⊕", "⊖"] as const) : (["▸", "▾"] as const);
+      const {zoomIn, zoomOut, collapsed, expanded: opened} = state.icons;
+      const closed = strips.length > 0 ? zoomIn : collapsed;
+      const open = strips.length > 0 ? zoomOut : opened;
       const zoom: Hit = {
         stop,
         x: left - 3,

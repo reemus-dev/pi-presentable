@@ -176,7 +176,7 @@ function pointerControls(
   cwd: string,
   dock: {active: () => boolean; copy: (text: string) => void},
 ) {
-  const controls = buttonControls(tui, view);
+  const controls = buttonControls(tui, view, state);
   const images = imageControls(tui, view, state);
   const press = controlPress(
     tui,
@@ -642,7 +642,7 @@ export function navigation(
       );
 
       if (!active || width < 18) return;
-      const latest = following ? "" : " ↓ Latest ";
+      const latest = following ? "" : ` ${state.icons.latest} Latest `;
       return borderHint(theme, width, latest, instructions);
     },
     get anchor() {

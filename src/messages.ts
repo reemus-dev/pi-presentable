@@ -7,12 +7,14 @@ import {
   getCapabilities,
   hyperlink,
   Markdown,
+  mixColors,
   stripTerminalSequences,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
+import type {Icons} from "./icons.js";
 import type {Span} from "./selection.js";
 import {fill, surfaces} from "./surfaces.js";
 
@@ -39,7 +41,6 @@ export type MessageLayout = {
 
 export const PROGRESS_INDENT = 3;
 const PROSE_WIDTH = 88;
-export const MARKERS = {user: "❯", progress: "○", pending: "○", reply: "●"};
 
 function proseWidth(role: Role, width: number) {
   return role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
@@ -57,6 +58,7 @@ export function readingInset(width: number, size = proseWidth("user", width)) {
 const Token = Type.Object({
   type: Type.String(),
   text: Type.Optional(Type.String()),
+  depth: Type.Optional(Type.Integer({minimum: 1, maximum: 6})),
   lang: Type.Optional(Type.String()),
   href: Type.Optional(Type.String()),
   raw: Type.String(),
@@ -73,12 +75,21 @@ const Parsed = Compile(
   Type.Object({tokens: Type.Array(Token), source: Type.String()}),
 );
 
+const TextStyle = Type.Function([Type.String()], Type.String());
 const Renderer = Type.Object({
   theme: Type.Object({
     codeBlockIndent: Type.Optional(Type.String()),
     quoteBorder: Type.Function([Type.String()], Type.String()),
   }),
   renderToken: Type.Function([Token, Type.Number()], Type.Array(Type.String())),
+  getStylePrefix: Type.Function([TextStyle], Type.String()),
+  renderInlineTokens: Type.Function(
+    [
+      Type.Array(Token),
+      Type.Object({applyText: TextStyle, stylePrefix: Type.String()}),
+    ],
+    Type.String(),
+  ),
 });
 const Native = Compile(Renderer);
 
@@ -98,6 +109,7 @@ const layouts = new WeakMap<
   readonly string[],
   {
     block: Prose;
+    icons: Icons;
     width: number;
     colors: Theme["colors"];
     lines: string[];
@@ -148,6 +160,7 @@ const streamingBlocks = new WeakMap<
   object,
   {
     token: Block;
+    icons: Icons;
     width: number;
     codeBg: Color;
     rendered: ReturnType<typeof renderBlock>;
@@ -162,6 +175,59 @@ function renderedBlocks(
   return blocks instanceof Map ? blocks : undefined;
 }
 
+type RenderedBlock = {
+  rows: string[];
+  source?: string;
+  gutters?: number[];
+  underline?: boolean;
+};
+
+function renderHeading(
+  renderer: Type.Static<typeof Renderer>,
+  token: Block,
+  depth: number,
+  icons: Icons,
+  theme: Theme,
+  prose: number,
+) {
+  const tokens: unknown = Reflect.get(token, "tokens");
+  if (!Children.Check(tokens)) return;
+
+  const {headingShades, headingMarker} = surfaces(theme);
+  const fg = headingShades[depth - 3] ?? theme.colors.mdHeading;
+  const applyText = (text: string) => theme.style(text, {fg, bold: true});
+  // Restore the heading style after inline code, links and emphasis.
+  const title = renderer.renderInlineTokens(tokens, {
+    applyText,
+    stylePrefix: renderer.getStylePrefix(applyText),
+  });
+  const source = stripTerminalSequences(title);
+  const marker = prose >= 4 ? icons.headingMarkers[depth - 2] : undefined;
+  const prefix = marker ? marker + " " : "";
+  const gutter = visibleWidth(prefix);
+  const rows = wrapTextWithAnsi(title, prose - gutter);
+  if (depth === 1 && source.trim()) {
+    const width = rows.reduce(
+      (max, row) => Math.max(max, visibleWidth(row)),
+      0,
+    );
+    rows.push(theme.fg("mdHeading", "━".repeat(width)));
+    return {rows, source, underline: true};
+  }
+
+  if (!prefix) return {rows, source};
+  return {
+    rows: rows.map(
+      (row, i) =>
+        (i === 0
+          ? theme.style(prefix, {fg: headingMarker})
+          : " ".repeat(gutter)) + row,
+    ),
+    source,
+    gutters: rows.map(() => gutter),
+  };
+}
+
 function renderBlock(
   renderer: Type.Static<typeof Renderer>,
   token: Type.Static<typeof Token>,
@@ -169,7 +235,20 @@ function renderBlock(
   codeBg: Color,
   prose: number,
   wide: number,
-) {
+  icons: Icons,
+): RenderedBlock {
+  if (token.type === "heading" && token.depth !== undefined) {
+    const heading = renderHeading(
+      renderer,
+      token,
+      token.depth,
+      icons,
+      theme,
+      prose,
+    );
+    if (heading) return heading;
+  }
+
   if (token.type === "code") {
     // renderToken adds two fences and the theme indent, so remove both before
     // wrapping.
@@ -765,6 +844,38 @@ function proseCopy(
 
 // ─── Layout ───
 
+function headingLabel(
+  token: Block,
+  span: Span,
+  block: Prose,
+  theme: Theme,
+  icons: Icons,
+) {
+  if (
+    token.type !== "heading" ||
+    token.depth === undefined ||
+    token.depth === 1 ||
+    !span.source?.trim()
+  ) {
+    return;
+  }
+
+  // Leave three clear cells before the conversation marker or reading column.
+  const label = icons.headingLabels[token.depth - 2];
+  if (!label) return;
+  const left =
+    span.left - (block.first && span.at === 0 ? 5 : 3) - visibleWidth(label);
+  if (left < 0) return;
+  const {bg} = surfaces(theme)[block.role];
+  const fg = bg
+    ? mixColors(theme.colors.dim, bg, 0.25, "srgb")
+    : theme.colors.dim;
+  span.headingLabel = {
+    left,
+    text: theme.style(label, {fg, bg}),
+  };
+}
+
 function layout(
   block: Prose,
   theme: Theme,
@@ -774,6 +885,7 @@ function layout(
   parsed: unknown,
   focused: boolean,
   meta: MessageLayout,
+  icons: Icons,
   inset: number,
 ) {
   const {role, first} = block;
@@ -789,7 +901,7 @@ function layout(
   const progress = role === "progress";
   const user = role === "user";
   const {bg, codeBg} = surfaces(theme)[role];
-  const marker = theme.style(MARKERS[role], {
+  const marker = theme.style(icons[role], {
     fg: "accent",
     bold: user,
     inverse: focused,
@@ -813,6 +925,7 @@ function layout(
     // last.
     if (
       cached?.token === token &&
+      cached.icons === icons &&
       cached.width === width &&
       cached.codeBg === codeBg
     ) {
@@ -826,17 +939,18 @@ function layout(
       codeBg,
       prose,
       width - 4 - inset,
+      icons,
     );
 
     if (block.streaming && nativeBlock) {
-      streamingBlocks.set(nativeBlock, {token, width, codeBg, rendered});
+      streamingBlocks.set(nativeBlock, {token, icons, width, codeBg, rendered});
     }
     return rendered;
   };
 
   for (const token of parsed.tokens) {
     if (token.type === "space") continue;
-    const {rows, source, gutters} = render(token);
+    const {rows, source, gutters, underline} = render(token);
     if (rows.length === 0) {
       continue;
     }
@@ -874,16 +988,19 @@ function layout(
       });
     }
 
-    meta.spans.push({
+    const span: Span = {
       nested: commands,
       at,
       left: left + padding,
       gutters,
+      underline,
       height: rows.length - 2 * padding,
       kind: token.type,
       source: code ?? source,
       ...proseCopy(token, markdown, rows, source, render, meta, position),
-    });
+    };
+    headingLabel(token, span, block, theme, icons);
+    meta.spans.push(span);
 
     recordLinks(
       meta,
@@ -943,6 +1060,7 @@ export function message(
   theme: Theme,
   focused: boolean,
   meta: MessageLayout,
+  icons: Icons,
   inset = 0,
 ): Component {
   const {markdown, role, padding} = block;
@@ -969,6 +1087,7 @@ export function message(
       const cached = layouts.get(native);
       if (
         cached?.width === width &&
+        cached.icons === icons &&
         cached.focused === focused &&
         cached.block.role === role &&
         cached.block.streaming === block.streaming &&
@@ -1002,12 +1121,14 @@ export function message(
         parsed,
         focused,
         meta,
+        icons,
         inset,
       );
 
       markPrompt(lines, block);
       layouts.set(native, {
         block,
+        icons,
         width,
         colors: theme.colors,
         lines,

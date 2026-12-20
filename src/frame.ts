@@ -174,6 +174,7 @@ export function nativeAnchor(
 
 type CachedActivity = {
   state: ActivityState;
+  icons: ActivityState["icons"];
   calls: readonly Call[];
   base: number;
   flat?: boolean;
@@ -195,8 +196,11 @@ const activitiesByCard = new WeakMap<Component, CachedActivity>();
 function sameBatch(
   previous: CachedActivity,
   group: Extract<Group, {calls: Call[]}>,
+  state: ActivityState,
 ) {
   return (
+    previous.state === state &&
+    previous.icons === state.icons &&
     previous.flat === group.flat &&
     group.calls.length === previous.calls.length &&
     group.calls.every((call, i) => call === previous.calls[i])
@@ -235,12 +239,11 @@ function groupView(
     const previous = activitiesByCard.get(key);
     if (
       previous &&
-      previous.state === state &&
       previous.width === width &&
       previous.base === base &&
       previous.colors === theme.colors &&
       previous.open === open &&
-      sameBatch(previous, group)
+      sameBatch(previous, group, state)
     ) {
       return previous;
     }
@@ -265,6 +268,7 @@ function groupView(
     component.render = () => rows;
     activitiesByCard.set(key, {
       state,
+      icons: state.icons,
       component,
       meta,
       width,
@@ -429,7 +433,7 @@ export function renderChat(
         messages.set(index, meta);
         return requestPanel(
           group,
-          skillView(component, theme, meta.spans),
+          skillView(component, theme, meta.spans, state.icons),
           state,
           expand.requests,
           theme,
@@ -453,7 +457,7 @@ export function renderChat(
 
       return requestPanel(
         group,
-        message(block, theme, focused, meta, group.parent ? 2 : 0),
+        message(block, theme, focused, meta, state.icons, group.parent ? 2 : 0),
         state,
         expand.requests,
         theme,

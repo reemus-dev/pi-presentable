@@ -86,6 +86,15 @@ function derive(theme: Theme) {
     progress: {bg: undefined, codeBg: reply.bg},
     user: message(colorToOkhsl(userMessageBg), 0.1),
     expanded: reply.bg,
+    headingShades: [0.1, 0.2, 0.3, 0.4].map((amount) =>
+      mixColors(theme.colors.mdHeading, theme.colors.muted, amount, "srgb"),
+    ),
+    headingMarker: mixColors(
+      theme.colors.mdHeading,
+      theme.colors.muted,
+      0.32,
+      "srgb",
+    ),
     guide: mixColors(
       okhslColor(base.h, base.s, base.l),
       theme.colors.dim,

@@ -26,22 +26,24 @@ import {
 } from "./activity.js";
 import {type ButtonArea, buttonWidth, callButtons} from "./copy.js";
 import {Folds, type Header} from "./folds.js";
+import {ICONS, type Icons} from "./icons.js";
 import type {ImageArea, ImagePreviews} from "./images.js";
 import {validImages} from "./native.js";
 import type {Span} from "./selection.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
+const icon = ICONS.unicode;
 const TOOLS = {
-  Read: {icon: "≡", fg: "mdLink"},
-  List: {icon: "≡", fg: "mdLink"},
-  Search: {icon: "◎", fg: "syntaxType"},
-  Edit: {icon: "±", fg: "toolDiffAdded"},
-  Write: {icon: "↧", fg: "syntaxVariable"},
-  Bash: {icon: ">", fg: "bashMode"},
-  Tool: {icon: "◇", fg: "mdLink"},
+  Read: {icon: icon.read, fg: "mdLink"},
+  List: {icon: icon.list, fg: "mdLink"},
+  Search: {icon: icon.search, fg: "syntaxType"},
+  Edit: {icon: icon.edit, fg: "toolDiffAdded"},
+  Write: {icon: icon.write, fg: "syntaxVariable"},
+  Bash: {icon: icon.bash, fg: "bashMode"},
+  Tool: {icon: icon.tool, fg: "mdLink"},
   Notice: {icon: "", fg: "accent"},
-  Codemode: {icon: "λ", fg: "syntaxType"},
+  Codemode: {icon: icon.codemode, fg: "syntaxType"},
   Section: {icon: "", fg: "muted"},
 } satisfies Record<Call["verb"], {icon: string; fg: ThemeColor}>;
 
@@ -128,7 +130,9 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
       : theme.fg("muted", `timeout ${call.timeout}s`);
   const timed = (text: string) => [text, timeout].filter(Boolean).join("  ");
 
-  if (call.state === "failed") return timed(theme.fg("error", "× failed"));
+  if (call.state === "failed") {
+    return timed(theme.fg("error", `${icon.failed} failed`));
+  }
   if (call.state === "cancelled" || call.state === "not run") {
     return theme.fg("muted", call.state);
   }
@@ -138,7 +142,7 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
       call.state === "running" && call.startedAt !== undefined
         ? ` ${Math.max(0, Math.floor((Date.now() - call.startedAt) / 1000))}s`
         : "";
-    return timed(theme.fg("warning", `◌ ${call.state}${elapsed}`));
+    return timed(theme.fg("warning", `${icon.active} ${call.state}${elapsed}`));
   }
 
   if (call.changes) return stats(call.changes, theme);
@@ -160,24 +164,28 @@ function summary(
   const failed = calls.filter(
     (call) => call.state === "failed" && !call.checks,
   ).length;
-  if (failed) parts.push(theme.fg("error", `× ${failed} failed`));
+  if (failed) parts.push(theme.fg("error", `${icon.failed} ${failed} failed`));
   if (calls.some((call) => call.checks && call.state === "failed")) {
-    parts.push(theme.fg("error", "× checks failed"));
+    parts.push(theme.fg("error", `${icon.failed} checks failed`));
   }
 
   if (scope !== "open") {
     const nested = calls.reduce((n, call) => n + (call.nestedFailures ?? 0), 0);
-    if (nested) parts.push(theme.fg("error", `× ${nested} nested failed`));
+    if (nested) {
+      parts.push(theme.fg("error", `${icon.failed} ${nested} nested failed`));
+    }
     if (scope === "work") return parts;
 
     if (calls.some((call) => call.checks && call.state === "done")) {
-      parts.push(theme.fg("muted", "✓ checks"));
+      parts.push(theme.fg("muted", `${icon.success} checks`));
     }
 
     const active = calls.filter(
       (call) => call.state === "running" || call.state === "queued",
     ).length;
-    if (active) parts.push(theme.fg("warning", `◌ ${active} active`));
+    if (active) {
+      parts.push(theme.fg("warning", `${icon.active} ${active} active`));
+    }
 
     const cancelled = calls.filter((call) => call.state === "cancelled").length;
     if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
@@ -249,7 +257,10 @@ export class ActivityState {
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
 
-  constructor(previews: ImagePreviews) {
+  icons: Icons;
+
+  constructor(previews: ImagePreviews, icons = ICONS.unicode) {
+    this.icons = icons;
     this.previews = previews;
   }
 
@@ -270,9 +281,9 @@ type ResultArea = {
 
 // ─── Call rows ───
 
-function marker(call: Call, icon: string) {
+function marker(call: Call, symbol: string) {
   if (call.checks) return "  ";
-  return icon ? icon + " " : "";
+  return symbol ? symbol + " " : "";
 }
 
 function pathRows(source: string, width: number) {
@@ -343,7 +354,7 @@ function callRow(
   expanded: boolean,
 ) {
   const {card, verb, label = verb} = call;
-  const {icon, fg} = TOOLS[verb];
+  const {icon: symbol, fg} = TOOLS[verb];
   const space =
     buttonWidth(body.actions, call.openPath) ||
     (expanded && "view" in call ? 5 : 0);
@@ -354,6 +365,7 @@ function callRow(
   // can change even when a card keeps its identity, so the current renderer
   // supplies them every time.
   const inputs = [
+    state.icons,
     width,
     indent,
     labelWidth,
@@ -377,7 +389,7 @@ function callRow(
 
   const end = truncateToWidth(right, Math.max(0, width - indent - 9));
   const left = Math.max(0, width - 3 - visibleWidth(end));
-  const glyph = left - indent >= 18 ? marker(call, icon) : "";
+  const glyph = left - indent >= 18 ? marker(call, symbol) : "";
   // Mixing indexed colors would replace the user's terminal palette with RGB.
   const verbLabel = theme.fg(
     fg,
@@ -403,7 +415,7 @@ function callRow(
     raw === target || (call.nested && call.verb === "Tool") ? undefined : raw;
   const expandable = hasBody || !!full;
 
-  const caret = expanded ? "▾ " : "▸ ";
+  const caret = (expanded ? state.icons.expanded : state.icons.collapsed) + " ";
   const prefix =
     " " + (expandable ? theme.fg("muted", caret) : "  ") + verbLabel;
   const subtitle = preview(call, expanded, raw, target);
@@ -510,7 +522,7 @@ export function paintHover(
     if (!line) return;
 
     const row = sliceByColumn(line, left, room, true);
-    if (stripTerminalSequences(row).trimStart().startsWith("▎")) return;
+    if (stripTerminalSequences(row).trimStart().startsWith(icon.focus)) return;
 
     const tinted = fill(theme, row.replaceAll(expandedAnsi, ""), room, bg);
     screen[y] = compositeTuiLine(line, tinted, left, room, width);
@@ -607,7 +619,7 @@ export function activity(
     const text = truncateToWidth(row, room);
 
     if (focused) {
-      const bar = theme.fg("accent", "▎");
+      const bar = theme.fg("accent", icon.focus);
       return margin + theme.bg("selectedBg", bar + pad(text, room).slice(1));
     }
     if (!tinted) return margin + text;
@@ -643,7 +655,10 @@ export function activity(
       title += theme.fg("muted", suffix);
     }
 
-    const arrow = theme.fg("muted", open ? "▾ " : "▸ ");
+    const arrow = theme.fg(
+      "muted",
+      (open ? state.icons.expanded : state.icons.collapsed) + " ",
+    );
     layout.heading = {row: lines.length, marker: base};
     spans.push({
       owner: card,

@@ -15,6 +15,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Control} from "./controls.js";
+import {ICONS, type Icons} from "./icons.js";
 import {ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
@@ -140,19 +141,26 @@ export function toolActions(
 
 // ─── Buttons ───
 
-function button({label}: CopyAction) {
-  if (label === "script") return " <> ";
-  if (label === "command") return " >_ ";
-  return " ⧉ ";
+function button({label}: Action, icons: Icons) {
+  const key =
+    label === "script" || label === "command" || label === "open"
+      ? label
+      : "copy";
+  return ` ${icons[key]} `;
 }
 
-const OPEN_BUTTON = " ↗ ";
 type Action = CopyAction | {label: "open"; text: string};
 
 export function buttonWidth(actions: CopyAction[], openPath?: string) {
+  // Reserve the larger style so switching icons never reflows a cached header.
   const width = actions.reduce(
-    (size, action) => size + button(action).length,
-    openPath ? OPEN_BUTTON.length : 0,
+    (size, action) =>
+      size +
+      Math.max(
+        visibleWidth(button(action, ICONS.unicode)),
+        visibleWidth(button(action, ICONS.nerd)),
+      ),
+    openPath ? 3 : 0,
   );
   return width ? width + 1 : 0;
 }
@@ -165,8 +173,8 @@ export function callButtons(
   if (copies.length > 0 || openPath) return {copies, end, openPath};
 }
 
-function urlButton(number: number) {
-  return ` ⧉ ${number} `;
+function urlButton(icons: Icons, number: number) {
+  return ` ${icons.copy} ${number} `;
 }
 
 /**
@@ -176,6 +184,7 @@ function urlButton(number: number) {
  * Tab advances.
  */
 function fit(
+  icons: Icons,
   slot: CopyAction[],
   end: number,
   selected: CopyAction | undefined,
@@ -187,18 +196,21 @@ function fit(
 
   const controls: {action: Action; label: string}[] = [];
   if (openPath) {
-    controls.push({
-      action: {label: "open", text: openPath},
-      label: OPEN_BUTTON,
-    });
+    const action: Action = {label: "open", text: openPath};
+    controls.push({action, label: button(action, icons)});
   }
-  for (const action of fixed) controls.push({action, label: button(action)});
+  for (const action of fixed) {
+    controls.push({action, label: button(action, icons)});
+  }
   if (urls.length < 2) return controls;
 
-  const room = controls.reduce((n, {label}) => n - label.length - 1, end);
+  const room = controls.reduce(
+    (n, {label}) => n - visibleWidth(label) - 1,
+    end,
+  );
   const count = Math.max(
     0,
-    Math.floor(room / (urlButton(urls.length).length + 1)),
+    Math.floor(room / (visibleWidth(urlButton(icons, urls.length)) + 1)),
   );
   const index = selected ? urls.indexOf(selected) : -1;
   const start = Math.max(0, index - count + 1);
@@ -206,7 +218,7 @@ function fit(
   for (const [i, action] of urls.slice(start, start + count).entries()) {
     controls.push({
       action,
-      label: urlButton(start + i + 1),
+      label: urlButton(icons, start + i + 1),
     });
   }
 
@@ -240,7 +252,11 @@ function target(stops: Stop[], row: number) {
   if (stop.kind !== "call" || row === stop.row) return stop;
 }
 
-export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
+export function buttonControls(
+  tui: TuiAltScreen,
+  view: ScrollView,
+  state: {icons: Icons},
+) {
   let pointer: Point | undefined;
   let hits: Hit[] = [];
   let paintedTop = 0;
@@ -310,10 +326,10 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       slot: CopyAction[],
       right: number,
     ) {
-      const controls = fit(slot, right, actions[choice], openPath);
+      const controls = fit(state.icons, slot, right, actions[choice], openPath);
       const gap = stop.kind === "call" ? 0 : 1;
       const size = controls.reduce(
-        (n, {label}) => n + label.length + gap,
+        (n, {label}) => n + visibleWidth(label) + gap,
         -gap,
       );
 
@@ -334,7 +350,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       }
 
       for (const {action, label} of controls) {
-        const hit = {stop, action, x, y, width: label.length};
+        const hit = {stop, action, x, y, width: visibleWidth(label)};
         const hot = pointer
           ? contains(hit, pointer)
           : actions[choice] === action;
@@ -352,11 +368,11 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
           screen[y] ?? "",
           text,
           x,
-          label.length,
+          hit.width,
           width,
         );
         hits.push(hit);
-        x += label.length + gap;
+        x += hit.width + gap;
       }
 
       return true;
@@ -402,7 +418,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       view.viewportHeight - 1,
       focus.lastRow - view.scrollTop,
     );
-    const bar = theme.fg("accent", "▎");
+    const bar = theme.fg("accent", state.icons.focus);
 
     for (let y = Math.max(0, row); y <= bottom; y++) {
       const line = screen[y];
@@ -427,7 +443,7 @@ export function buttonControls(tui: TuiAltScreen, view: ScrollView) {
       if (
         line &&
         stripTerminalSequences(sliceByColumn(line, hit.x, hit.width)) ===
-          OPEN_BUTTON
+          button(hit.action, state.icons)
       ) {
         return {path: hit.action.text};
       }

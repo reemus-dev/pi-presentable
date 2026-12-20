@@ -19,6 +19,8 @@ export type Span = {
   source?: string;
   markdown?: string;
   gutters?: number[];
+  underline?: boolean;
+  headingLabel?: {left: number; text: string};
   inline?: {start: number; end: number; raw: string}[];
   nested?: {
     at: number;
@@ -428,7 +430,8 @@ export function selectedText(
     if (top + span.at > last) break;
 
     plainUntil(span.at);
-    const block = blockPieces(span, rows.slice(span.at, end), (i) => {
+    const contentEnd = span.underline ? end - 1 : end;
+    const block = blockPieces(span, rows.slice(span.at, contentEnd), (i) => {
       const y = span.at + i;
       if (top + y < first || top + y > last) return;
       return columns(rows[y] ?? "", top + y);

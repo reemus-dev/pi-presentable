@@ -6,6 +6,21 @@
 as a command argument. Default to `conversation`. Choose `native` to restore
 Pi's transcript.
 
+## Icon preferences
+
+Keep Unicode as the default. `/presentable-icons` previews both styles because
+terminal and font names cannot establish glyph coverage or spacing. Keep the
+catalog in `src/icons.ts` and spacing in the renderer. Keep request and reply
+markers simple in the transcript. Reserve participant pictograms for the
+scrollbar and its previews, where readers lack the surrounding conversation.
+Keep inline heading markers, dense tool labels and continuous guides in Unicode.
+Measure heading decorations in terminal cells, not UTF-16 units.
+
+Save only explicit choices. `/presentable-icons project` creates a project
+override. The plain command edits that override if present, otherwise the global
+preference. Merge project keys over global keys at the top level. Remove the
+literal `"icons.style"` key from `.pi/pi-presentable.json` to inherit again.
+
 ## Mounting and disposal
 
 `src/index.ts` registers the extension. Use a named widget for TUI access and

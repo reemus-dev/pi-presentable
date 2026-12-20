@@ -46,9 +46,9 @@ export function foldGuides(view: ScrollView, state: ActivityState) {
       top = view.scrollTop;
 
       const fg = surfaces(theme).guide;
-      const solid = theme.style("│", {fg});
-      const dashed = theme.style("┊", {fg});
-      const bright = theme.fg("accent", "│");
+      const solid = theme.style(state.icons.guide, {fg});
+      const dashed = theme.style(state.icons.nestedGuide, {fg});
+      const bright = theme.fg("accent", state.icons.guide);
       const hover =
         state.hover?.kind === "guide" ? state.hover.target : undefined;
 
