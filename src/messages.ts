@@ -34,7 +34,6 @@ export type Prose = {
 export type MessageLayout = {
   marker?: number;
   links?: Map<number, string>;
-  end: number;
   markdown?: string;
   local: CopyAction[];
   spans: Span[];
@@ -781,9 +780,14 @@ function labelledBlock(markdown: string, links: Block[]) {
  * The first part's copy offsets are relative to its first content row.
  * Continuations start directly below the previous part.
  */
-function placement({first, role}: Prose, at: number, spans: Span[]) {
+function placement(
+  {first, role}: Prose,
+  at: number,
+  spans: Span[],
+  end: number,
+) {
   const offset = first ? at - (spans[0]?.at ?? at) : at;
-  return {offset, paddingAbove: at > 0 || (first && role !== "progress")};
+  return {offset, end, paddingAbove: at > 0 || (first && role !== "progress")};
 }
 
 function proseCopy(
@@ -903,7 +907,6 @@ function layout(
   });
 
   const blocks = sources(block, parsed, meta);
-  meta.end = progress ? width - 2 : Math.floor((width + prose) / 2);
 
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
@@ -966,14 +969,16 @@ function layout(
     // the extra space moves its left edge, and all its rows move together.
     const size =
       token.type === "table" || token.type === "code"
-        ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), prose)
+        ? rows.reduce((max, row) => Math.max(max, visibleWidth(row)), 0)
         : prose;
-    const left = progress ? PROGRESS_INDENT + inset : readingInset(width, size);
+    const left = progress
+      ? PROGRESS_INDENT + inset
+      : readingInset(width, Math.max(prose, size));
 
     const padding = Number(token.type === "code");
     const at = lines.length + padding;
     const {code, markdown, nested} = blocks.get(token) ?? {};
-    const position = placement(block, at, meta.spans);
+    const position = placement(block, at, meta.spans, left + size);
     if (code) meta.local.push({label: "code", text: code, ...position});
 
     const commands = nestedCode(
@@ -987,6 +992,7 @@ function layout(
       meta.local.push({
         label: "code",
         text: command.source,
+        end: position.end,
         offset: position.offset + command.at,
       });
     }

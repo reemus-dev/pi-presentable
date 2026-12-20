@@ -34,7 +34,7 @@ function skillBody(
 ) {
   // Only the visible selection spans go back to the transcript. The skill's
   // instructions get no whole-message copy action.
-  const meta = {end: 0, local: [], spans: new Array<Span>()};
+  const meta = {local: [], spans: new Array<Span>()};
 
   const rows = message(
     {

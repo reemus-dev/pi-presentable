@@ -17,7 +17,7 @@ import {
 import type {Control} from "./controls.js";
 import {keyHint} from "./hints.js";
 import {ICONS, type Icons} from "./icons.js";
-import {isTurn, ownerAt, panelPadding, type Stop} from "./stops.js";
+import {isTurn, ownerAt, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
 // ─── Copy actions ───
@@ -38,6 +38,8 @@ export type CopyAction = {
   text: string;
   /** Content row relative to the inspection stop. */
   offset?: number;
+  /** Exclusive right edge of the rendered Markdown block. */
+  end?: number;
   paddingAbove?: boolean;
 };
 
@@ -45,7 +47,7 @@ export type ButtonArea = {
   copies: CopyAction[];
   openPath?: string;
   message?: CopyAction;
-  end: number;
+  headerEnd?: number;
 };
 
 const Details = Compile(
@@ -171,7 +173,7 @@ export function callButtons(
   end: number,
   openPath?: string,
 ) {
-  if (copies.length > 0 || openPath) return {copies, end, openPath};
+  if (copies.length > 0 || openPath) return {copies, headerEnd: end, openPath};
 }
 
 function urlButton(icons: Icons, number: number) {
@@ -319,7 +321,7 @@ export function buttonControls(
     choice: number,
   ) {
     if (!stop.buttons) return;
-    const {copies: actions, end, openPath} = stop.buttons;
+    const {copies: actions, headerEnd, openPath} = stop.buttons;
 
     function paintRow(
       y: number,
@@ -383,7 +385,7 @@ export function buttonControls(
     let message = stop.buttons.message;
 
     const row = stop.row - view.scrollTop;
-    const top = row - panelPadding(stop);
+    const top = row - (stop.above ?? 0);
     const last = stop.lastRow - view.scrollTop;
     const bottom =
       stop.kind === "call" ? row : Math.min(view.viewportHeight - 1, last);
@@ -398,7 +400,8 @@ export function buttonControls(
 
       const slot = slots.get(y);
       if (slot) {
-        paintRow(y, line, slot, end);
+        const end = headerEnd ?? slot[0]?.end;
+        if (end !== undefined) paintRow(y, line, slot, end);
         continue;
       }
 

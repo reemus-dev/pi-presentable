@@ -90,7 +90,7 @@ function messageStops(stops: Stop[]) {
         row: top + above,
         above,
         lastRow,
-        buttons: {copies: [...meta.local], end: meta.end},
+        buttons: {copies: [...meta.local]},
       };
       stops.push(stop);
       markdown = block.first ? meta.markdown : undefined;
@@ -432,7 +432,7 @@ export function renderChat(
     if ("component" in group) {
       const {component} = group;
       if (component instanceof SkillInvocationMessageComponent) {
-        const meta: MessageLayout = {end: 0, local: [], spans: []};
+        const meta: MessageLayout = {local: [], spans: []};
         messages.set(index, meta);
         return requestPanel(
           group,
@@ -455,7 +455,7 @@ export function renderChat(
         focus?.kind === "message" &&
         focus.card === block.owner &&
         focus.part === block.part;
-      const meta: MessageLayout = {end: 0, local: [], spans: []};
+      const meta: MessageLayout = {local: [], spans: []};
       messages.set(index, meta);
 
       return requestPanel(
