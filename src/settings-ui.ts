@@ -119,7 +119,7 @@ function footer(
   }
 
   const wide = width >= 75;
-  const escape = theme.fg("muted", "Esc");
+  const escape = theme.fg("accent", "Esc");
   if (editing) {
     return align(
       hint(width < 37 ? "↵" : "Enter", "confirm"),
@@ -129,7 +129,7 @@ function footer(
   const toggle =
     selected === "icons.style" || selected === "tools.groups.defaultState";
   const short = toggle ? hint("←→", "switch") : hint("↵", "edit");
-  if (width < 37) return align(short, theme.fg("muted", "Tab  R  Esc"));
+  if (width < 37) return align(short, theme.fg("accent", "Tab  R  Esc"));
 
   const gap = width >= 79 ? "   " : "  ";
   const reset = hint("R", scope === "global" ? "reset" : "inherit");
@@ -280,29 +280,39 @@ export function settingsPanel(
     return lines;
   }
 
-  const dim = (text: string) => theme.fg("dim", text);
-  const accent = (text: string) => theme.fg("accent", text);
+  const muted = (text: string) => theme.fg("muted", text);
+  const border = (text: string) => theme.fg("border", text);
+  const divider = (text: string) => theme.fg("borderMuted", text);
 
-  function header(width: number, row: number) {
+  const accent = (text: string) => theme.fg("accent", theme.bold(text));
+
+  function header(columns: number) {
     const tabs =
-      (scope === "global" ? accent("Global") : dim("Global")) +
-      "   " +
-      (scope === "project" ? accent("Project") : dim("Project"));
-    const space = width - visibleWidth(tabs);
-    const start = space >= 12 ? space : 0;
-    targets.set(row, (x) => {
+      (scope === "global" ? accent("Global") : muted("Global")) +
+      divider(" │ ") +
+      (scope === "project" ? accent("Project") : muted("Project"));
+    const start = Math.max(0, width - visibleWidth(tabs));
+    targets.set(0, (x) => {
       const offset = x - start;
       if (offset < 0 || offset >= 16 || (offset >= 6 && offset < 9)) return;
       const target = offset < 6 ? "global" : "project";
       if (target !== scope) switchScope();
     });
-    if (start === 0) return tabs;
-    return theme.bold("Presentable") + " ".repeat(start - 11) + tabs;
+    const title = start >= 15 ? accent("Presentable") + " " : "";
+    const gap = Math.max(0, start - visibleWidth(title) - 1);
+    const end = columns - left - width;
+    return (
+      border("─".repeat(Math.max(0, left - 1)) + (left ? " " : "")) +
+      title +
+      border("─".repeat(gap) + (start ? " " : "")) +
+      tabs +
+      border(" " + "─".repeat(Math.max(0, end - 1)))
+    );
   }
 
   function setting(key: Key, width: number, row: number) {
     const active = key === selected;
-    const label = (active ? "❯ " : "  ") + LABELS[key];
+    const label = (active ? theme.fg("accent", "› ") : "  ") + LABELS[key];
     const valueLeft = Math.max(
       3,
       Math.min(29, Math.max(18, width - 23), width - 11),
@@ -312,12 +322,12 @@ export function settingsPanel(
       scope === "project" && current.overrides[key] === undefined;
     const tag =
       inherited && width - valueLeft >= value.length + 10
-        ? dim("inherited")
+        ? muted("inherited")
         : "";
     const padded = tag
       ? value.padEnd(Math.min(14, width - valueLeft - 9))
       : value;
-    let field = (active ? accent(padded) : theme.fg("muted", padded)) + tag;
+    let field = (active ? padded : muted(padded)) + tag;
     if (active && input) {
       field = input.render(Math.max(1, width - valueLeft))[0] ?? "";
     }
@@ -327,11 +337,10 @@ export function settingsPanel(
       if (x >= valueLeft) edit();
     });
     const title = truncateToWidth(label, valueLeft - 1);
-    return (
-      (active ? accent(title) : title) +
-      " ".repeat(valueLeft - visibleWidth(title)) +
-      field
-    );
+    const line = title + " ".repeat(valueLeft - visibleWidth(title)) + field;
+    if (!active) return line;
+    const padding = " ".repeat(Math.max(0, width - visibleWidth(line)));
+    return theme.bg("selectedBg", line + padding);
   }
 
   let left = 0;
@@ -386,10 +395,8 @@ export function settingsPanel(
       const split = width >= 76 && height >= 28;
       const grouped = split || height >= 32;
       const listWidth = split ? Math.max(38, Math.floor(width / 2) - 1) : width;
-      const line = dim("─".repeat(columns));
-      const rows: string[] = [];
-      if (grouped) rows.push(line);
-      rows.push(header(width, rows.length));
+      const line = divider("─".repeat(columns));
+      const rows = [header(columns)];
       const first = Math.min(
         2,
         Math.max(0, SETTING_KEYS.indexOf(selected) - 1),
@@ -405,8 +412,8 @@ export function settingsPanel(
         rows.push(setting(key, listWidth, rows.length));
       }
       if (split) {
-        const divider = dim(" │  ");
-        const right = listWidth + visibleWidth(divider);
+        const separator = divider(" │  ");
+        const right = listWidth + visibleWidth(separator);
         const details = context(
           columns,
           width - right,
@@ -418,7 +425,7 @@ export function settingsPanel(
           rows[row] =
             label +
             " ".repeat(listWidth - visibleWidth(label)) +
-            divider +
+            separator +
             detail;
         }
         rows.push("");
@@ -430,11 +437,15 @@ export function settingsPanel(
         rows.push(...context(columns, width, area));
         if (grouped) rows.push("");
       }
-      rows.push(footer(theme, width, selected, scope, !!input));
       if (grouped) rows.push(line);
-      return rows.map((row) =>
-        row === line ? row : " ".repeat(left) + truncateToWidth(row, width),
+      rows.push(footer(theme, width, selected, scope, !!input));
+      const output = rows.map((row, index) =>
+        index === 0 || row === line
+          ? truncateToWidth(row, columns)
+          : " ".repeat(left) + truncateToWidth(row, width),
       );
+      if (grouped) output.push(border("─".repeat(columns)));
+      return output;
     },
   };
 }
