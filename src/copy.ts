@@ -32,7 +32,7 @@ export type CopyAction = {
     | "patch"
     | "content"
     | "Markdown"
-    | "quoted Markdown"
+    | "quote contents"
     | "URL"
     | "code";
   text: string;

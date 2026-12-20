@@ -240,7 +240,16 @@ function covered(
 
 // ─── Copied text ───
 
-type Piece = {text: string; before?: string; code?: string; sourceAt?: number};
+export function quoteContents(markdown: string) {
+  return markdown.replaceAll(/^ {0,3}>[ \t]?/gmu, "");
+}
+
+type Piece = {
+  text: string;
+  before?: string;
+  standalone?: string;
+  sourceAt?: number;
+};
 
 function joinPieces(parts: Piece[]) {
   return parts
@@ -267,7 +276,10 @@ function blockPieces(
 
   if (span.kind === "code") return codePieces(rows, matched && span, columns);
   if (span.markdown && covered(rows, table, false, columns)) {
-    return [{text: span.markdown}];
+    const text = span.markdown;
+    return span.kind === "blockquote"
+      ? [{text, standalone: quoteContents(text)}]
+      : [{text}];
   }
 
   const parts = fragments(span, rows, visible, table, columns);
@@ -387,7 +399,10 @@ function codePieces(
     covered(rows, false, true, columns)
   ) {
     return [
-      {text: verified.markdown, code: verified.source.replace(/\n+$/u, "")},
+      {
+        text: verified.markdown,
+        standalone: verified.source.replace(/\n+$/u, ""),
+      },
     ];
   }
 
@@ -448,6 +463,6 @@ export function selectedText(
   // Pi distinguishes an empty selection from no selection. Returning undefined
   // here would make Ctrl+X copy the last assistant message instead.
   if (start < 0) return "";
-  if (start === finish) return parts[start]?.code ?? parts[start]?.text;
+  if (start === finish) return parts[start]?.standalone ?? parts[start]?.text;
   return joinPieces(parts.slice(start, finish + 1));
 }

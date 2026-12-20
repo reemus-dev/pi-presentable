@@ -7,15 +7,15 @@ copy-on-select preference.
 
 ## Drag selection
 
-| Selection                               | Payload                                                                                                                         |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Fragment of prose or code               | Visible text in reading order without decoration, gutter numbers, guides or soft wraps. Preserve real newlines and indentation. |
-| Inline code                             | Keep backticks around every complete span, even when selected alone. Copy partial spans without backticks.                      |
-| Block quote                             | Plain text without quote bars. Keep paragraph breaks.                                                                           |
-| Link                                    | Copy the label, not the Markdown link. In terminals that print the URL, readers can select it directly.                         |
-| Whole list, heading, paragraph or table | Preserve block Markdown, except for links.                                                                                      |
-| Code block contents alone               | Plain code without fences so a command can go straight into a terminal.                                                         |
-| Entire code block plus other content    | Include fences and the language tag. Blank padding alone does not count.                                                        |
+| Selection                                     | Payload                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Fragment of prose or code                     | Visible text in reading order without decoration, gutter numbers, guides or soft wraps. Preserve real newlines and indentation. |
+| Inline code                                   | Keep backticks around every complete span, even when selected alone. Copy partial spans without backticks.                      |
+| Block quote alone                             | Keep inner Markdown without the outer `>` markers. Copy fragments without quote bars.                                           |
+| Link                                          | Copy the label, not the Markdown link. In terminals that print the URL, readers can select it directly.                         |
+| Whole list, heading, paragraph or table       | Preserve block Markdown, except for links.                                                                                      |
+| Code block contents alone                     | Plain code without fences so a command can go straight into a terminal.                                                         |
+| Entire code block or quote plus other content | Include fences and the language tag or the outer `>` markers. Blank padding alone does not count.                               |
 
 Exclude folded content, hidden instructions and unrelated source. Cancel stale
 selections when reflow changes the selected cells. Prefer the visible fragment
@@ -30,7 +30,7 @@ partial reads as excerpts.
 | Content               | Copy source                                                      |
 | --------------------- | ---------------------------------------------------------------- |
 | Message               | Complete, safe Markdown after Pi's transformations.              |
-| Block quote           | Quoted Markdown, including the `>` markers.                      |
+| Block quote           | Inner Markdown without the outer `>` markers.                    |
 | Link                  | Destination URL. Preview it on the editor border before copying. |
 | Code block            | Code without fences.                                             |
 | Bash                  | Original command and output as separate actions.                 |

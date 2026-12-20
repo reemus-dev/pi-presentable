@@ -15,7 +15,7 @@ import {
 import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
 import type {Icons} from "./icons.js";
-import type {Span} from "./selection.js";
+import {quoteContents, type Span} from "./selection.js";
 import type {Preferences} from "./settings.js";
 import {fill, surfaces} from "./surfaces.js";
 
@@ -792,18 +792,14 @@ function proseCopy(
   rows: string[],
   source: string | undefined,
   render: (token: Block) => {source?: string},
-  {local, markdown: whole}: MessageLayout,
+  {local}: MessageLayout,
   position: ReturnType<typeof placement>,
 ): Pick<Span, "markdown" | "inline"> {
   if (!markdown || token.type === "code") return {markdown};
 
-  const quote = token.type === "blockquote";
-  if (quote && whole !== markdown) {
-    local.push({
-      label: "quoted Markdown",
-      text: markdown,
-      ...position,
-    });
+  if (token.type === "blockquote") {
+    const text = quoteContents(markdown);
+    if (text.trim()) local.push({label: "quote contents", text, ...position});
   }
 
   const links: Block[] = [];
@@ -836,7 +832,7 @@ function proseCopy(
   }
 
   return {
-    markdown: quote ? undefined : labelledBlock(markdown, links),
+    markdown: labelledBlock(markdown, links),
     inline: inlineCode(token, source, render),
   };
 }
