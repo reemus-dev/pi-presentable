@@ -17,7 +17,7 @@ import {
 import type {Control} from "./controls.js";
 import {keyHint} from "./hints.js";
 import {ICONS, type Icons} from "./icons.js";
-import {ownerAt, panelPadding, type Stop} from "./stops.js";
+import {isTurn, ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
 
 // ─── Copy actions ───
@@ -383,13 +383,16 @@ export function buttonControls(
     let message = stop.buttons.message;
 
     const row = stop.row - view.scrollTop;
+    const top = row - panelPadding(stop);
+    const last = stop.lastRow - view.scrollTop;
     const bottom =
-      stop.kind === "call"
-        ? row
-        : Math.min(view.viewportHeight - 1, stop.lastRow - view.scrollTop);
-    const padding = panelPadding(stop);
+      stop.kind === "call" ? row : Math.min(view.viewportHeight - 1, last);
+    const preferBottom =
+      isTurn(stop) && last === bottom && last - top + 1 > view.viewportHeight;
 
-    for (let y = Math.max(0, row - padding); y <= bottom; y++) {
+    const first = Math.max(0, top);
+    for (let offset = 0; offset <= bottom - first; offset++) {
+      const y = preferBottom ? bottom - offset : first + offset;
       const line = screen[y];
       if (line === undefined) continue;
 
