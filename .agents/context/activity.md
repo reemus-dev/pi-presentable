@@ -24,9 +24,9 @@ checks and nested failures. Prefer failures over counts when space is tight.
 Leave filenames, line counts, timing and successful checks with their calls.
 
 Single calls need no group heading. For multiple calls, omit the group heading
-only when Work contains a single run of calls and its attached checks, and the
-reader has never used that group's fold. Keep the heading when Work also
-contains progress or thinking.
+only when Work contains a single run of calls and its attached checks, groups
+start expanded and the reader has never used that group's fold. Keep the heading
+when Work also contains progress or thinking.
 
 Keep folds in memory only. Reopening Work restores its child folds.
 
@@ -53,9 +53,11 @@ native cards and other intervening content end a group. Keep
 arrive and update them in place, even if parallel calls finish out of order.
 
 Keep progress as selectable prose, separate from tool headings. Show single
-calls alone and infer a factual heading for multiple calls. Open groups one
-level by default, with each result closed. Keep failures, cancellations and
-running work visible even when the reader folds the group.
+calls alone and infer a factual heading for multiple calls.
+`tools.groups.defaultState` starts groups expanded by default, with each result
+closed. Apply changes only to untouched groups. Keep failures, cancellations and
+running work visible even when folded. Temporarily reveal pending calls during
+native prompts without changing the reader's fold choices.
 
 ## Composing renderers
 

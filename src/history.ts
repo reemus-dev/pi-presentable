@@ -181,14 +181,13 @@ function foldExchange(
       if (!standalone(child)) child.parent = work;
     }
 
-    // Work already describes a lone run, so drop the group heading unless the
-    // reader has used it.
+    // Only an untouched, open-by-default run can share Work's heading.
     const run = children.find((child) => "calls" in child);
     const first = run?.calls[0];
     if (
       run &&
       first &&
-      !folds.hasGroupChoice(first.card) &&
+      folds.canFlattenGroup(first.card) &&
       children.every(
         (child) =>
           child === run ||

@@ -12,10 +12,11 @@ one chronological transcript with one scroll position.
 
 ## Reading width
 
-Center the reading column, not each line. Wrap requests and replies at 88
-columns or sooner. Align headings, lists, tables and code to the same left edge.
-When a table or code block needs more space, center that block independently so
-it grows into both margins. Preserve indentation.
+Center the reading column, not each line. `reading.width` limits requests and
+replies to 88 columns by default. `full` removes the limit, not the gutters. Use
+the same column for skills and request images. Align headings, lists, tables and
+code to the same left edge. When a table or code block needs more space, center
+that block independently so it grows into both margins. Preserve indentation.
 
 When the provider gives no phase, start streaming prose in the reading column. A
 later tool call can establish that it was progress. Keep a long answer in place

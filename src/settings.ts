@@ -4,20 +4,86 @@ import {getAgentDir} from "@earendil-works/pi-coding-agent";
 import type {IconStyle} from "./icons.js";
 
 const FILE = "pi-presentable.json";
-const KEY = "icons.style";
+const COMPACT = "images.compact.rows";
+const EXPANDED = "images.expanded.rows";
+export const LIMITS = {
+  "reading.width": {min: 20, max: 1000},
+  [COMPACT]: {min: 0, max: 100},
+  [EXPANDED]: {min: 1, max: 100},
+} as const;
 
-type Scope = "global" | "project";
-type Settings = {[KEY]?: IconStyle};
+export type Scope = "global" | "project";
+export type Preferences = {
+  "icons.style": IconStyle;
+  "reading.width": number | "full";
+  "tools.groups.defaultState": "expanded" | "collapsed";
+  [COMPACT]: number;
+  [EXPANDED]: number;
+};
+export type Key = keyof Preferences;
 
-function environmentKey(key: keyof Settings) {
-  return `PI_PRESENTABLE_${key.toUpperCase().replaceAll(".", "_")}`;
+export const DEFAULTS: Preferences = {
+  "icons.style": "unicode",
+  "reading.width": 88,
+  "tools.groups.defaultState": "expanded",
+  [COMPACT]: 3,
+  [EXPANDED]: 8,
+};
+export const SETTING_KEYS = Object.keys(DEFAULTS).filter((key): key is Key =>
+  Object.hasOwn(DEFAULTS, key),
+);
+
+function environmentKey(key: Key) {
+  const name = key.replaceAll(".", "_").replaceAll(/[A-Z]/gu, "_$&");
+  return `PI_PRESENTABLE_${name.toUpperCase()}`;
 }
 
-function isIconStyle(value: unknown): value is IconStyle {
-  return value === "unicode" || value === "nerd";
+function integer(key: keyof typeof LIMITS, value: unknown) {
+  const {min, max} = LIMITS[key];
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= min &&
+    value <= max
+  ) {
+    return value;
+  }
+  const alternative = key === "reading.width" ? " or “full”" : "";
+  throw new RangeError(
+    `Enter a whole number from ${min} to ${max}${alternative}.`,
+  );
 }
 
-function read(path: string): Settings {
+function parse(target: Partial<Preferences>, key: Key, value: unknown) {
+  switch (key) {
+    case "icons.style":
+      if (value !== "unicode" && value !== "nerd") {
+        throw new TypeError(`${key} must be "unicode" or "nerd"`);
+      }
+      target[key] = value;
+      break;
+    case "tools.groups.defaultState":
+      if (value !== "expanded" && value !== "collapsed") {
+        throw new TypeError(`${key} must be "expanded" or "collapsed"`);
+      }
+      target[key] = value;
+      break;
+    case "reading.width":
+      target[key] = value === "full" ? value : integer(key, value);
+      break;
+    case COMPACT:
+    case EXPANDED:
+      target[key] = integer(key, value);
+      break;
+  }
+}
+
+function input(value: string) {
+  const text = value.trim();
+  return /^\d+$/u.test(text) ? Number(text) : text;
+}
+
+function read(path: string): Record<string, unknown> {
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(path, "utf8"));
@@ -31,55 +97,138 @@ function read(path: string): Settings {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("Expected a JSON object");
   }
-
-  if (!(KEY in value)) return value;
-
-  const style = value[KEY];
-  if (!isIconStyle(style)) {
-    throw new TypeError(`Expected "unicode" or "nerd" for ${KEY}`);
-  }
-
-  return {...value, [KEY]: style};
+  return {...value};
 }
 
-export function iconSettings(
-  cwd: string,
-  warn: (message: string) => void,
-): {
-  style: IconStyle;
-  scope: Scope;
-  save(style: IconStyle, scope: Scope): IconStyle;
-} {
+export function settings(cwd: string, report: (message: string) => void) {
+  const warnings = new Set<string>();
+  function warn(message: string, id = message) {
+    if (warnings.has(id)) return;
+    warnings.add(id);
+    report(message);
+  }
+
   const paths = {
     global: join(getAgentDir(), FILE),
     project: join(cwd, ".pi", FILE),
   };
 
-  function load(path: string): Settings {
+  function load(path: string, editing: boolean) {
     try {
       return read(path);
     } catch (error) {
+      if (editing) {
+        throw new Error(`Cannot read ${path}: ${String(error)}`, {
+          cause: error,
+        });
+      }
       warn(`Ignoring ${path}: ${String(error)}`);
       return {};
     }
   }
 
-  const global = load(paths.global);
-  const project = load(paths.project);
+  function layer(
+    parent: Preferences,
+    source: Record<string, unknown>,
+    path: string,
+  ) {
+    const values: Partial<Preferences> = {};
+    for (const key of SETTING_KEYS) {
+      const raw = source[key];
+      if (raw === undefined) continue;
+      try {
+        parse(values, key, raw);
+      } catch (error) {
+        warn(`Ignoring ${key} in ${path}: ${String(error)}`);
+      }
+    }
 
-  const value = process.env[environmentKey(KEY)];
-  const override = isIconStyle(value) ? value : undefined;
+    const compact = values[COMPACT] ?? parent[COMPACT];
+    const expanded = values[EXPANDED] ?? parent[EXPANDED];
+    if (compact > expanded) {
+      const message = `Expanded height (${expanded}) must be at least compact height (${compact}).`;
 
-  return {
-    style: override ?? project[KEY] ?? global[KEY] ?? "unicode",
-    scope: project[KEY] === undefined ? "global" : "project",
-    save(style, scope) {
+      // Prefer expanded if either setting could work with its inherited counterpart.
+      if (expanded < parent[COMPACT]) delete values[EXPANDED];
+      if (compact > (values[EXPANDED] ?? parent[EXPANDED])) {
+        delete values[COMPACT];
+      }
+      warn(
+        `Ignoring conflicting image rows in ${path}: ${message}`,
+        `rows:${path}`,
+      );
+    }
+    return values;
+  }
+
+  function resolve(change?: {
+    scope: Scope;
+    key: Key;
+    value: string | undefined;
+  }) {
+    function file(scope: Scope, parent: Preferences) {
       const path = paths[scope];
-      const settings = read(path);
-      settings[KEY] = style;
-      mkdirSync(dirname(path), {recursive: true});
-      writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
-      return override ?? style;
+      const target = load(path, change?.scope === scope);
+      const active = layer(parent, target, path);
+      if (change?.scope !== scope) return active;
+
+      const {key, value} = change;
+      if (value === undefined) {
+        if (!Object.hasOwn(target, key)) return active;
+        delete target[key];
+        delete active[key];
+      } else {
+        target[key] = input(value);
+        parse(active, key, target[key]);
+      }
+
+      // Validate against the active counterpart before reconsidering ignored keys.
+      const compact = active[COMPACT] ?? parent[COMPACT];
+      const expanded = active[EXPANDED] ?? parent[EXPANDED];
+      if (compact > expanded) {
+        if (key === COMPACT) {
+          throw new RangeError(
+            value === undefined
+              ? `To restore ${compact} compact rows, increase expanded height to at least ${compact} first.`
+              : `Use ${expanded} rows or fewer, or increase expanded height first.`,
+          );
+        }
+        throw new RangeError(
+          value === undefined
+            ? `To restore ${expanded} expanded rows, reduce compact height to ${expanded} or fewer first.`
+            : `Use at least ${compact} rows, or reduce compact height first.`,
+        );
+      }
+      try {
+        mkdirSync(dirname(path), {recursive: true});
+        // Write through settings symlinks. Renaming over this path would replace the link.
+        writeFileSync(path, `${JSON.stringify(target, null, 2)}\n`);
+      } catch (error) {
+        throw new Error(`Cannot save ${path}: ${String(error)}`, {
+          cause: error,
+        });
+      }
+      return layer(parent, target, path);
+    }
+
+    const global = {...DEFAULTS, ...file("global", DEFAULTS)};
+    const overrides = file("project", global);
+    const project = {...global, ...overrides};
+    const env: Record<string, unknown> = {};
+    for (const key of SETTING_KEYS) {
+      const value = process.env[environmentKey(key)];
+      if (value !== undefined) env[key] = input(value);
+    }
+    const environment = layer(project, env, "environment");
+    const effective = {...project, ...environment};
+    return {global, project, effective, overrides, environment};
+  }
+
+  const state = {
+    ...resolve(),
+    save(scope: Scope, key: Key, value: string | undefined) {
+      Object.assign(state, resolve({scope, key, value}));
     },
   };
+  return state;
 }

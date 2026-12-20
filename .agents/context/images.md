@@ -19,10 +19,12 @@ editor. Other media don't need previews.
 
 ## Layout
 
-Show one horizontal strip by default, at most **3 terminal rows** high. Expand
-in place to at most **8 terminal rows** per image. Preserve aspect ratios and
-respect Pi's width limit for each image. Use the available width inside the
-parent. Don't pad a short image to the maximum height.
+Show one horizontal strip. `images.compact.rows` limits its height (default 3).
+At zero, show only the count and keep the expansion control. Expand in place to
+at most `images.expanded.rows` per image (default 8). This limit must be at
+least the compact height. Preserve aspect ratios and respect Pi's width limit
+for each image. Use the available width inside the parent. Don't pad a short
+image to the maximum height.
 
 - **Request:** Inside the tinted panel, leave one blank row after the last text
   block. Use `⊕` to enlarge the previews and `⊖` to return to thumbnails. Align

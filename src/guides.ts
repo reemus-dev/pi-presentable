@@ -6,7 +6,6 @@ import {
   stripTerminalSequences,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type {Header} from "./folds.js";
 import type {ActivityState} from "./presentation.js";
 import type {Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
@@ -21,10 +20,11 @@ export function measureGuides(stops: Stop[]) {
   for (let i = stops.length - 1; i >= 0; i--) {
     const child = stops[i];
     const parent = child?.parent;
-    if (!child || !parent) continue;
+    // A folded group can still show pending calls during a native prompt.
+    if (!child || parent?.guideRows === undefined) continue;
 
     const bottom = Math.max(child.lastRow, child.row + (child.guideRows ?? 0));
-    parent.guideRows = Math.max(parent.guideRows ?? 0, bottom - parent.row);
+    parent.guideRows = Math.max(parent.guideRows, bottom - parent.row);
   }
 }
 
@@ -35,7 +35,7 @@ export function measureGuides(stops: Stop[]) {
  * Only the exact cells painted here answer clicks, even over a child header.
  */
 export function foldGuides(view: ScrollView, state: ActivityState) {
-  const hits = new Map<number, Header>();
+  const hits = new Map<number, Exclude<Stop, {kind: "message"}>>();
   let columns = 0;
   let top = 0;
 
@@ -112,7 +112,7 @@ export function foldGuides(view: ScrollView, state: ActivityState) {
       }
 
       const target = hits.get(event.screenY * columns + event.x);
-      if (!target) return;
+      if (!target || target.expandable === false) return;
 
       if (event.type === "move") {
         if (state.hover?.kind !== "guide" || state.hover.target !== target) {

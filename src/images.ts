@@ -12,10 +12,9 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import {imageOrientation} from "./image-orientation.js";
+import type {Preferences} from "./settings.js";
 import {ThumbnailWorker} from "./thumbnails.js";
 
-const COMPACT_ROWS = 3;
-const EXPANDED_ROWS = 8;
 const MAX_SOURCE_PIXELS = 12_000_000;
 const MAX_SOURCE_BASE64 = 16 * 1024 * 1024;
 const MAX_STRIP_BASE64 = 24 * 1024 * 1024;
@@ -120,8 +119,11 @@ function pack(
   start: number,
   room: number,
   limit: number,
+  maxRows: number,
   expanded: boolean,
 ) {
+  if (maxRows === 0) return;
+
   const cell = getCellDimensions();
   const tiles: Tile[] = [];
   let columns = 0;
@@ -144,13 +146,7 @@ function pack(
     const max = Math.min(limit, left ? room : room - reserve);
     if (max < 1) break;
 
-    const tile = fit(
-      source,
-      index,
-      cell,
-      max,
-      expanded ? EXPANDED_ROWS : COMPACT_ROWS,
-    );
+    const tile = fit(source, index, cell, max, maxRows);
     if (!tile) break;
 
     const nextColumns = left + tile.columns;
@@ -285,6 +281,7 @@ export class ImagePreviews {
     offset: number,
     expanded: boolean,
     theme: Theme,
+    preferences: Preferences,
     settings?: ImageSettings,
   ): ImageArea {
     const sources = images.map((image) => this.source(image));
@@ -295,15 +292,20 @@ export class ImagePreviews {
       offset,
       count,
       expanded,
-      resizable: true,
+      resizable: count > 0,
       strips: [],
       rows: [],
     };
 
     const limit = this.widthLimit(settings);
+    const compactRows = preferences["images.compact.rows"];
+    const expandedRows = preferences["images.expanded.rows"];
+    const maxRows = expanded ? expandedRows : compactRows;
     for (let i = 0; i < count;) {
       const strip =
-        limit > 0 ? pack(sources, i, room, limit, expanded) : undefined;
+        limit > 0
+          ? pack(sources, i, room, limit, maxRows, expanded)
+          : undefined;
       if (strip) {
         area.strips.push({...strip, offset: area.rows.length});
         for (let y = 0; y < strip.rows; y++) area.rows.push("");
@@ -322,16 +324,9 @@ export class ImagePreviews {
 
     const first = area.strips[0];
     if (first?.tiles.length === count) {
-      area.resizable = first.tiles.some((tile) => {
-        const other = fit(
-          tile.source,
-          tile.index,
-          first.cell,
-          Math.min(room, limit),
-          expanded ? COMPACT_ROWS : EXPANDED_ROWS,
-        );
-        return other?.width !== tile.width || other.height !== tile.height;
-      });
+      const otherRows = expanded ? compactRows : expandedRows;
+      const other = pack(sources, 0, room, limit, otherRows, !expanded);
+      area.resizable = other?.key !== first.key;
     }
 
     return area;

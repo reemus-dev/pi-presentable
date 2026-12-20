@@ -20,7 +20,7 @@ Respect Pi's shortcuts and allow for terminals that do not forward a key.
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Click a Work, group or call heading             | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
 | Click a guide                                   | Collapse its level even if the heading is offscreen. A drag or click beside the guide never activates it.           |
-| `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the one-level default.                                |
+| `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the configured default.                               |
 | `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                            |
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
 | `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                      |

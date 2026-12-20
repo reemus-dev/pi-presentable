@@ -15,6 +15,7 @@ import {
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import type {Control} from "./controls.js";
+import {keyHint} from "./hints.js";
 import {ICONS, type Icons} from "./icons.js";
 import {ownerAt, panelPadding, type Stop} from "./stops.js";
 import {surfaces} from "./surfaces.js";
@@ -471,7 +472,7 @@ export function buttonControls(
         clear();
       }
     },
-    hint(focus: Stop | undefined, choice: number) {
+    hint(theme: Theme, focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);
       if (!hover || hover.action.label === "open") return;
 
@@ -481,7 +482,9 @@ export function buttonControls(
       }
 
       const hint = ` Click to copy ${hover.action.label}`;
-      return keyboard ? `${hint}  C copy ${keyboard.label}` : hint;
+      return keyboard
+        ? `${hint}  ${keyHint(theme)("C", `copy ${keyboard.label}`)}`
+        : hint;
     },
   };
 }

@@ -16,6 +16,7 @@ import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
 import type {Icons} from "./icons.js";
 import type {Span} from "./selection.js";
+import type {Preferences} from "./settings.js";
 import {fill, surfaces} from "./surfaces.js";
 
 export type Prose = {
@@ -40,14 +41,10 @@ export type MessageLayout = {
 };
 
 export const PROGRESS_INDENT = 3;
-const PROSE_WIDTH = 88;
+export type ReadingWidth = Preferences["reading.width"];
 
-function proseWidth(role: Role, width: number) {
-  return role === "progress" ? width - 4 : Math.min(PROSE_WIDTH, width - 4);
-}
-
-export function readingInset(width: number, size = proseWidth("user", width)) {
-  return Math.max(2, Math.floor((width - size) / 2));
+export function readingInset(width: number, size: ReadingWidth) {
+  return size === "full" ? 2 : Math.max(2, Math.floor((width - size) / 2));
 }
 
 // ─── Pi's Markdown ───
@@ -111,6 +108,7 @@ const layouts = new WeakMap<
     block: Prose;
     icons: Icons;
     width: number;
+    prose: number;
     colors: Theme["colors"];
     lines: string[];
     meta: MessageLayout;
@@ -162,6 +160,7 @@ const streamingBlocks = new WeakMap<
     token: Block;
     icons: Icons;
     width: number;
+    prose: number;
     codeBg: Color;
     rendered: ReturnType<typeof renderBlock>;
   }
@@ -927,6 +926,7 @@ function layout(
       cached?.token === token &&
       cached.icons === icons &&
       cached.width === width &&
+      cached.prose === prose &&
       cached.codeBg === codeBg
     ) {
       return cached.rendered;
@@ -943,7 +943,14 @@ function layout(
     );
 
     if (block.streaming && nativeBlock) {
-      streamingBlocks.set(nativeBlock, {token, icons, width, codeBg, rendered});
+      streamingBlocks.set(nativeBlock, {
+        token,
+        icons,
+        width,
+        prose,
+        codeBg,
+        rendered,
+      });
     }
     return rendered;
   };
@@ -1061,6 +1068,7 @@ export function message(
   focused: boolean,
   meta: MessageLayout,
   icons: Icons,
+  readingWidth: ReadingWidth,
   inset = 0,
 ): Component {
   const {markdown, role, padding} = block;
@@ -1070,7 +1078,11 @@ export function message(
       markdown.invalidate();
     },
     render(width) {
-      const prose = proseWidth(role, width - inset);
+      const available = width - inset - 4;
+      const prose =
+        role === "progress" || readingWidth === "full"
+          ? available
+          : Math.min(readingWidth, available);
       const nativeWidth = prose + 2 * padding;
 
       if (prose < 3 || nativeWidth > width) {
@@ -1087,6 +1099,7 @@ export function message(
       const cached = layouts.get(native);
       if (
         cached?.width === width &&
+        cached.prose === prose &&
         cached.icons === icons &&
         cached.focused === focused &&
         cached.block.role === role &&
@@ -1130,6 +1143,7 @@ export function message(
         block,
         icons,
         width,
+        prose,
         colors: theme.colors,
         lines,
         focused,

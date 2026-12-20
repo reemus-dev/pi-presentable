@@ -26,10 +26,11 @@ import {
 } from "./activity.js";
 import {type ButtonArea, buttonWidth, callButtons} from "./copy.js";
 import {Folds, type Header} from "./folds.js";
-import {ICONS, type Icons} from "./icons.js";
+import {ICONS} from "./icons.js";
 import type {ImageArea, ImagePreviews} from "./images.js";
 import {validImages} from "./native.js";
 import type {Span} from "./selection.js";
+import {DEFAULTS, type Preferences} from "./settings.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
@@ -155,6 +156,10 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
   return timed(theme.fg("dim", duration(ms)));
 }
 
+function pending(call: Call) {
+  return call.state === "queued" || call.state === "running";
+}
+
 function summary(
   calls: Call[],
   scope: "work" | "open" | "closed",
@@ -180,9 +185,7 @@ function summary(
       parts.push(theme.fg("muted", `${icon.success} checks`));
     }
 
-    const active = calls.filter(
-      (call) => call.state === "running" || call.state === "queued",
-    ).length;
+    const active = calls.filter(pending).length;
     if (active) {
       parts.push(theme.fg("warning", `${icon.active} ${active} active`));
     }
@@ -219,7 +222,7 @@ function groupTotals(
 // ─── State ───
 
 export type ActivityLayout = {
-  heading?: {row: number; marker: number};
+  heading?: {row: number; marker: number; open: boolean};
   headers: Map<
     number,
     {
@@ -252,15 +255,21 @@ export class ActivityState {
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Header | {kind: "guide"; target: Header} | undefined;
   prompt = false;
-  readonly folds = new Folds();
+  readonly folds = new Folds(
+    () => this.preferences["tools.groups.defaultState"] === "expanded",
+  );
   readonly expandedHere = new WeakSet<Component>();
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
 
-  icons: Icons;
+  get icons() {
+    return ICONS[this.preferences["icons.style"]];
+  }
 
-  constructor(previews: ImagePreviews, icons = ICONS.unicode) {
-    this.icons = icons;
+  constructor(
+    previews: ImagePreviews,
+    public preferences: Preferences = DEFAULTS,
+  ) {
     this.previews = previews;
   }
 
@@ -461,7 +470,7 @@ function foldedPreview(
   theme: Theme,
 ): {input?: string; render?: Body["detail"]} {
   if (call.nested || "view" in call || call.children) return {};
-  if (call.state !== "queued" && call.state !== "running") return {};
+  if (!pending(call)) return {};
   if (prompt) return {input: full};
 
   const {tail, startedAt} = call;
@@ -601,8 +610,13 @@ export function activity(
 
   const tools = calls.filter((call) => call.verb !== "Notice");
   let group: Header | undefined;
-  if (work) group = {kind: "work", card: work};
-  else if (!flat && tools.length > 1) group = {kind: "group", card: head.card};
+  if (work) {
+    group = {kind: "work", card: work};
+  } else if (tools.length > 1) {
+    state.folds.preserveOpenResults(head.card, calls);
+    if (!flat) group = {kind: "group", card: head.card};
+  }
+
   const open = expandAll || !group || state.folds.isOpen(group);
 
   const results: ResultArea[] = [];
@@ -659,7 +673,7 @@ export function activity(
       "muted",
       (open ? state.icons.expanded : state.icons.collapsed) + " ",
     );
-    layout.heading = {row: lines.length, marker: base};
+    layout.heading = {row: lines.length, marker: base, open};
     spans.push({
       owner: card,
       at: lines.length,
@@ -707,8 +721,7 @@ export function activity(
     if (detail && detail.rows.length > 0) {
       append(detail.rows, detail.gutter, detail.source);
     } else if (render && !fullTarget && !call.images) {
-      const waiting = call.state === "queued" || call.state === "running";
-      append([theme.fg("muted", waiting ? "Waiting…" : "No output")], 0);
+      append([theme.fg("muted", pending(call) ? "Waiting…" : "No output")], 0);
     }
 
     if (lines.length > start && detail?.content) {
@@ -744,6 +757,7 @@ export function activity(
       lines.length - row,
       expanded,
       theme,
+      state.preferences,
       settings,
     );
 
@@ -893,11 +907,12 @@ export function activity(
         }
       }
 
-      if (open) {
-        const column = labelColumn(calls, width);
-        for (const call of calls) {
-          appendCall(lines, call, column, group ? base + 2 : base);
-        }
+      if (!open && !state.prompt) return lines;
+
+      const visible = open ? calls : tools.filter(pending);
+      const column = labelColumn(visible, width);
+      for (const call of visible) {
+        appendCall(lines, call, column, group ? base + 2 : base);
       }
 
       return lines;

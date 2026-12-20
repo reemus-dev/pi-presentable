@@ -15,6 +15,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {controlPress} from "./controls.js";
 import {buttonControls} from "./copy.js";
+import {keyHint} from "./hints.js";
 import {actionCount, imageChoice, imageControls} from "./image-controls.js";
 import {opener} from "./opening.js";
 import type {ActivityState} from "./presentation.js";
@@ -242,10 +243,10 @@ function borderHint(
   theme: Theme,
   width: number,
   latest: string,
-  instructions: (room: number) => string,
+  instructions: (theme: Theme, room: number) => string,
 ) {
   const room = width - visibleWidth(latest) - 6;
-  const hint = truncateToWidth(instructions(room), room, "…");
+  const hint = truncateToWidth(instructions(theme, room), room, "…");
   if (!hint && !latest) return;
   return {
     hint: hint ? theme.fg("muted", hint + " ") : "",
@@ -253,44 +254,40 @@ function borderHint(
   };
 }
 
-function inspectionHint(
-  focus: Stop,
-  action: string,
-  cycle: boolean,
-  room: number,
-) {
-  const hint = ` C copy ${action}${cycle ? "  Tab next" : ""}  Esc edit`;
-  const enter = focus.kind === "message" ? "top" : "toggle";
-  const prefix = ` ↑↓ move  Enter ${enter} `;
-  return visibleWidth(prefix + hint) <= room ? prefix + hint : hint;
-}
-
 function actionHint(
+  theme: Theme,
   focus: Stop | undefined,
   choice: number,
   room: number,
   all: boolean,
 ) {
-  if (!focus) return " Esc edit";
+  const hint = keyHint(theme);
+  const edit = hint("Esc", "edit");
+  if (!focus) return ` ${edit}`;
 
+  const next = hint("Tab", "next");
+  const cycle = actionCount(focus) > 1 ? `  ${next}` : "";
+  const toggle = hint("Enter", "toggle");
+  const foldable = !all && focus.expandable !== false;
   const image = imageChoice(focus, choice);
-  const cycle = actionCount(focus) > 1;
   if (image) {
-    return ` ${image.label}${cycle ? "  Tab next" : ""}${all || focus.expandable === false ? "" : "  Enter toggle"}  Esc edit`;
+    return ` ${image.label}${cycle}${foldable ? `  ${toggle}` : ""}  ${edit}`;
   }
 
-  const actions = focus.buttons?.copies;
-  const action = actions?.[choice];
-  if (action?.label === "URL") return ` C copy URL  Tab next  ${action.text}`;
-  if (actions && action) {
-    return inspectionHint(focus, action.label, cycle, room);
+  const move = hint("↑↓", "move");
+  const enter = focus.kind === "message" ? hint("Enter", "top") : toggle;
+  const action = focus.buttons?.copies[choice];
+  if (action) {
+    const copy = hint("C", `copy ${action.label}`);
+    if (action.label === "URL") return ` ${copy}  ${next}  ${action.text}`;
+    const keys = ` ${copy}${cycle}  ${edit}`;
+    const prefix = ` ${move}  ${enter} `;
+    return visibleWidth(prefix + keys) <= room ? prefix + keys : keys;
   }
 
-  const keys = " Esc edit  ↑↓ move";
-  if (focus.kind === "message") return keys + "  Enter top";
-  return all || focus.expandable === false
-    ? keys
-    : keys + "  ←→ fold  Enter toggle";
+  const keys = ` ${edit}  ${move}`;
+  if (focus.kind === "message") return `${keys}  ${enter}`;
+  return foldable ? `${keys}  ${hint("←→", "fold")}  ${toggle}` : keys;
 }
 
 // ─── Navigation ───
@@ -599,19 +596,20 @@ export function navigation(
     following = view.isFollowingEnd;
   }
 
-  function instructions(room: number) {
+  function instructions(theme: Theme, room: number) {
     const away = focus && !visible(focus) ? focus : undefined;
     const hint =
-      images.hint() ?? controls.hint(away ? undefined : focus, choice);
+      images.hint() ?? controls.hint(theme, away ? undefined : focus, choice);
     if (hint) return hint;
 
     if (!inspecting) return "";
     if (away) {
       const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
-      return ` Esc edit  ${arrow} Enter return`;
+      const key = keyHint(theme);
+      return ` ${key("Esc", "edit")}  ${arrow} ${key("Enter", "return")}`;
     }
 
-    return actionHint(focus, choice, room, expandAll());
+    return actionHint(theme, focus, choice, room, expandAll());
   }
 
   return {

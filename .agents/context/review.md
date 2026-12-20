@@ -81,6 +81,13 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
     opening its recorded image from the thumbnail. Drag across each target.
     Expect selection without opening. The demo inherits `TERMINAL_OPENER`.
 
+13. **Settings.** Open `/presentable-settings` over a busy exchange. Check both
+    icon samples and adjust reading width while watching the real conversation.
+    Cancel a partial edit. Switch to Project and override a value, then restore
+    inheritance. Check that changing group defaults preserves manual folds. Try
+    zero compact rows, equal heights and invalid input. Check the reopened
+    session, a short terminal and mouse as well as keyboard controls.
+
 ## Checks beyond the demo
 
 - Stream prose without provider phase metadata. A long reply should stay in

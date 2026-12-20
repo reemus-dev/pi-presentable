@@ -174,7 +174,7 @@ export function nativeAnchor(
 
 type CachedActivity = {
   state: ActivityState;
-  icons: ActivityState["icons"];
+  preferences: ActivityState["preferences"];
   calls: readonly Call[];
   base: number;
   flat?: boolean;
@@ -200,7 +200,7 @@ function sameBatch(
 ) {
   return (
     previous.state === state &&
-    previous.icons === state.icons &&
+    previous.preferences === state.preferences &&
     previous.flat === group.flat &&
     group.calls.length === previous.calls.length &&
     group.calls.every((call, i) => call === previous.calls[i])
@@ -268,7 +268,7 @@ function groupView(
     component.render = () => rows;
     activitiesByCard.set(key, {
       state,
-      icons: state.icons,
+      preferences: state.preferences,
       component,
       meta,
       width,
@@ -302,6 +302,7 @@ function addActivity(
       row,
       lastRow: row,
       marker: meta.heading.marker,
+      guideRows: meta.heading.open ? 0 : undefined,
       parent,
     };
     stops.push(root);
@@ -378,7 +379,7 @@ function requestPanel(
       const rows = content.render(width);
       height = rows.length;
 
-      const inset = readingInset(width);
+      const inset = readingInset(width, state.preferences["reading.width"]);
       const left = inset + 2;
       const area = state.previews.layout(
         images,
@@ -387,6 +388,7 @@ function requestPanel(
         0,
         expanded,
         theme,
+        state.preferences,
       );
       panels.set(card, area);
 
@@ -424,6 +426,7 @@ export function renderChat(
   const activities = new Map<number, ActivityLayout>();
   const messages = new Map<number, MessageLayout>();
   const panels = new Map<Component, ImageArea>();
+  const readingWidth = state.preferences["reading.width"];
 
   view.children = groups.map((group, index) => {
     if ("component" in group) {
@@ -433,7 +436,7 @@ export function renderChat(
         messages.set(index, meta);
         return requestPanel(
           group,
-          skillView(component, theme, meta.spans, state.icons),
+          skillView(component, theme, meta.spans, state.icons, readingWidth),
           state,
           expand.requests,
           theme,
@@ -457,7 +460,15 @@ export function renderChat(
 
       return requestPanel(
         group,
-        message(block, theme, focused, meta, state.icons, group.parent ? 2 : 0),
+        message(
+          block,
+          theme,
+          focused,
+          meta,
+          state.icons,
+          readingWidth,
+          group.parent ? 2 : 0,
+        ),
         state,
         expand.requests,
         theme,

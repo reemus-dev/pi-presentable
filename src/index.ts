@@ -4,19 +4,20 @@ import {
   VERSION,
 } from "@earendil-works/pi-coding-agent";
 import {identifyCodemode} from "./codemode.js";
-import {ICONS, type IconStyle} from "./icons.js";
+import {ICONS} from "./icons.js";
 import {imageRecords} from "./image-records.js";
-import {iconSettings} from "./settings.js";
+import {settingsPanel} from "./settings-ui.js";
+import {DEFAULTS, settings} from "./settings.js";
 import {mount, SUPPORTED_PI} from "./transcript.js";
 
-function settings(ctx: ExtensionContext) {
-  return iconSettings(ctx.cwd, (message) => ctx.ui.notify(message, "warning"));
+function loadSettings(ctx: ExtensionContext) {
+  return settings(ctx.cwd, (message) => ctx.ui.notify(message, "warning"));
 }
 
 export default function presentable(pi: ExtensionAPI) {
   const key = "pi-presentable";
   let enabled = false;
-  let style: IconStyle = "unicode";
+  let preferences = DEFAULTS;
 
   let view: ReturnType<typeof mount>;
   let images: ReturnType<typeof imageRecords>;
@@ -62,7 +63,7 @@ export default function presentable(pi: ExtensionAPI) {
             tui,
             theme,
             cwd: ctx.cwd,
-            icons: ICONS[style],
+            preferences,
             requestImages: images.request,
             imageSettings: () => pi.getSettings().terminal,
             builtins: () =>
@@ -140,47 +141,23 @@ export default function presentable(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     conflictReported = false;
     images = imageRecords(ctx.sessionManager);
-    if (ctx.mode === "tui") style = settings(ctx).style;
+    if (ctx.mode === "tui") preferences = loadSettings(ctx).effective;
     enable(ctx);
   });
 
-  pi.registerCommand("presentable-icons", {
-    description: "Choose icon style (add project to create a project override)",
-    async handler(args, ctx) {
+  pi.registerCommand("presentable-settings", {
+    description: "Adjust Presentable for all conversations or this project",
+    async handler(_args, ctx) {
       if (ctx.mode !== "tui") return;
-      const target = args.trim();
-      if (target && target !== "project") {
-        ctx.ui.notify("Use /presentable-icons [project]");
-        return;
+      const current = loadSettings(ctx);
+      function apply() {
+        preferences = current.effective;
+        view?.setPreferences(preferences);
       }
-
-      const current = settings(ctx);
-      const scope = target === "project" ? "project" : current.scope;
-      const styles = ["unicode", "nerd"] as const;
-      const options = styles.map((value) => {
-        const icons = ICONS[value];
-        const mark = current.style === value ? icons.success : " ";
-        const name = value === "unicode" ? "Unicode  " : "Nerd Font";
-        return `${mark} ${name}   ${icons.user} ${icons.progress} ${icons.reply}   ${icons.track.user} ${icons.track.reply}   ${icons.collapsed} ${icons.expanded}   ${icons.headingLabels[0]} ${icons.headingMarkers[0]}   ${icons.copy} ${icons.open} ${icons.zoomIn} ${icons.latest}`;
-      });
-      const selected = await ctx.ui.select(
-        `Presentable icons · ${scope}`,
-        options,
+      apply();
+      await ctx.ui.custom<void>((tui, theme, _keys, done) =>
+        settingsPanel(tui, theme, current, apply, done),
       );
-      if (selected === undefined) return;
-      const choice = styles[options.indexOf(selected)];
-      if (!choice) return;
-
-      try {
-        style = current.save(choice, scope);
-      } catch (error) {
-        ctx.ui.notify(
-          `Could not save ${scope} icon style: ${String(error)}`,
-          "error",
-        );
-        return;
-      }
-      view?.setIcons(ICONS[style]);
     },
   });
 

@@ -6,20 +6,33 @@
 as a command argument. Default to `conversation`. Choose `native` to restore
 Pi's transcript.
 
-## Icon preferences
+## Preferences
 
-Keep Unicode as the default. `/presentable-icons` previews both styles because
-terminal and font names cannot establish glyph coverage or spacing. Keep the
-catalog in `src/icons.ts` and spacing in the renderer. Keep request and reply
-markers simple in the transcript. Reserve participant pictograms for the
-scrollbar and its previews, where readers lack the surrounding conversation.
-Keep inline heading markers, dense tool labels and continuous guides in Unicode.
-Measure heading decorations in terminal cells, not UTF-16 units.
+`/presentable-settings` replaces the editor through Pi's `ui.custom`. Open in
+global scope. `Tab` switches scope. Confirm changes individually and apply them
+without remounting the conversation. `Esc` cancels an unfinished edit or closes
+the panel. `R` removes the selected key to restore the default or inherit again.
 
-Save only explicit choices. `/presentable-icons project` creates a project
-override. The plain command edits that override if present, otherwise the global
-preference. Merge project keys over global keys at the top level. Remove the
-literal `"icons.style"` key from `.pi/pi-presentable.json` to inherit again.
+Save only explicit preferences, never interaction state. Resolve each literal
+dotted key in `pi-presentable.json` from defaults, Pi's agent directory, the
+project's `.pi` directory, then the environment. Use `PI_PRESENTABLE_` plus
+uppercase words separated by underscores, e.g.
+`PI_PRESENTABLE_TOOLS_GROUPS_DEFAULT_STATE`. Show which values mask an edit.
+Preserve unrelated keys and refuse to overwrite unreadable files.
+
+Name keys `feature.property` or `feature.component.property`. Use camelCase
+within a segment. Keep defaults and validation in `src/settings.ts`. In
+`src/settings-ui.ts`, preview real content or illustrate the property itself.
+Never maintain a second imitation of a transcript renderer. Keep the panel
+height stable while navigating. Drop illustrations before controls.
+
+Keep Unicode as the default. Preview both styles because terminal and font names
+cannot establish glyph coverage or spacing. Keep the catalog in `src/icons.ts`
+and spacing in the renderer. Keep request and reply markers simple in the
+transcript. Reserve participant pictograms for the scrollbar and its previews,
+where readers lack the surrounding conversation. Keep inline heading markers,
+dense tool labels and continuous guides in Unicode. Measure heading decorations
+in terminal cells, not UTF-16 units.
 
 ## Mounting and disposal
 

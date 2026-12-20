@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-tui";
 import {outputText} from "./copy.js";
 import type {Icons} from "./icons.js";
-import {message, readingInset} from "./messages.js";
+import {message, readingInset, type ReadingWidth} from "./messages.js";
 import type {Span} from "./selection.js";
 import {fill, surfaces} from "./surfaces.js";
 
@@ -30,6 +30,7 @@ function skillBody(
   offset: number,
   spans: Span[],
   icons: Icons,
+  readingWidth: ReadingWidth,
 ) {
   // Only the visible selection spans go back to the transcript. The skill's
   // instructions get no whole-message copy action.
@@ -50,6 +51,7 @@ function skillBody(
     false,
     meta,
     icons,
+    readingWidth,
   ).render(width);
 
   // Pi prepends a bold name outside the transform. Only an exact match is
@@ -67,6 +69,7 @@ export function skillView(
   theme: Theme,
   spans: Span[],
   icons: Icons,
+  readingWidth: ReadingWidth,
 ): Component {
   let region: MouseRegion | undefined;
 
@@ -83,7 +86,7 @@ export function skillView(
         return;
       }
 
-      const inset = readingInset(event.width);
+      const inset = readingInset(event.width, readingWidth);
       return region.handleMouse({
         ...event,
         y: event.y - 1,
@@ -119,7 +122,7 @@ export function skillView(
 
       const {name} = skill;
       region = child;
-      const left = readingInset(width);
+      const left = readingInset(width, readingWidth);
       const bg = surfaces(theme).user.bg;
       const blank = fill(theme, "", width, bg);
 
@@ -153,6 +156,7 @@ export function skillView(
               1 + heading.length,
               spans,
               icons,
+              readingWidth,
             )
           : [];
 

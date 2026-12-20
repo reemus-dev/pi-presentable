@@ -12,7 +12,6 @@ import {
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
-import type {Icons} from "./icons.js";
 import type {RequestImages} from "./image-records.js";
 import {ImagePreviews, type ImageSettings} from "./images.js";
 import {conversationMarkers} from "./markers.js";
@@ -23,6 +22,7 @@ import {ActivityState, paintHover} from "./presentation.js";
 import {invalidateProjection, project} from "./projection.js";
 import {decorate, installHooks, selectedMarkers} from "./screen.js";
 import type {SelectionFrame} from "./selection.js";
+import type {Preferences} from "./settings.js";
 
 // ─── Host ───
 
@@ -50,7 +50,7 @@ type Host = {
   tui: TUI;
   theme: Theme;
   cwd: string;
-  icons?: Icons;
+  preferences?: Preferences;
   requestImages: RequestImages;
   imageSettings: () => ImageSettings | undefined;
   builtins: () => ReadonlySet<string>;
@@ -106,7 +106,15 @@ function inspectHost(tui: TUI) {
  * it fails.
  */
 function conversation(
-  {theme, cwd, icons, requestImages, imageSettings, builtins, expandAll}: Host,
+  {
+    theme,
+    cwd,
+    preferences,
+    requestImages,
+    imageSettings,
+    builtins,
+    expandAll,
+  }: Host,
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
   dock: ReturnType<typeof decorate>,
 ) {
@@ -116,7 +124,7 @@ function conversation(
     else tui["requestViewRender"]();
   }, imageSettings);
 
-  const state = new ActivityState(previews, icons);
+  const state = new ActivityState(previews, preferences);
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
   const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
@@ -373,8 +381,8 @@ function conversation(
     viewportInput,
     invalidate,
     input: nav.input,
-    setIcons(this: void, next: Icons) {
-      state.icons = next;
+    setPreferences(this: void, next: Preferences) {
+      state.preferences = next;
       tui.requestRender();
     },
     submitted() {
@@ -570,7 +578,7 @@ export function mount(options: Host) {
 
   return {
     chat,
-    setIcons: view.setIcons,
+    setPreferences: view.setPreferences,
     get mode() {
       return disposed || tui.mode !== "fullscreen" ? "native" : "conversation";
     },
