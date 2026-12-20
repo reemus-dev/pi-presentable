@@ -483,7 +483,7 @@ export function buttonControls(
 
       const hint = ` Click to copy ${hover.action.label}`;
       return keyboard
-        ? `${hint}  ${keyHint(theme)("C", `copy ${keyboard.label}`)}`
+        ? `${hint}  ${keyHint(theme)("C", `Copy ${keyboard.label}`)}`
         : hint;
     },
   };

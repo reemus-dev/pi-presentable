@@ -262,23 +262,23 @@ function actionHint(
   all: boolean,
 ) {
   const hint = keyHint(theme);
-  const edit = hint("Esc", "edit");
+  const edit = hint("Esc", "Edit");
   if (!focus) return ` ${edit}`;
 
-  const next = hint("Tab", "next");
+  const next = hint("Tab", "Next");
   const cycle = actionCount(focus) > 1 ? `  ${next}` : "";
-  const toggle = hint("Enter", "toggle");
+  const toggle = hint("Enter", "Toggle");
   const foldable = !all && focus.expandable !== false;
   const image = imageChoice(focus, choice);
   if (image) {
     return ` ${image.label}${cycle}${foldable ? `  ${toggle}` : ""}  ${edit}`;
   }
 
-  const move = hint("↑↓", "move");
-  const enter = focus.kind === "message" ? hint("Enter", "top") : toggle;
+  const move = hint("↑↓", "Move");
+  const enter = focus.kind === "message" ? hint("Enter", "Top") : toggle;
   const action = focus.buttons?.copies[choice];
   if (action) {
-    const copy = hint("C", `copy ${action.label}`);
+    const copy = hint("C", `Copy ${action.label}`);
     if (action.label === "URL") return ` ${copy}  ${next}  ${action.text}`;
     const keys = ` ${copy}${cycle}  ${edit}`;
     const prefix = ` ${move}  ${enter} `;
@@ -287,7 +287,7 @@ function actionHint(
 
   const keys = ` ${edit}  ${move}`;
   if (focus.kind === "message") return `${keys}  ${enter}`;
-  return foldable ? `${keys}  ${hint("←→", "fold")}  ${toggle}` : keys;
+  return foldable ? `${keys}  ${hint("←→", "Fold")}  ${toggle}` : keys;
 }
 
 // ─── Navigation ───
@@ -606,7 +606,7 @@ export function navigation(
     if (away) {
       const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
       const key = keyHint(theme);
-      return ` ${key("Esc", "edit")}  ${arrow} ${key("Enter", "return")}`;
+      return ` ${key("Esc", "Edit")}  ${arrow} ${key("Enter", "Return")}`;
     }
 
     return actionHint(theme, focus, choice, room, expandAll());

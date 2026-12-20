@@ -104,44 +104,128 @@ function illustration(
   );
 }
 
-function footer(
-  theme: Theme,
-  width: number,
-  selected: Key,
-  scope: Scope,
-  editing: boolean,
-) {
+function wrapDescription(text: string, width: number, limit: number) {
+  const lines = wrapTextWithAnsi(text, width);
+  if (lines.length <= limit) return lines;
+  const last = lines.splice(limit - 1).join(" ");
+  lines.push(truncateToWidth(last, width, "…"));
+  return lines;
+}
+
+type Button = {text: string; run: () => void};
+
+type FooterActions = {
+  move: (delta: number) => void;
+  adjust: (delta: number) => void;
+  edit: () => void;
+  switchScope: () => void;
+  reset: () => void;
+  close: () => void;
+};
+
+function settingsFooter(theme: Theme, actions: FooterActions) {
   const hint = keyHint(theme);
-  function align(action: string, fixed: string) {
-    const room = Math.max(0, width - visibleWidth(fixed));
-    const text = truncateToWidth(action, Math.max(0, room - 1), "");
-    return text + " ".repeat(room - visibleWidth(text)) + fixed;
+  const buttons = new Map<number, Button>();
+  let row = -1;
+  let hover: Button | undefined;
+
+  function layout(y: number, width: number, left: Button[], right: Button[]) {
+    row = y;
+    buttons.clear();
+    const gap = width >= 82 ? "   " : "  ";
+    const size = (item: Button) => visibleWidth(item.text);
+    const start =
+      width -
+      right.reduce((n, b) => n + size(b), 0) -
+      gap.length * (right.length - 1);
+    let text = "";
+    function append(item: Button, x: number) {
+      const end = x + size(item);
+      if (x < 0 || end > width) return;
+      for (let i = x; i < end; i++) buttons.set(i, item);
+      text += " ".repeat(x - visibleWidth(text));
+      text +=
+        hover?.text === item.text
+          ? theme.bg("selectedBg", item.text)
+          : item.text;
+    }
+    for (const b of left) {
+      const x = text ? visibleWidth(text) + gap.length : 0;
+      if (x + size(b) < start) append(b, x);
+    }
+    let x = start;
+    for (const b of right) {
+      append(b, x);
+      x += size(b) + gap.length;
+    }
+    return text;
   }
 
-  const wide = width >= 75;
-  const escape = theme.fg("accent", "Esc");
-  if (editing) {
-    return align(
-      hint(width < 37 ? "↵" : "Enter", "confirm"),
-      wide ? hint("Esc", "cancel") : escape,
-    );
+  function button(key: string, label: string, run: () => void): Button {
+    return {text: label ? hint(key, label) : theme.fg("accent", key), run};
   }
-  const toggle =
-    selected === "icons.style" || selected === "tools.groups.defaultState";
-  const short = toggle ? hint("←→", "switch") : hint("↵", "edit");
-  if (width < 37) return align(short, theme.fg("accent", "Tab  R  Esc"));
 
-  const gap = width >= 79 ? "   " : "  ";
-  const reset = hint("R", scope === "global" ? "reset" : "inherit");
-  const tab = hint("Tab", width >= 44 ? "switch scope" : "scope");
-  const fixed = [tab, reset, wide ? hint("Esc", "close ") : escape].join(gap);
-  const step = hint("←→", "step");
-  if (!wide) {
-    const action = toggle || width < 50 ? short : step + gap + short;
-    return align(action, fixed);
+  function render(
+    y: number,
+    width: number,
+    selected: Key,
+    scope: Scope,
+    input?: Input,
+  ) {
+    const wide = width >= 75;
+    const compact = width < 37;
+    const enter = wide ? "Enter" : "↵";
+    if (input) {
+      const confirm = button(enter, "Confirm", () =>
+        input.onSubmit?.(input.getValue()),
+      );
+      const cancel = button("Esc", wide ? "Cancel" : "", () =>
+        input.onEscape?.(),
+      );
+      return layout(y, width, [confirm], [cancel]);
+    }
+    const left: Button[] = [];
+    if (wide) {
+      left.push(
+        button("↑", "Prev", () => actions.move(-1)),
+        button("↓", "Next", () => actions.move(1)),
+      );
+    }
+    if (
+      selected === "icons.style" ||
+      selected === "tools.groups.defaultState"
+    ) {
+      left.push(button("←→", "Switch", actions.edit));
+    } else {
+      if (width >= 50) {
+        left.push(
+          button("←", "Less", () => actions.adjust(-1)),
+          button("→", "More", () => actions.adjust(1)),
+        );
+      }
+      left.push(button(enter, "Edit", actions.edit));
+    }
+    const reset = scope === "global" ? "Reset" : "Inherit";
+    return layout(y, width, left, [
+      button("Tab", compact ? "" : "Scope", actions.switchScope),
+      button("R", compact ? "" : reset, actions.reset),
+      button("Esc", wide ? "Close" : "", actions.close),
+    ]);
   }
-  const controls = toggle ? short : step + gap + hint("Enter", "set value");
-  return align(hint("↑↓", "move") + gap + controls, fixed);
+
+  return {
+    render,
+    move(x: number, y: number) {
+      const next = y === row ? buttons.get(x) : undefined;
+      const changed = hover?.text !== next?.text;
+      hover = next;
+      return changed;
+    },
+    click: (x: number) => buttons.get(x)?.run(),
+    clear() {
+      hover = undefined;
+    },
+  };
 }
 
 export function settingsPanel(
@@ -157,6 +241,14 @@ export function settingsPanel(
   let input: Input | undefined;
   let error = "";
   const targets = new Map<number, (x: number) => void>();
+  const footer = settingsFooter(theme, {
+    move,
+    adjust,
+    edit,
+    switchScope,
+    reset: () => save(),
+    close,
+  });
 
   function select(key: Key) {
     selected = key;
@@ -259,15 +351,7 @@ export function settingsPanel(
         ? source || explain
         : [source, explain].filter(Boolean).join(" "));
     const limit = samples && !error ? height - 2 : height;
-    const wrapped = wrapTextWithAnsi(text, width);
-    if (wrapped.length > limit) {
-      wrapped.splice(
-        limit - 1,
-        wrapped.length,
-        truncateToWidth(wrapped.slice(limit - 1).join(" "), width, "…"),
-      );
-    }
-    const lines = wrapped.map((line) =>
+    const lines = wrapDescription(text, width, limit).map((line) =>
       theme.fg(error ? "error" : "muted", line),
     );
     const room = height - lines.length;
@@ -355,6 +439,7 @@ export function settingsPanel(
     },
     invalidate() {},
     handleInput(data) {
+      footer.clear();
       error = "";
       if (input) {
         input.handleInput(data);
@@ -372,7 +457,11 @@ export function settingsPanel(
     },
     handleMouse(event) {
       const x = event.x - left;
+      if (event.type === "move") {
+        return {handled: true, render: footer.move(x, event.y)};
+      }
       if (event.type === "wheel" && event.wheelDelta !== undefined && !input) {
+        footer.clear();
         move(Math.sign(event.wheelDelta));
       } else if (
         event.type === "click" &&
@@ -380,11 +469,10 @@ export function settingsPanel(
         x >= 0 &&
         x < width
       ) {
+        error = "";
         targets.get(event.y)?.(x);
       }
-      const focus =
-        event.button === "left" &&
-        (event.type === "press" || event.type === "click");
+      const focus = event.button === "left" && event.type === "press";
       return {handled: true, focus};
     },
     render(columns) {
@@ -438,7 +526,8 @@ export function settingsPanel(
         if (grouped) rows.push("");
       }
       if (grouped) rows.push(line);
-      rows.push(footer(theme, width, selected, scope, !!input));
+      targets.set(rows.length, footer.click);
+      rows.push(footer.render(rows.length, width, selected, scope, input));
       const output = rows.map((row, index) =>
         index === 0 || row === line
           ? truncateToWidth(row, columns)
