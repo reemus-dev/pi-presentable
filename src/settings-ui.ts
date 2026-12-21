@@ -10,6 +10,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import {BUNDLED, isPresenterKey} from "./bundled.js";
 import {keyHint} from "./hints.js";
 import {ICONS} from "./icons.js";
 import {
@@ -21,21 +22,29 @@ import {
   type settings,
 } from "./settings.js";
 
-const LABELS = {
+const LABELS: Record<Key, string> = {
   "icons.style": "Icon style",
   "reading.width": "Reading width",
   "tools.groups.defaultState": "Tool groups",
   "images.compact.rows": "Compact height",
   "images.expanded.rows": "Expanded height",
-} satisfies Record<Key, string>;
+};
 const SECTIONS: Partial<Record<Key, string>> = {
   "icons.style": "Appearance",
   "tools.groups.defaultState": "Activity",
   "images.compact.rows": "Image previews",
 };
 
+for (const entry of BUNDLED) LABELS[entry.key] = entry.label;
+if (BUNDLED[0]) SECTIONS[BUNDLED[0].key] = "Bundled presenters";
+
 function display(key: Key, value: Preferences[Key]) {
   switch (value) {
+    case true:
+      return "On";
+    case false:
+    case undefined:
+      return "Off";
     case "unicode":
       return "Unicode";
     case "nerd":
@@ -76,6 +85,10 @@ function description(key: Key, values: Preferences, columns: number) {
         : "Thumbnail height limit. Enter 0 for count only.";
     case "images.expanded.rows":
       return "Height limit per expanded image.";
+    default: {
+      const entry = BUNDLED.find((item) => item.key === key);
+      return entry ? `${entry.packageName}\n${entry.description}` : "";
+    }
   }
 }
 
@@ -193,7 +206,8 @@ function settingsFooter(theme: Theme, actions: FooterActions) {
     }
     if (
       selected === "icons.style" ||
-      selected === "tools.groups.defaultState"
+      selected === "tools.groups.defaultState" ||
+      isPresenterKey(selected)
     ) {
       left.push(button("←→", "Switch", actions.edit));
     } else {
@@ -226,6 +240,14 @@ function settingsFooter(theme: Theme, actions: FooterActions) {
       hover = undefined;
     },
   };
+}
+
+function visibleSettings(selected: Key, height: number) {
+  const capacity = height < 14 ? 3 : height - 8;
+  if (SETTING_KEYS.length <= capacity) return SETTING_KEYS;
+  const centered = SETTING_KEYS.indexOf(selected) - Math.floor(capacity / 2);
+  const first = Math.max(0, Math.min(SETTING_KEYS.length - capacity, centered));
+  return SETTING_KEYS.slice(first, first + capacity);
 }
 
 export function settingsPanel(
@@ -262,7 +284,7 @@ export function settingsPanel(
     select(SETTING_KEYS[index] ?? selected);
   }
 
-  function save(value?: string) {
+  function save(value?: string | boolean) {
     try {
       current.save(scope, selected, value);
     } catch (cause) {
@@ -278,6 +300,10 @@ export function settingsPanel(
 
   function adjust(delta: number) {
     const values = current[scope];
+    if (isPresenterKey(selected)) {
+      save(!values[selected]);
+      return;
+    }
     if (selected === "icons.style") {
       save(values[selected] === "unicode" ? "nerd" : "unicode");
       return;
@@ -401,7 +427,7 @@ export function settingsPanel(
     const label = (active ? theme.fg("accent", "› ") : "  ") + LABELS[key];
     const valueLeft = Math.max(
       3,
-      Math.min(29, Math.max(18, width - 23), width - 11),
+      Math.min(29, Math.max(21, width - 23), width - 11),
     );
     const value = display(key, current[scope][key]);
     const inherited =
@@ -487,12 +513,7 @@ export function settingsPanel(
       const listWidth = split ? Math.max(38, Math.floor(width / 2) - 1) : width;
       const line = divider("─".repeat(columns));
       const rows = [header(columns)];
-      const first = Math.min(
-        2,
-        Math.max(0, SETTING_KEYS.indexOf(selected) - 1),
-      );
-      const visible =
-        height < 14 ? SETTING_KEYS.slice(first, first + 3) : SETTING_KEYS;
+      const visible = visibleSettings(selected, height);
       const listStart = rows.length + 1;
       for (const key of visible) {
         const section = SECTIONS[key];

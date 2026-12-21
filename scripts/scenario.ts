@@ -1,6 +1,7 @@
 import {existsSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
 import {Type} from "typebox";
+import {Value} from "typebox/value";
 import {
   fauxAssistantMessage,
   type FauxContentBlock,
@@ -17,6 +18,7 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import {Box, Container, Markdown, Spacer, Text} from "@earendil-works/pi-tui";
+import type {RegisterIntegration} from "../src/api.js";
 
 const read = (path: string) => fauxToolCall("read", {path});
 const work = (...content: FauxContentBlock[]) =>
@@ -168,6 +170,10 @@ function review(agentId: keyof typeof REVIEWS) {
   return fauxToolCall("subagent", {agentId, prompt: REVIEWS[agentId].prompt});
 }
 
+function isRegistrar(value: unknown): value is RegisterIntegration {
+  return typeof value === "function";
+}
+
 function registerSubagent(pi: ExtensionAPI) {
   const parameters = Type.Object({
     agentId: Type.Union([Type.Literal("transport"), Type.Literal("auth")]),
@@ -179,6 +185,22 @@ function registerSubagent(pi: ExtensionAPI) {
     toolCalls: number;
     tools: {name: string; state: "pending" | "success"}[];
   };
+  const Progress = Type.Object({toolCalls: Type.Integer()});
+  pi.events.on("presentable:register:v1", (register) => {
+    if (!isRegistrar(register)) return;
+    register("demo/review", (api) => {
+      api.presentTool("subagent", ({args, result, state}) => {
+        if (!Value.Check(parameters, args)) return;
+        const details = result?.details;
+        const count = Value.Check(Progress, details) ? details.toolCalls : 0;
+        const title = `${args.agentId} · ${count} tools`;
+        return {
+          target: `${title} · ${args.prompt}`,
+          expandedTarget: state === "queued" || result ? title : undefined,
+        };
+      });
+    });
+  });
   pi.registerTool<typeof parameters, Activity>({
     name: "subagent",
     label: "Subagent",
@@ -310,6 +332,25 @@ function registerFilehooks(pi: ExtensionAPI) {
       ],
     };
   });
+  const Report = Type.Object({
+    outcome: Type.Union([Type.Literal("clean"), Type.Literal("failed")]),
+    executedHooks: Type.Array(Type.Object({name: Type.String()})),
+  });
+  pi.events.on("presentable:register:v1", (register) => {
+    if (!isRegistrar(register)) return;
+    register("demo/checks", (api) => {
+      api.presentMessage("filehooks", ({details: report, content}) => {
+        if (!Value.Check(Report, report)) return;
+        return {
+          label: "Checks",
+          target: report.executedHooks.map(({name}) => name).join(", "),
+          check: "turn",
+          outcome: report.outcome === "failed" ? "failed" : "passed",
+          detail: {kind: "markdown", text: api.text(content)},
+        };
+      });
+    });
+  });
   pi.registerMessageRenderer<typeof details>(
     "filehooks",
     (message, {expanded}, theme) => {
@@ -358,6 +399,26 @@ function registerFilehooks(pi: ExtensionAPI) {
   );
 }
 
+function registerQuestion(pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "ask_user_question",
+    label: "Ask User Question",
+    description: "Display a recorded questionnaire",
+    parameters: Type.Object({
+      questions: Type.Array(Type.Object({header: Type.String()})),
+    }),
+    execute() {
+      throw new Error("The demo only replays recorded questions.");
+    },
+    renderCall: ({questions}, theme) =>
+      new Text(
+        `${theme.fg("toolTitle", "Ask")} ${questions?.[0]?.header ?? ""}`,
+        0,
+        0,
+      ),
+  });
+}
+
 // ─── Live turns ───
 
 function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
@@ -365,6 +426,7 @@ function dense(pi: ExtensionAPI, provider: FauxProviderHandle) {
   registerFetch(pi);
   registerSubagent(pi);
   registerFilehooks(pi);
+  registerQuestion(pi);
   pi.on("tool_call", async (event, ctx) => {
     if (event.toolName !== "read" || event.input.path !== "gateway.log") {
       return;

@@ -89,8 +89,11 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
     icon samples and adjust reading width while watching the real conversation.
     Cancel a partial edit. Switch to Project and override a value, then restore
     inheritance. Check that changing group defaults preserves manual folds. Try
-    zero compact rows, equal heights and invalid input. Check the reopened
-    session, a short terminal and mouse as well as keyboard controls.
+    zero compact rows, equal heights and invalid input. Expand the recorded
+    **Ask User Question** call. Enable its bundled presenter and check that the
+    question appears above the answer without closing the row. Reopen the
+    session and disable it again. Check a short terminal and mouse as well as
+    keyboard controls.
 
 ## Checks beyond the demo
 

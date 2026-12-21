@@ -31,8 +31,11 @@ when Work also contains progress or thinking.
 Keep folds in memory only. Reopening Work restores its child folds.
 
 `src/activity.ts` models a call. `src/history.ts` groups calls and exchanges.
-`src/folds.ts` owns fold choices. Keep names, payloads and special handling in
-`src/presenters/`, not in these consumers.
+`src/folds.ts` owns fold choices. Keep tool names, payload parsing and special
+handling in presenters, not in these consumers. Prefer presenters in the
+extensions that own the data. Use
+[bundled presenters](../../PRESENTERS.md#contribute-a-bundled-presenter) for
+third-party tools that need explicit opt-in.
 
 ## Groups and calls
 
@@ -70,7 +73,7 @@ Preserve both call and result, including their interactions.
 
 - Generic composition uses only the visible renderer, never raw payloads.
 - An explicit [presenter](../../PRESENTERS.md) can interpret recognized data.
-  Bundled presenters use the same public contract as external ones. Decline
+  Built-in, bundled and external presenters share one public contract. Decline
   unknown shapes and preserve redactions, native controls and hidden entries.
 - If a tool has no call renderer, Pi's compact fallback heading is a valid
   preview.

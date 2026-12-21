@@ -11,6 +11,29 @@ transcript.
 Until Presentable reaches 1.0, new releases may introduce breaking changes to
 the public presenter API.
 
+## Choose a presenter
+
+Presentable automatically handles Pi’s stock tools and Codemode. Extensions can
+register their own presenters when Pi loads them. If you maintain the extension,
+ship its presenter alongside the renderer so both can evolve together.
+
+**Bundled presenters** support third-party tools and are off by default. To see
+rpiv’s questions alongside your answers, previews and notes, open
+`/presentable-settings` and enable **Ask User Question** globally or for the
+current project. Existing rows update immediately. The equivalent
+`pi-presentable.json` setting is:
+
+```json
+{
+  "presenters.@juicesharp/rpiv-ask-user-question.ask_user_question": true
+}
+```
+
+Use a JSON boolean. A project can override a global choice. Bundled presenters
+have no environment variable override. The package name identifies the intended
+extension, not the origin of a recorded call. Leave this off if another
+extension supplies `ask_user_question`.
+
 ## Try a heading change
 
 Save this as `~/.pi/agent/extensions/presenters.ts` and run `/reload`.
@@ -32,7 +55,7 @@ export default function headings(pi: ExtensionAPI) {
 Pi erases the type imports. No runtime import or separate loader is needed. For
 editor support, use a local checkout as a development dependency, e.g.
 `"pi-presentable": "file:../pi-presentable"`. The package isn't published. See
-[the type reference](src/api.ts) and [bundled presenters](src/presenters/).
+[the type reference](src/api.ts) and [built-in presenters](src/presenters/).
 
 Subscribe in the extension factory, not in `session_start`. Presentable emits
 once per TUI session before mounting. Install synchronously. Registration closes
@@ -92,11 +115,24 @@ register("example/build", (api) => {
   the result until the inputs change. `api.text(content)` extracts text blocks
   and strips terminal controls. `api.icons` supplies Unicode glyphs.
 - **Decline with `undefined`.** Last registration wins, with external presenters
-  ahead of bundled ones. `next()` evaluates the remaining candidates once.
-  Returning a description replaces the next one, it doesn't merge with it.
-  Spread `next()` to retain its behavior. To decorate only a match, use
-  `const base = next()` then `return base && {...base, icon: "$"}`. If all
-  decline, Presentable composes Pi's visible content or leaves the card native.
+  ahead of bundled and built-in ones. `next()` evaluates the remaining
+  candidates once. Returning a description replaces the next one, it doesn't
+  merge with it. Spread `next()` to retain its behavior. To decorate only a
+  match, use `const base = next()` then `return base && {...base, icon: "$"}`.
+  If all decline, Presentable composes Pi's visible content or leaves the card
+  native.
+
+## Contribute a bundled presenter
+
+Use [rpiv Ask User Question](src/presenters/bundled/rpiv-ask-user-question.ts)
+as a reference. Add a module under `src/presenters/bundled/` that uses only
+public presenter APIs and existing dependencies. Return a `ToolPresenter` from
+its factory. Decline unfamiliar calls, including tools with the same name but
+incompatible arguments. Verify the result live and after reopening a session.
+
+Add one declaration to [src/bundled.ts](src/bundled.ts) with the package name,
+tool name, label, description and factory. Presentable derives the switch and
+its `presenters.<package>.<tool>` key. Each tool needs its own opt-in.
 
 ## Defaults and limits
 

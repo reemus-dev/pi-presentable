@@ -60,7 +60,8 @@ peers, with exact versions for development.
 
 Run `mise run demo` in an interactive terminal. The demo runs Read, Edit and
 Write in an isolated workspace. It simulates subagents, Web Fetch and Filehooks.
-It displays historical Bash and Codemode calls without executing them.
+It displays recorded Bash, Codemode and Ask User Question calls without
+executing them.
 
 - Run `mise run demo -- --compat` for an interrupted turn and an unfamiliar
   policy review card.

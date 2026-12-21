@@ -1,6 +1,7 @@
 import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join} from "node:path";
 import {getAgentDir} from "@earendil-works/pi-coding-agent";
+import {BUNDLED, isPresenterKey, type PresenterKey} from "./bundled.js";
 import type {IconStyle} from "./icons.js";
 
 const FILE = "pi-presentable.json";
@@ -13,7 +14,7 @@ export const LIMITS = {
 } as const;
 
 export type Scope = "global" | "project";
-export type Preferences = {
+export type Preferences = Partial<Record<PresenterKey, boolean>> & {
   "icons.style": IconStyle;
   "reading.width": number | "full";
   "tools.groups.defaultState": "expanded" | "collapsed";
@@ -29,6 +30,7 @@ export const DEFAULTS: Preferences = {
   [COMPACT]: 3,
   [EXPANDED]: 8,
 };
+for (const {key} of BUNDLED) DEFAULTS[key] = false;
 export const SETTING_KEYS = Object.keys(DEFAULTS).filter((key): key is Key =>
   Object.hasOwn(DEFAULTS, key),
 );
@@ -55,6 +57,13 @@ function integer(key: keyof typeof LIMITS, value: unknown) {
 }
 
 function parse(target: Partial<Preferences>, key: Key, value: unknown) {
+  if (isPresenterKey(key)) {
+    if (typeof value !== "boolean") {
+      throw new TypeError(`${key} must be true or false`);
+    }
+    target[key] = value;
+    return;
+  }
   switch (key) {
     case "icons.style":
       if (value !== "unicode" && value !== "nerd") {
@@ -164,7 +173,7 @@ export function settings(cwd: string, report: (message: string) => void) {
   function resolve(change?: {
     scope: Scope;
     key: Key;
-    value: string | undefined;
+    value: string | boolean | undefined;
   }) {
     function file(scope: Scope, parent: Preferences) {
       const path = paths[scope];
@@ -178,7 +187,7 @@ export function settings(cwd: string, report: (message: string) => void) {
         delete target[key];
         delete active[key];
       } else {
-        target[key] = input(value);
+        target[key] = typeof value === "boolean" ? value : input(value);
         parse(active, key, target[key]);
       }
 
@@ -221,6 +230,7 @@ export function settings(cwd: string, report: (message: string) => void) {
     const project = {...global, ...overrides};
     const env: Record<string, unknown> = {};
     for (const key of SETTING_KEYS) {
+      if (isPresenterKey(key)) continue;
       const value = process.env[environmentKey(key)];
       if (value !== undefined) env[key] = input(value);
     }
@@ -238,7 +248,7 @@ export function settings(cwd: string, report: (message: string) => void) {
 
   const state = {
     ...resolve(),
-    save(scope: Scope, key: Key, value: string | undefined) {
+    save(scope: Scope, key: Key, value: string | boolean | undefined) {
       Object.assign(state, resolve({scope, key, value}));
     },
   };

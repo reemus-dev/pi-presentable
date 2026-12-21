@@ -2,13 +2,11 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import {registerBundled} from "./bundled.js";
 import {ICONS} from "./icons.js";
 import {imageRecords} from "./image-records.js";
-import {ask} from "./presenters/ask.js";
 import {builtin} from "./presenters/builtin.js";
 import {codemode} from "./presenters/codemode.js";
-import {filehooks} from "./presenters/filehooks.js";
-import {subagent} from "./presenters/subagent.js";
 import {createRegistry, type Registry} from "./registry.js";
 import {settingsPanel} from "./settings-ui.js";
 import {DEFAULTS, settings} from "./settings.js";
@@ -160,13 +158,12 @@ export default function presentable(pi: ExtensionAPI) {
     pendingWarnings = undefined;
     conflictReported = false;
     images = imageRecords(ctx.sessionManager);
+    preferences = loadSettings(ctx).effective;
     registry = createRegistry(
       (register) => {
         register("presentable/builtin", builtin);
         register("presentable/codemode", codemode);
-        register("presentable/filehooks", filehooks);
-        register("presentable/subagent", subagent);
-        register("presentable/rpiv-ask", ask);
+        registerBundled(register, (setting) => preferences[setting] === true);
         pi.events.emit("presentable:register:v1", register);
       },
       (id, reason) => {
@@ -176,7 +173,6 @@ export default function presentable(pi: ExtensionAPI) {
         else ctx.ui.notify(message, "warning");
       },
     );
-    preferences = loadSettings(ctx).effective;
     enable(ctx);
   });
 

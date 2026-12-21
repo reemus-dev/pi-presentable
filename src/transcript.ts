@@ -9,6 +9,7 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
+import {BUNDLED} from "./bundled.js";
 import {nativeAnchor, renderChat} from "./frame.js";
 import {foldGuides, measureGuides} from "./guides.js";
 import {exchanges} from "./history.js";
@@ -397,6 +398,9 @@ function conversation(
     invalidate,
     input: nav.input,
     setPreferences(this: void, next: Preferences) {
+      if (BUNDLED.some(({key}) => state.preferences[key] !== next[key])) {
+        invalidate();
+      }
       state.preferences = next;
       tui.requestRender();
     },
@@ -415,6 +419,8 @@ function conversation(
       return nav.inspecting;
     },
     release() {
+      // Preferences can change while Pi's native view owns these cards.
+      invalidateProjection(chat.children);
       frame = undefined;
       current = chat;
       markers.dismiss();

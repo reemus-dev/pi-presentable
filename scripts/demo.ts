@@ -352,6 +352,32 @@ Add the regression cases first. Show me the baseline before you change the clien
 
 Check **both** the send count and the final status for each GET sequence.
 </skill>`);
+  const question = "Which failure should I trace separately from the matrix?";
+  const answer = "Timeout followed by a 401";
+  const notes = "Check that the second response keeps the sign-in challenge.";
+  const choice = fauxToolCall("ask_user_question", {
+    questions: [
+      {
+        header: "Retry case",
+        question,
+        options: [
+          {label: answer, description: "Verify the caller receives the 401."},
+          {
+            label: "Two timeouts",
+            description: "Verify the second timeout ends the request.",
+          },
+        ],
+      },
+    ],
+  });
+  work("I can replay one case in detail alongside the full matrix.", choice);
+  recordResult(choice, {
+    content: [fauxText(`✓ ${answer}\n  ${notes}`)],
+    details: {
+      cancelled: false,
+      answers: [{questionIndex: 0, question, kind: "option", answer, notes}],
+    },
+  });
   const cases = [
     [200],
     [204],
@@ -481,7 +507,7 @@ function run(...prompt: string[]) {
       "--no-approve",
       "--tools",
       // Modifiers keep historical renderers registered; an allowlist removes them.
-      compat ? "read,review_policy" : "-bash,-codemode",
+      compat ? "read,review_policy" : "-bash,-codemode,-ask_user_question",
       ...(compat ? [] : ["-e", "builtin:codemode"]),
       "-e",
       project,

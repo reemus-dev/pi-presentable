@@ -14,6 +14,11 @@ features depend on Pi internals that can change between releases.
 - **Group and inspect activity** in live and reopened sessions.
 - **New since you left** marker in terminals that report focus changes.
 
+### Theming & UI
+
+- **Theme integration** with Pi’s light, dark and custom themes.
+- **Nerd Font icons** can be enabled to enhance the UI
+
 ### Markdown readability
 
 - **Adaptive reading width** with extra room for code and tables.
@@ -41,7 +46,9 @@ features depend on Pi internals that can change between releases.
 
 ### Settings
 
-- **Theme integration** with Pi’s light, dark and custom themes.
 - **Global and project settings** for reading width, tool groups, image sizes
   and icons via `/presentable-settings`.
+- **[Bundled presenters](PRESENTERS.md#choose-a-presenter)** are off by default.
+  Enable **Ask User Question** in `/presentable-settings` to see rpiv’s
+  questions alongside your answers and notes.
 - **Switch to Pi’s native view** and back with `/presentable`.
