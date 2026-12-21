@@ -1,12 +1,11 @@
 import {pathToFileURL} from "node:url";
 import {stripVTControlCharacters} from "node:util";
-import {Type} from "typebox";
-import {Compile} from "typebox/compile";
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   compositeTuiLine,
   getCapabilities,
   hyperlink,
+  replaceControlCharacters,
   type ScrollView,
   sliceByColumn,
   stripTerminalSequences,
@@ -14,6 +13,7 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
+import type {ContentBlock} from "./api.js";
 import type {Control} from "./controls.js";
 import {keyHint} from "./hints.js";
 import {ICONS, type Icons} from "./icons.js";
@@ -23,18 +23,8 @@ import {surfaces} from "./surfaces.js";
 // ─── Copy actions ───
 
 export type CopyAction = {
-  label:
-    | "command"
-    | "script"
-    | "displayed text"
-    | "output"
-    | "excerpt"
-    | "patch"
-    | "content"
-    | "Markdown"
-    | "quote contents"
-    | "URL"
-    | "code";
+  label: string;
+  kind?: "command" | "script" | "url";
   text: string;
   /** Content row relative to the inspection stop. */
   offset?: number;
@@ -50,27 +40,6 @@ export type ButtonArea = {
   headerEnd?: number;
 };
 
-const Details = Compile(
-  Type.Object({
-    patch: Type.Optional(Type.String()),
-    truncation: Type.Optional(Type.Object({truncated: Type.Boolean()})),
-    linesTruncated: Type.Optional(Type.Boolean()),
-    matchLimitReached: Type.Optional(Type.Number()),
-    entryLimitReached: Type.Optional(Type.Number()),
-    resultLimitReached: Type.Optional(Type.Number()),
-  }),
-);
-
-function truncated(details?: ReturnType<typeof Details.Parse>) {
-  return (
-    details?.truncation?.truncated === true ||
-    details?.linesTruncated === true ||
-    details?.entryLimitReached !== undefined ||
-    details?.matchLimitReached !== undefined ||
-    details?.resultLimitReached !== undefined
-  );
-}
-
 export function outputText(output: string) {
   return stripVTControlCharacters(stripTerminalSequences(output)).replaceAll(
     /(?![\t\n])\p{Cc}|[\uFFF9-\uFFFB]/gu,
@@ -78,81 +47,53 @@ export function outputText(output: string) {
   );
 }
 
-export type OutputBlock = {type: string; text?: string};
-
-/**
- * Cleaned text of each result block.
- *
- * Pi renders history on every frame, so this avoids scanning earlier results
- * again while another call streams. A block updated in place has new raw text
- * and is read again.
- */
-const outputs = new WeakMap<OutputBlock, {raw: string; text: string}>();
-
-export function blockText(block: OutputBlock) {
-  const raw = block.text ?? "";
-  const cached = outputs.get(block);
-  if (cached?.raw === raw) return cached.text;
-
-  const text = outputText(raw);
-  outputs.set(block, {raw, text});
-  return text;
-}
-
-export function resultText(content: OutputBlock[]) {
+export function resultText(content: readonly ContentBlock[]) {
   return content
     .filter((block) => block.type === "text")
-    .map(blockText)
+    .map((block) => outputText(block.text ?? ""))
     .join("\n");
 }
 
-export function toolActions(
-  {name, arguments: args}: {name: string; arguments: Record<string, unknown>},
-  result: {details?: unknown; content: OutputBlock[]},
-): CopyAction[] {
-  const details = Details.Check(result.details) ? result.details : undefined;
+/**
+ * Removes ordinary colors and emphasis.
+ *
+ * It returns nothing when other control sequences remain, because stripping
+ * those could expose concealed text.
+ */
+export function plain(text: string) {
+  const value = text.replaceAll(
+    // oxlint-disable-next-line no-control-regex -- only foreground, emphasis and resets
+    /\u001B\[(?:0|1|2|3|4|22|22;39|23|24|3\d|9\d|38;5;\d+|38;2;\d+;\d+;\d+)m/gu,
+    "",
+  );
+  return replaceControlCharacters(value) === value ? value : undefined;
+}
 
-  if (name === "edit") {
-    return details?.patch ? [{label: "patch", text: details.patch}] : [];
-  }
-  if (name === "write") {
-    const {content} = args;
-    return typeof content === "string" && content
-      ? [{label: "content", text: content}]
-      : [];
-  }
+/** Remove only hyperlink anchors, keeping their visible labels. */
+export function withoutLinks(text: string) {
+  // oxlint-disable-next-line no-control-regex -- OSC 8 hyperlink targets
+  return text.replaceAll(/\u001B\]8;[^\u001B\u0007]*(?:\u0007|\u001B\\)/gu, "");
+}
 
-  const actions: CopyAction[] = [];
-  if (name === "bash" && typeof args.command === "string" && args.command) {
-    actions.push({label: "command", text: args.command});
-  }
-
-  // Match Pi's text renderer, which leaves out invisible OSC targets and binary
-  // controls. Patches and written content stay exact.
-  const text = resultText(result.content);
-  if (text) {
-    const excerpt =
-      truncated(details) ||
-      (name === "read" &&
-        (typeof args.limit === "number" ||
-          (typeof args.offset === "number" && args.offset > 1)));
-    actions.push({label: excerpt ? "excerpt" : "output", text});
+export function bodyText(rows: readonly string[]): CopyAction | undefined {
+  const lines = [];
+  for (const row of rows) {
+    const line = plain(withoutLinks(row));
+    if (line === undefined) return;
+    lines.push(line.trimEnd());
   }
 
-  return actions;
+  const text = lines.join("\n").trimEnd();
+  if (text) return {label: "displayed text", text};
 }
 
 // ─── Buttons ───
 
-function button({label}: Action, icons: Icons) {
-  const key =
-    label === "script" || label === "command" || label === "open"
-      ? label
-      : "copy";
-  return ` ${icons[key]} `;
-}
+type Action = CopyAction | {kind: "open"; text: string};
 
-type Action = CopyAction | {label: "open"; text: string};
+function button({kind}: Action, icons: Icons) {
+  return ` ${icons[kind && kind !== "url" ? kind : "copy"]} `;
+}
 
 export function buttonWidth(actions: CopyAction[], openPath?: string) {
   // Reserve the larger style so switching icons never reflows a cached header.
@@ -193,13 +134,13 @@ function fit(
   selected: CopyAction | undefined,
   openPath?: string,
 ) {
-  const urls = slot.filter((action) => action.label === "URL");
+  const urls = slot.filter((action) => action.kind === "url");
   const fixed =
-    urls.length < 2 ? slot : slot.filter((action) => action.label !== "URL");
+    urls.length < 2 ? slot : slot.filter((action) => action.kind !== "url");
 
   const controls: {action: Action; label: string}[] = [];
   if (openPath) {
-    const action: Action = {label: "open", text: openPath};
+    const action: Action = {kind: "open", text: openPath};
     controls.push({action, label: button(action, icons)});
   }
   for (const action of fixed) {
@@ -359,7 +300,7 @@ export function buttonControls(
           : actions[choice] === action;
 
         const linked =
-          action.label === "open" && getCapabilities().hyperlinks
+          action.kind === "open" && getCapabilities().hyperlinks
             ? hyperlink(label, pathToFileURL(action.text).href)
             : label;
         const text = theme.style(linked, {
@@ -442,7 +383,7 @@ export function buttonControls(
 
       const hit = hitAt(point);
       if (!hit) return;
-      if (hit.action.label !== "open") return {copy: hit.action.text};
+      if (hit.action.kind !== "open") return {copy: hit.action.text};
 
       // Pi paints its notifications after the buttons, so check that this button
       // isn't covered.
@@ -480,10 +421,10 @@ export function buttonControls(
     },
     hint(theme: Theme, focus: Stop | undefined, choice: number) {
       const hover = pointer && hitAt(pointer);
-      if (!hover || hover.action.label === "open") return;
+      if (!hover || hover.action.kind === "open") return;
 
       const keyboard = focus?.buttons?.copies[choice];
-      if (hover.action.label === "URL") {
+      if (hover.action.kind === "url") {
         return ` Click to copy URL: ${hover.action.text}`;
       }
 

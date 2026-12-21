@@ -1,8 +1,4 @@
-import {
-  highlightCode,
-  type Theme,
-  type ThemeColor,
-} from "@earendil-works/pi-coding-agent";
+import {highlightCode, type Theme} from "@earendil-works/pi-coding-agent";
 import {
   backgroundAnsi,
   type Component,
@@ -22,6 +18,7 @@ import {
   type Body,
   type Call,
   changedFileCount,
+  type Detail,
   groupTitle,
 } from "./activity.js";
 import {type ButtonArea, buttonWidth, callButtons} from "./copy.js";
@@ -35,21 +32,6 @@ import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
 const icon = ICONS.unicode;
-const TOOLS = {
-  Read: {icon: icon.read, fg: "mdLink"},
-  List: {icon: icon.list, fg: "mdLink"},
-  Search: {icon: icon.search, fg: "syntaxType"},
-  Edit: {icon: icon.edit, fg: "toolDiffAdded"},
-  Write: {icon: icon.write, fg: "syntaxVariable"},
-  Bash: {icon: icon.bash, fg: "bashMode"},
-  Tool: {icon: icon.tool, fg: "mdLink"},
-  Notice: {icon: "", fg: "accent"},
-  Codemode: {icon: icon.codemode, fg: "syntaxType"},
-  Section: {icon: "", fg: "muted"},
-} satisfies Record<Call["verb"], {icon: string; fg: ThemeColor}>;
-
-const PATH_VERBS = new Set<Call["verb"]>(["Read", "Edit", "Write", "List"]);
-
 // ─── Text and status ───
 
 function pad(text: string, width: number) {
@@ -59,7 +41,7 @@ function pad(text: string, width: number) {
 function labelColumn(calls: Call[], width: number) {
   const limit = Math.min(16, Math.floor(width / 4));
   return calls.reduce((column, call) => {
-    const size = visibleWidth(call.label ?? call.verb) + 2;
+    const size = visibleWidth(call.label) + 2;
     return size <= limit ? Math.max(column, size) : column;
   }, 8);
 }
@@ -71,7 +53,7 @@ function plain(text: string) {
 }
 
 function compactTarget(
-  verb: Call["verb"],
+  path: boolean,
   text: string,
   room: number,
   buttons: number,
@@ -81,7 +63,7 @@ function compactTarget(
   if (size <= width) return text;
   if (width <= 1) return width === 1 ? "…" : "";
 
-  if (!PATH_VERBS.has(verb)) {
+  if (!path) {
     const head = sliceByColumn(text, 0, width - 1, true);
     const space = head.lastIndexOf(" ");
     if (text[head.length] !== " " && space >= head.length * 0.75) {
@@ -147,7 +129,7 @@ function status(call: Call, theme: Theme, width: number, expanded: boolean) {
   }
 
   if (call.changes) return stats(call.changes, theme);
-  if (call.note) return theme.fg("muted", call.note);
+  if (call.note) return theme.fg("muted", plain(call.note));
 
   const ms = call.durationMs;
   if (ms === undefined || (!call.nested && (width < 60 || ms < 500))) {
@@ -258,7 +240,7 @@ export class ActivityState {
   readonly folds = new Folds(
     () => this.preferences["tools.groups.defaultState"] === "expanded",
   );
-  readonly expandedHere = new WeakSet<Component>();
+  readonly expandedHere = new Set<Component>();
   bodyFocus: {card: Component; target: Component} | undefined;
   changed: Header | undefined;
 
@@ -291,7 +273,7 @@ type ResultArea = {
 // ─── Call rows ───
 
 function marker(call: Call, symbol: string) {
-  if (call.checks) return "  ";
+  if (!symbol && (call.checks || call.kind === "tool")) return "  ";
   return symbol ? symbol + " " : "";
 }
 
@@ -316,16 +298,25 @@ function pathRows(source: string, width: number) {
   return rows;
 }
 
-function targetRows(source: string, call: Call, width: number, next?: string) {
-  if (PATH_VERBS.has(call.verb) && !source.includes("\n")) {
+function targetRows(
+  source: string,
+  target: Call["target"],
+  width: number,
+  next?: string,
+) {
+  if (
+    typeof target === "object" &&
+    target.kind === "path" &&
+    !source.includes("\n")
+  ) {
     const rows = pathRows(source, width);
     if (stripTerminalSequences(next ?? "").trim()) rows.push("");
     return rows;
   }
 
   const rows =
-    call.verb === "Bash"
-      ? highlightCode(source, "bash").flatMap((line) =>
+    typeof target === "object" && target.kind === "code"
+      ? highlightCode(source, target.language).flatMap((line) =>
           wrapTextWithAnsi(line, width),
         )
       : wrapTextWithAnsi(source, width);
@@ -338,18 +329,18 @@ function targetRows(source: string, call: Call, width: number, next?: string) {
 
 function preview(call: Call, expanded: boolean, raw: string, target: string) {
   if (!expanded) return target;
-  if (call.verb === "Bash" && raw === target) {
-    return highlightCode(target, "bash").join("");
+  const value = call.expandedTarget ?? call.target;
+  if (typeof value === "object" && value.kind === "code" && raw === target) {
+    return highlightCode(target, value.language).join("");
   }
 
-  if (
-    ("view" in call && raw !== target) ||
-    (call.nested && call.verb === "Tool")
-  ) {
-    return "";
-  }
+  if ("view" in call && raw !== target) return "";
 
   return target;
+}
+
+function shownTarget(call: Call, body: Body, open: boolean) {
+  return open ? (call.expandedTarget ?? body.target) : body.target;
 }
 
 function callRow(
@@ -360,15 +351,20 @@ function callRow(
   width: number,
   indent: number,
   labelWidth: number,
-  expanded: boolean,
+  requested: boolean,
 ) {
-  const {card, verb, label = verb} = call;
-  const {icon: symbol, fg} = TOOLS[verb];
+  const {card, label, icon: symbol, color} = call;
+  // A header-only row can reveal a clipped target, but has no body to
+  // replace the heading or explain a failure, even during search.
+  const hasBody = hasDetail(call);
+  const expanded = requested && hasBody;
   const space =
     buttonWidth(body.actions, call.openPath) ||
     (expanded && "view" in call ? 5 : 0);
   const right = status(call, theme, width, expanded);
-  const hasBody = hasDetail(call);
+  const shown = shownTarget(call, body, expanded);
+  const value = typeof shown === "string" ? shown : shown.text;
+  const path = typeof shown === "object" && shown.kind === "path";
 
   // Only the painted string and geometry are cached. The preview and actions
   // can change even when a card keeps its identity, so the current renderer
@@ -383,16 +379,18 @@ function callRow(
     call.nested,
     hasBody,
     theme.colors,
-    verb,
+    symbol,
+    color,
+    path,
     label,
-    body.target,
+    value,
     space,
     right,
   ];
 
-  const cacheable = !expanded;
+  const cacheable = !requested;
   const cached = cacheable ? state.foldedRows.get(card) : undefined;
-  if (cached && inputs.every((value, i) => value === cached.inputs[i])) {
+  if (cached && inputs.every((input, i) => input === cached.inputs[i])) {
     return cached.row;
   }
 
@@ -401,11 +399,11 @@ function callRow(
   const glyph = left - indent >= 18 ? marker(call, symbol) : "";
   // Mixing indexed colors would replace the user's terminal palette with RGB.
   const verbLabel = theme.fg(
-    fg,
+    color,
     glyph + pad(label + " ", left - indent >= 18 ? labelWidth : 0),
   );
 
-  const raw = stripTerminalSequences(body.target);
+  const raw = stripTerminalSequences(value).replaceAll("\r\n", "\n");
   const room = left - indent - 2 - visibleWidth(verbLabel);
 
   const failure = failurePreview(call, expanded);
@@ -414,17 +412,17 @@ function callRow(
     : 0;
 
   const target = compactTarget(
-    verb,
+    path,
     replaceControlCharacters(raw).replaceAll(/\s+/gu, " "),
     room,
     space + reserve,
   );
 
-  const full =
-    raw === target || (call.nested && call.verb === "Tool") ? undefined : raw;
+  const full = raw === target ? undefined : raw;
   const expandable = hasBody || !!full;
 
-  const caret = (expanded ? state.icons.expanded : state.icons.collapsed) + " ";
+  const caret =
+    (requested ? state.icons.expanded : state.icons.collapsed) + " ";
   const prefix =
     " " + (expandable ? theme.fg("muted", caret) : "  ") + verbLabel;
   const subtitle = preview(call, expanded, raw, target);
@@ -454,8 +452,20 @@ function callRow(
   return row;
 }
 
+function opensWithImages(call: Call) {
+  return (
+    (call.kind === "section" && !!call.images) ||
+    ((call.kind === "section" || call.nested === true) &&
+      call.imagesInChildren === true)
+  );
+}
+
 function hasDetail(call: Call) {
-  return "view" in call || !!call.detail || !!call.children || !!call.images;
+  return (
+    ("view" in call ? !call.headerOnly : !!call.detail) ||
+    !!call.children ||
+    !!call.images
+  );
 }
 
 function failurePreview(call: Call, expanded: boolean) {
@@ -468,14 +478,14 @@ function foldedPreview(
   full: string | undefined,
   prompt: boolean,
   theme: Theme,
-): {input?: string; render?: Body["detail"]} {
-  if (call.nested || "view" in call || call.children) return {};
+  width: number,
+): {input?: string; detail?: Detail} {
+  if (call.nested || call.target === undefined || call.children) return {};
   if (!pending(call)) return {};
   if (prompt) return {input: full};
 
   const {tail, startedAt} = call;
   if (
-    call.verb !== "Bash" ||
     call.state !== "running" ||
     startedAt === undefined ||
     Date.now() - startedAt < 2000 ||
@@ -486,13 +496,36 @@ function foldedPreview(
   }
 
   return {
-    render: (width) => ({
+    detail: {
       rows: tail.map((line) =>
         theme.fg("muted", truncateToWidth(line, Math.min(88, width), "…")),
       ),
       gutter: 0,
-    }),
+    },
   };
+}
+
+/** Verify the entire visible body before replacing any of Pi's card. */
+function prepare(
+  call: Call,
+  open: boolean,
+  room: number,
+  owned: WeakSet<Component>,
+) {
+  const body = "view" in call ? call.view(open, owned) : call;
+  if (!body) {
+    owned.delete(call.card);
+    return;
+  }
+  const render = open ? body.detail : call.compact;
+  const detail = render?.(room, owned);
+  if (!render || detail) return {body, detail};
+  // The whole card, including its expansion control, returns to Pi.
+  owned.delete(call.card);
+  if (call.kind === "section" || call.nested) {
+    // A synthetic child has no native card to fall back to.
+    return {body, detail: {rows: ["Detail unavailable"], gutter: 0}};
+  }
 }
 
 // ─── Pointer ───
@@ -608,7 +641,7 @@ export function activity(
   const head = calls[0];
   if (!head) throw new Error("An activity group needs a call");
 
-  const tools = calls.filter((call) => call.verb !== "Notice");
+  const tools = calls.filter((call) => call.kind === "tool");
   let group: Header | undefined;
   if (work) {
     group = {kind: "work", card: work};
@@ -690,19 +723,21 @@ export function activity(
   function appendResult(
     lines: string[],
     call: Call,
-    render: Body["detail"],
+    detail: Detail | undefined,
     indent: number,
     fullTarget?: string,
+    shown?: Call["target"],
   ) {
     const left = indent + 2;
     const room = Math.max(1, width - left - 2);
-    const detail = render?.(room, state.expandedHere);
 
     const target = fullTarget
       ?.split("\n")
       .map(replaceControlCharacters)
       .join("\n");
-    const input = target ? targetRows(target, call, room, detail?.rows[0]) : [];
+    const input = target
+      ? targetRows(target, shown, room, detail?.rows[0])
+      : [];
 
     const margin = " ".repeat(left);
     function append(rows: readonly string[], padding: number, source?: string) {
@@ -720,7 +755,7 @@ export function activity(
     const start = lines.length;
     if (detail && detail.rows.length > 0) {
       append(detail.rows, detail.gutter, detail.source);
-    } else if (render && !fullTarget && !call.images) {
+    } else if (detail && !fullTarget && !call.images) {
       append([theme.fg("muted", pending(call) ? "Waiting…" : "No output")], 0);
     }
 
@@ -744,8 +779,9 @@ export function activity(
     row: number,
     indent: number,
     expanded: boolean,
+    compact?: Detail,
   ) {
-    if (!call.images || (call.verb === "Codemode" && expanded)) return;
+    if (!call.images || (call.imagesInChildren && expanded)) return;
     const settings = validImages(call.images);
     if (!settings) return;
 
@@ -771,8 +807,8 @@ export function activity(
     }
 
     for (const line of area.rows) lines.push(" ".repeat(left) + line);
-    if (!expanded && call.compact) {
-      appendResult(lines, call, call.compact, indent);
+    if (!expanded && compact) {
+      appendResult(lines, call, compact, indent);
     }
 
     return area;
@@ -787,15 +823,14 @@ export function activity(
   ) {
     const {card} = call;
 
-    // Opening Codemode moves its images into Output. Open that section too, so
-    // the reader doesn't have to unfold twice to see them larger.
-    if (call.verb === "Section" && call.images) state.folds.openByDefault(card);
+    // Open the image section with its parent so enlarging takes one click.
+    if (opensWithImages(call)) state.folds.openByDefault(card);
 
     const requested = expandAll || state.folds.isOpen({kind: "call", card});
-    const body =
-      "view" in call ? call.view(requested, state.expandedHere) : call;
+    const room = Math.max(1, width - indent - 4);
+    const prepared = prepare(call, requested, room, state.expandedHere);
 
-    if (!body) {
+    if (!prepared) {
       // Expansion changed the renderer's structure. Show the whole native card
       // instead, with its original mouse coordinates.
       const at = lines.length;
@@ -816,6 +851,7 @@ export function activity(
       return;
     }
 
+    const {body, detail} = prepared;
     const {header, left, glyph, full, expandable} = callRow(
       theme,
       state,
@@ -847,15 +883,22 @@ export function activity(
     );
 
     const actions = [...body.actions];
-    const {input, render} = expanded
-      ? {input: full, render: body.detail}
-      : foldedPreview(call, full, state.prompt, theme);
-    if (render || input) {
-      const extra = appendResult(lines, call, render, indent, input);
+    const visible = expanded
+      ? {input: full, detail}
+      : foldedPreview(call, full, state.prompt, theme, room);
+    if (visible.detail || visible.input) {
+      const extra = appendResult(
+        lines,
+        call,
+        visible.detail,
+        indent,
+        visible.input,
+        shownTarget(call, body, expanded && hasDetail(call)),
+      );
       if (extra) actions.push(extra);
     }
 
-    const images = appendImages(lines, call, row, indent, expanded);
+    const images = appendImages(lines, call, row, indent, expanded, detail);
     const metadata = {
       card,
       images,
@@ -871,7 +914,7 @@ export function activity(
     headers.set(row, metadata);
 
     if (expanded && call.children) {
-      const children = call.children();
+      const children = call.children;
       const column = labelColumn(children, width);
       for (const child of children) {
         appendCall(lines, child, column, indent + 2, index);

@@ -2,11 +2,17 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import {identifyCodemode} from "./codemode.js";
 import {ICONS} from "./icons.js";
 import {imageRecords} from "./image-records.js";
+import {ask} from "./presenters/ask.js";
+import {builtin} from "./presenters/builtin.js";
+import {codemode} from "./presenters/codemode.js";
+import {filehooks} from "./presenters/filehooks.js";
+import {subagent} from "./presenters/subagent.js";
+import {createRegistry, type Registry} from "./registry.js";
 import {settingsPanel} from "./settings-ui.js";
 import {DEFAULTS, settings} from "./settings.js";
+import {identifyCodemode} from "./stock.js";
 import {mount} from "./transcript.js";
 
 function loadSettings(ctx: ExtensionContext) {
@@ -20,6 +26,9 @@ export default function presentable(pi: ExtensionAPI) {
 
   let view: ReturnType<typeof mount>;
   let images: ReturnType<typeof imageRecords>;
+  let registry: Registry;
+  let activeSession: ExtensionContext | undefined;
+  let pendingWarnings: string[] | undefined;
   let conflictReported = false;
 
   pi.registerFlag("presentable-inspect", {
@@ -51,6 +60,7 @@ export default function presentable(pi: ExtensionAPI) {
             theme,
             cwd: ctx.cwd,
             preferences,
+            registry,
             requestImages: images.request,
             imageSettings: () => pi.getSettings?.().terminal,
             builtins: () =>
@@ -125,10 +135,48 @@ export default function presentable(pi: ExtensionAPI) {
     if (view) images.end(message.role === "user" ? view.chat : undefined);
   });
 
+  // Pi inserts warnings into the transcript. During a run that would split
+  // the exchange and prevent Work from folding, even across a retry.
+  pi.on("agent_start", () => {
+    pendingWarnings ??= [];
+  });
+
+  pi.on("agent_settled", () => {
+    const warnings = pendingWarnings;
+    pendingWarnings = undefined;
+    for (const message of warnings ?? []) {
+      activeSession?.ui.notify(message, "warning");
+    }
+  });
+
+  pi.on("session_shutdown", () => {
+    activeSession = undefined;
+    pendingWarnings = undefined;
+  });
+
   pi.on("session_start", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
+    activeSession = ctx;
+    pendingWarnings = undefined;
     conflictReported = false;
     images = imageRecords(ctx.sessionManager);
-    if (ctx.mode === "tui") preferences = loadSettings(ctx).effective;
+    registry = createRegistry(
+      (register) => {
+        register("presentable/builtin", builtin);
+        register("presentable/codemode", codemode);
+        register("presentable/filehooks", filehooks);
+        register("presentable/subagent", subagent);
+        register("presentable/rpiv-ask", ask);
+        pi.events.emit("presentable:register:v1", register);
+      },
+      (id, reason) => {
+        if (activeSession !== ctx) return;
+        const message = `Presentable: ${id}: ${reason}`;
+        if (pendingWarnings) pendingWarnings.push(message);
+        else ctx.ui.notify(message, "warning");
+      },
+    );
+    preferences = loadSettings(ctx).effective;
     enable(ctx);
   });
 

@@ -398,6 +398,7 @@ Check **both** the send count and the final status for each GET sequence.
     true,
     {
       event: "turn_end",
+      outcome: "failed",
       touchedFiles: [path],
       changedFiles: [],
       executedHooks: [
@@ -499,6 +500,7 @@ function run(...prompt: string[]) {
         HOME: home,
         PI_CODING_AGENT_DIR: agent,
         PI_OFFLINE: "1",
+        PI_HYPERLINKS: process.env.PI_HYPERLINKS,
         PRESENTABLE_DEMO: home,
         PRESENTABLE_COMPAT: compat ? "1" : "0",
         PATH: process.env.PATH,

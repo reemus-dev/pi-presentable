@@ -111,9 +111,10 @@ records parallel results only once the whole batch finishes, from the same
 result it gave the card. Only a `message_end` handler can make them differ. Keep
 the card's images then, as Pi does until the session reopens.
 
-Preserve custom controls and redactions. Never mine arguments or private details
-for previews. Leave opaque image layouts native. Don't suppress an independent
-preview by extension name or because the pixels match.
+Preserve custom controls and redactions. Use verified image blocks, never
+arguments or private details, for previews. Presenters can place them in a
+section but cannot supply image data. Leave opaque image layouts native. Don't
+suppress an independent preview by extension name or because the pixels match.
 
 **Custom messages:** Pi appends no image pairs to these cards. Its default
 renderer shows only text. An extension can display its own images, omit them or

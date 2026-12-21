@@ -16,7 +16,8 @@ Presentable useful without a particular terminal, plugin or configuration.
 Use structure, not terminal detection, to decide what gets an action. The same
 reference should work at any width. Leave ordinary paths to the terminal, even
 in backticks, commands, diffs and logs. Preserve links and controls supplied by
-other renderers. Never infer targets from their private arguments or results.
+other renderers. Generic composition never infers targets from private arguments
+or results. A presenter can explicitly supply a recognized `openPath`.
 
 For a verified stock heading, use the complete path argument as Pi resolves it,
 not the displayed label. Omit Open on queued, cancelled and unexecuted calls. An

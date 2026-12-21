@@ -23,9 +23,10 @@ when mapping is uncertain. Repeated text alone cannot identify a source row.
 
 ## Explicit actions
 
-Offer only sources that exist. Use the tool sources below only for verified
-stock renderers. Strip terminal controls from output. Label truncated output and
-partial reads as excerpts.
+Offer only sources that exist. The built-in presenters below require verified
+stock renderers. Other explicit presenters can supply sources they recognize and
+know are safe. Generic composition uses only displayed content. Strip terminal
+controls from output. Label truncated output and partial reads as excerpts.
 
 | Content               | Copy source                                                      |
 | --------------------- | ---------------------------------------------------------------- |

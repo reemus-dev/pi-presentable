@@ -279,7 +279,7 @@ function actionHint(
   const action = focus.buttons?.copies[choice];
   if (action) {
     const copy = hint("C", `Copy ${action.label}`);
-    if (action.label === "URL") return ` ${copy}  ${next}  ${action.text}`;
+    if (action.kind === "url") return ` ${copy}  ${next}  ${action.text}`;
     const keys = ` ${copy}${cycle}  ${edit}`;
     const prefix = ` ${move}  ${enter} `;
     return visibleWidth(prefix + keys) <= room ? prefix + keys : keys;

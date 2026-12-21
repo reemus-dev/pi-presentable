@@ -14,6 +14,10 @@ first call stays first and the failure stays visible when folded. The unfamiliar
 policy review must open inside the four-call group with one heading and one
 disclosure. Check both its call and result, including any interactive controls.
 
+At a pending Edit prompt, check that the recorded preview appears before
+execution. Check the final diff and patch copy again after reopening. Verify a
+heading-only presenter preserves a custom renderer's controls and redactions.
+
 Inspect with `F4` and a draft in place. Check paging away and returning with
 `Enter`, the native prompt, `↓ Latest`, reload and return to native rendering.
 

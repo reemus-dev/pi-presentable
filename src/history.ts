@@ -83,7 +83,7 @@ function groupCalls(items: Item[]) {
   for (const item of items) {
     const prior = groups.at(-1);
     const run =
-      prior && "calls" in prior && prior.calls.at(-1)?.verb !== "Notice"
+      prior && "calls" in prior && prior.calls.at(-1)?.kind !== "notice"
         ? prior
         : undefined;
 
@@ -94,7 +94,7 @@ function groupCalls(items: Item[]) {
     }
 
     if ("notice" in item) {
-      if (run && item.notice.checks === "turn_end") run.calls.push(item.notice);
+      if (run && item.notice.checks === "turn") run.calls.push(item.notice);
       else groups.push({calls: [item.notice]});
       continue;
     }
@@ -122,7 +122,7 @@ function standalone(group: Group | undefined) {
   const [call] = group.calls;
   return (
     group.calls.length === 1 &&
-    call?.verb === "Notice" &&
+    call?.kind === "notice" &&
     !call.checks &&
     !call.milestone
   );
@@ -154,7 +154,7 @@ function workCalls(groups: Group[], start: number) {
     }
   }
 
-  if (!calls.some((call) => call.verb !== "Notice")) return;
+  if (!calls.some((call) => call.kind === "tool")) return;
   return calls;
 }
 

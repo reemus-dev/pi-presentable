@@ -7,9 +7,15 @@
     "pi-package"
   ],
   "files": [
-    "src"
+    "src",
+    "PRESENTERS.md"
   ],
   "type": "module",
+  "exports": {
+    "./api": {
+      "types": "./src/api.ts"
+    }
+  },
   "dependencies": {
     "@silvia-odwyer/photon-node": "0.3.4",
     "diff": "8.0.4"

@@ -101,13 +101,15 @@ event history or fixture metadata. Pi can insert a status while streaming, for
 example when restoring queued input. Leave it visible between groups and verify
 the next card as usual.
 
-`src/stock.ts` recognizes stock renderers for specialized presentation. See
-[tool activity](activity.md) for how to compose renderers and when to leave
-content native.
+`src/stock.ts` verifies stock renderers and reads Pi's pending Edit preview.
+Keep host fields out of [presenters](../../PRESENTERS.md). `src/index.ts`
+collects a fresh registry before mounting each TUI session. See
+[tool activity](activity.md) for composition and fallback.
 
-`src/frame.ts` reuses settled activity. Keep live results and custom renderers
-out of the settled cache. Their visible content can change independently of the
-recorded result.
+Cache descriptions by registry, theme and the input snapshots Pi replaces.
+`src/frame.ts` can reuse settled rows with fixed headings. Keep in-flight
+results, images and native views out of that cache. Their visible content can
+change independently of the recorded result.
 
 ## Proposed Pi hooks
 

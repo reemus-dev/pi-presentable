@@ -188,8 +188,8 @@ type CachedActivity = {
 /**
  * Rendered activity, keyed by the card that owns its heading.
  *
- * Running calls, custom renderers, and open or focused rows aren't stored. They
- * can change while every value that `groupView` compares stays the same.
+ * Running calls, native views, images, and open or focused rows aren't stored.
+ * They can change while every value that `groupView` compares stays the same.
  */
 const activitiesByCard = new WeakMap<Component, CachedActivity>();
 
@@ -228,6 +228,7 @@ function groupView(
       (call) =>
         call.state !== "running" &&
         call.state !== "queued" &&
+        !call.images &&
         !("view" in call) &&
         (work !== undefined ||
           (!state.folds.isOpen({kind: "call", card: call.card}) &&
@@ -431,6 +432,7 @@ export function renderChat(
   view.children = groups.map((group, index) => {
     if ("component" in group) {
       const {component} = group;
+      state.expandedHere.delete(component);
       if (component instanceof SkillInvocationMessageComponent) {
         const meta: MessageLayout = {local: [], spans: []};
         messages.set(index, meta);

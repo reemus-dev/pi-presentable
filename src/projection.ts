@@ -15,14 +15,17 @@ import {
   Spacer,
   Text,
 } from "@earendil-works/pi-tui";
-import {observedStart} from "./activity.js";
+import {type Call, observedStart, type ResultImages} from "./activity.js";
+import type {ToolContext, ToolPresentation} from "./api.js";
 import {proseRole} from "./conversation.js";
 import {outputText} from "./copy.js";
 import {timelineEvent} from "./events.js";
 import {type Item, ThinkingBox} from "./history.js";
 import type {Prose} from "./messages.js";
-import {nativeCall, notice, validImages} from "./native.js";
-import {changeCache, stockCall} from "./stock.js";
+import {invalidateNotice, nativeCall, notice, validImages} from "./native.js";
+import type {Registry} from "./registry.js";
+import {liveDiff, stockRenderer} from "./stock.js";
+import {presentedCall} from "./tool.js";
 
 // ─── Pi's private fields ───
 
@@ -96,6 +99,8 @@ const Card = Compile(
     ),
     isPartial: Type.Boolean(),
     executionStarted: Type.Boolean(),
+    argsComplete: Type.Optional(Type.Boolean()),
+    cwd: Type.Optional(Type.String()),
     expanded: Type.Boolean(),
     result: Type.Optional(
       Type.Object({
@@ -114,7 +119,7 @@ const Card = Compile(
 );
 
 export type CardFields = ReturnType<typeof Card.Parse>;
-export type ToolPart = Type.Static<typeof Tool>;
+type ToolPart = Type.Static<typeof Tool>;
 
 type StopReason = ReturnType<
   typeof Assistant.Parse
@@ -143,11 +148,124 @@ function callState(fields: CardFields, stop: StopReason) {
   return "failed";
 }
 
+type Tools = {builtins: ReadonlySet<string>; registry: Registry; cwd: string};
+
+// One live sibling prevents reuse of a whole batch. Retain static rows (and
+// their lazily formatted diffs) independently while those siblings update.
+type Presentation = {
+  inputs: readonly unknown[];
+  description?: ToolPresentation;
+  call?: Call;
+};
+const presented = new WeakMap<Component, Presentation>();
+
+function present(
+  card: ToolExecutionComponent,
+  fields: CardFields,
+  input: ToolContext,
+  registry: Registry,
+  theme: Theme,
+  images?: ResultImages,
+): Item | undefined {
+  const definition = fields.toolDefinition;
+  const inputs = [
+    registry,
+    theme.colors,
+    definition,
+    definition?.renderCall,
+    definition?.renderResult,
+    definition?.renderShell,
+    input.name,
+    input.args,
+    input.argsComplete,
+    input.isPartial,
+    input.native.label,
+    input.state,
+    input.result,
+    input.cwd,
+    input.native.isStock,
+    input.native.liveDiff,
+  ];
+  const prior = presented.get(card);
+  let current: Presentation;
+  if (prior && inputs.every((value, index) => value === prior.inputs[index])) {
+    current = prior;
+  } else {
+    // Pi replaces argument and result snapshots on updates. Remember declines
+    // too, so broken candidates don't run again on unrelated frames.
+    current = {inputs, description: registry.resolve(input, theme)};
+    presented.set(card, current);
+  }
+  if (!current.description) return;
+  if (current.call) return {call: current.call};
+  const call = presentedCall(
+    card,
+    fields,
+    input,
+    current.description,
+    theme,
+    images,
+  );
+  if (!call) return {component: card};
+  if (!("view" in call)) current.call = call;
+  return {call};
+}
+
+function toolItem(
+  part: ToolPart,
+  card: ToolExecutionComponent,
+  fields: CardFields,
+  stop: StopReason,
+  {registry, builtins, cwd}: Tools,
+  theme: Theme,
+  images?: ResultImages,
+): Item {
+  const state = callState(fields, stop);
+  if (registry.has(part.name)) {
+    const isStock = builtins.has(part.name) && stockRenderer(card, fields);
+    // Pi calls setArgsComplete on live cards only. Restored results also
+    // establish completeness, except synthetic errors on interrupted calls.
+    const input: ToolContext = {
+      name: part.name,
+      args: part.arguments,
+      argsComplete:
+        stop !== "error" &&
+        stop !== "aborted" &&
+        stop !== "length" &&
+        (fields.argsComplete === true ||
+          fields.executionStarted ||
+          !fields.isPartial),
+      cwd: fields.cwd ?? cwd,
+      state,
+      isPartial: fields.isPartial,
+      result: fields.result,
+      native: {
+        label: fields.toolDefinition?.label,
+        isStock,
+        liveDiff: isStock ? liveDiff(card, fields) : undefined,
+      },
+    };
+    const item = present(card, fields, input, registry, theme, images);
+    if (item) return item;
+  }
+
+  const call = nativeCall(
+    card,
+    part.name,
+    state,
+    fields.toolDefinition,
+    images,
+  );
+  return call
+    ? {call: {...call, durationMs: fields.result?.durationMs}}
+    : {component: card};
+}
+
 function callItem(
   part: ToolPart,
   sibling: Component | undefined,
   stop: StopReason,
-  builtins: ReadonlySet<string>,
+  tools: Tools,
   theme: Theme,
 ): Item | undefined {
   if (!(sibling instanceof ToolExecutionComponent)) {
@@ -177,23 +295,7 @@ function callItem(
     if (!validImages(images)) return {component: sibling};
   }
 
-  const state = callState(fields, stop);
-  if (builtins.has(part.name)) {
-    const call = stockCall(part, sibling, fields, state, theme, images);
-    if (call) return {call};
-  }
-
-  const call = nativeCall(
-    sibling,
-    part.name,
-    state,
-    fields.toolDefinition,
-    images,
-  );
-
-  return call
-    ? {call: {...call, durationMs: fields.result?.durationMs}}
-    : {component: sibling};
+  return toolItem(part, sibling, fields, stop, tools, theme, images);
 }
 
 // ─── Messages ───
@@ -246,7 +348,7 @@ function assistantItems(
   assistant: AssistantMessageComponent,
   siblings: readonly Component[],
   start: number,
-  builtins: ReadonlySet<string>,
+  tools: Tools,
   theme: Theme,
 ) {
   const parts = assistantContent(assistant, theme);
@@ -276,7 +378,7 @@ function assistantItems(
       next += 2;
     }
 
-    const item = callItem(part, siblings[next++], stopReason, builtins, theme);
+    const item = callItem(part, siblings[next++], stopReason, tools, theme);
     if (!item) return false;
 
     ids.add(part.id);
@@ -356,18 +458,34 @@ function assistantItems(
 
 type Batch = NonNullable<ReturnType<typeof assistantItems>>;
 
+function sameRenderer(card: ToolExecutionComponent) {
+  const definition: unknown = card["toolDefinition"];
+  if (typeof definition !== "object" || definition === null) {
+    return () => card["toolDefinition"] === definition;
+  }
+  const call: unknown = Reflect.get(definition, "renderCall");
+  const result: unknown = Reflect.get(definition, "renderResult");
+  const shell: unknown = Reflect.get(definition, "renderShell");
+  return () =>
+    card["toolDefinition"] === definition &&
+    Reflect.get(definition, "renderCall") === call &&
+    Reflect.get(definition, "renderResult") === result &&
+    Reflect.get(definition, "renderShell") === shell;
+}
+
 /**
  * Returns a function that reuses `batch` while everything it was built from is
  * unchanged, or nothing if the batch isn't settled.
  *
  * Pi replaces the content container's children on updates, including hidden
  * thinking changes, and replaces the tool result in `updateResult`, so
- * comparing identities is enough. In-flight cards, custom renderers and batches
+ * comparing identities is enough. In-flight cards, native views and batches
  * with unmatched cards aren't reused.
  */
 function settledBatch(
   assistant: AssistantMessageComponent,
   batch: Batch,
+  tools: Tools,
   theme: Theme,
 ) {
   const body = assistant.children[0];
@@ -382,10 +500,12 @@ function settledBatch(
 
   const children = body.children;
   const colors = theme.colors;
+  const installed = tools.registry;
   const cards: {
     card: ToolExecutionComponent;
     result: unknown;
-    definition: unknown;
+    sameRenderer: () => boolean;
+    builtin: boolean;
     name: string;
   }[] = [];
 
@@ -395,7 +515,6 @@ function settledBatch(
     if (
       !(card instanceof ToolExecutionComponent) ||
       "view" in item.call ||
-      item.call.children ||
       item.call.images ||
       card["isPartial"] !== false ||
       card["result"] === undefined
@@ -409,7 +528,8 @@ function settledBatch(
       name,
       card,
       result: card["result"],
-      definition: card["toolDefinition"],
+      sameRenderer: sameRenderer(card),
+      builtin: tools.builtins.has(name),
     });
   }
 
@@ -417,10 +537,11 @@ function settledBatch(
   return (
     siblings: readonly Component[],
     start: number,
-    builtins: ReadonlySet<string>,
+    {builtins, registry}: Tools,
     current: Theme,
   ) => {
     if (
+      registry !== installed ||
       current.colors !== colors ||
       assistant["lastMessage"] !== message ||
       assistant["isStreaming"] !== false ||
@@ -433,14 +554,14 @@ function settledBatch(
     for (let i = 0; i < cards.length; i++) {
       const saved = cards[i];
       if (!saved) return;
-      const {card, result, definition} = saved;
+      const {card, result} = saved;
       if (
         siblings[start + i] !== card ||
         card["result"] !== result ||
         card["isPartial"] !== false ||
-        card["toolDefinition"] !== definition ||
+        !saved.sameRenderer() ||
         card["toolName"] !== saved.name ||
-        !builtins.has(saved.name)
+        builtins.has(saved.name) !== saved.builtin
       ) {
         return;
       }
@@ -457,7 +578,8 @@ const settled = new WeakMap<
 
 export function invalidateProjection(children: readonly Component[]) {
   for (const child of children) {
-    changeCache.delete(child);
+    presented.delete(child);
+    invalidateNotice(child);
     if (child instanceof AssistantMessageComponent) settled.delete(child);
   }
 }
@@ -480,7 +602,7 @@ function needsSpacer(prior: Item) {
 
 export function project(
   children: readonly Component[],
-  builtins: ReadonlySet<string>,
+  tools: Tools,
   theme: Theme,
 ): Item[] {
   const items: Item[] = [];
@@ -492,10 +614,10 @@ export function project(
     }
 
     if (child instanceof AssistantMessageComponent) {
-      let batch = settled.get(child)?.(children, index + 1, builtins, theme);
+      let batch = settled.get(child)?.(children, index + 1, tools, theme);
       if (!batch) {
-        batch = assistantItems(child, children, index + 1, builtins, theme);
-        const reuse = batch && settledBatch(child, batch, theme);
+        batch = assistantItems(child, children, index + 1, tools, theme);
+        const reuse = batch && settledBatch(child, batch, tools, theme);
         if (reuse) settled.set(child, reuse);
         else settled.delete(child);
       }
@@ -539,7 +661,8 @@ export function project(
         },
       });
     } else {
-      const entry = timelineEvent(child) ?? notice(child);
+      const entry =
+        timelineEvent(child) ?? notice(child, tools.registry, theme, tools.cwd);
       items.push(entry ? {notice: entry} : {component: child});
     }
   }

@@ -30,6 +30,8 @@ Include refactors and optimizations that could affect the experience.
 - [Tool activity](.agents/context/activity.md): Work, folds, groups, tool and
   notice rendering, diffs and nested calls. Start with `src/history.ts` and
   `src/presentation.ts`.
+- [Presenters](PRESENTERS.md): the public API for bundled and external tools,
+  custom messages and session entries. Start with `src/api.ts`.
 - [Interaction](.agents/context/interaction.md): inspection, input, navigation,
   scrolling, scrollbar markers, search and returning to a session. Start with
   `src/navigation.ts`.

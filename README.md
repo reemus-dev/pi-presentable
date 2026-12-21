@@ -9,6 +9,8 @@ features depend on Pi internals that can change between releases.
 - **Syntax highlighting** for shell commands and code changes.
 - **Word-level diffs** with old and new line numbers.
 - **Custom tool support** with preserved formatting and controls.
+  [Write a presenter](PRESENTERS.md) to customize how your extension’s tools,
+  messages and entries appear.
 - **Group and inspect activity** in live and reopened sessions.
 - **New since you left** marker in terminals that report focus changes.
 

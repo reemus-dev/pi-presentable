@@ -12,6 +12,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import type {DiffLine} from "./api.js";
 import {fill} from "./surfaces.js";
 
 type Line = {
@@ -26,44 +27,6 @@ function clean(text: string) {
   return replaceControlCharacters(
     stripTerminalSequences(text).replaceAll("\t", "   "),
   );
-}
-
-/**
- * Reads Pi's numbered diff.
- *
- * Context rows carry the old line number and additions the new one. Skipped
- * context advances both equally, so the running difference survives gaps.
- */
-export function parseEdit(diff: string) {
-  const lines: Line[] = [];
-  let added = 0;
-  let removed = 0;
-
-  for (const row of diff.split("\n")) {
-    if (row.trim() === "...") {
-      lines.push({old: "", next: "", sign: " ", text: "…", source: "…"});
-      continue;
-    }
-
-    const match = /^([ +-]) *(\d+) (.*)$/u.exec(row);
-    if (!match) return;
-    const [, sign = "", number = "", text = ""] = match;
-    const old = sign === "+" ? "" : number;
-
-    let next = "";
-    if (sign === "+") {
-      added++;
-      next = number;
-    } else if (sign === "-") {
-      removed++;
-    } else {
-      next = String(Number(number) + added - removed);
-    }
-
-    lines.push({old, next, sign, text: clean(text), source: text});
-  }
-
-  return {lines, added, removed};
 }
 
 const SEGMENTER = new Intl.Segmenter(undefined, {granularity: "word"});
@@ -182,8 +145,14 @@ function emphasizeRun(
   }
 }
 
+// [UNTIL] Pi's extension lookup ignores inherited keys such as `constructor`.
+function fileLanguage(path: string) {
+  const language: unknown = getLanguageFromPath(path);
+  return typeof language === "string" ? language : undefined;
+}
+
 function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
-  const language = getLanguageFromPath(path);
+  const language = fileLanguage(path);
   const styled = new Map<Line, string>();
 
   /**
@@ -242,11 +211,20 @@ function styleEdit(lines: readonly Line[], path: string, theme: Theme) {
 }
 
 export function renderEdit(
-  lines: readonly Line[],
+  diff: readonly DiffLine[],
   path: string,
   width: number,
   theme: Theme,
 ) {
+  const lines = diff.map((line): Line => {
+    if (line.kind === "gap") {
+      return {old: "", next: "", sign: " ", text: "…", source: "…"};
+    }
+    const old = line.kind === "added" ? "" : String(line.old);
+    const next = line.kind === "removed" ? "" : String(line.next);
+    const sign = {added: "+", removed: "-", context: " "}[line.kind];
+    return {old, next, sign, text: clean(line.text), source: line.text};
+  });
   const digits = lines.reduce(
     (size, row) => Math.max(size, row.old.length, row.next.length),
     1,
@@ -291,13 +269,14 @@ export function renderWrite(
   path: string,
   width: number,
   theme: Theme,
+  language = fileLanguage(path),
 ) {
   if (!content) return {rows: [theme.fg("muted", "Empty file")], gutter: 0};
 
   const source = content.replaceAll("\r\n", "\n").replace(/\n$/u, "");
   const lines = highlightCode(
     source.split("\n").map(clean).join("\n"),
-    getLanguageFromPath(path),
+    language,
   );
 
   const digits = String(lines.length).length;

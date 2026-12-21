@@ -99,7 +99,9 @@ export function timelineEvent(component: Component): Call | undefined {
 
   return {
     card: component,
-    verb: "Notice",
+    kind: "notice",
+    icon: "",
+    color: "accent",
     milestone: true,
     state: "done",
     label: compacted ? "Context compacted" : "Branch summary",

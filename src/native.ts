@@ -3,6 +3,7 @@ import {Compile} from "typebox/compile";
 import {
   CustomMessageComponent,
   DynamicBorder,
+  type Theme,
   ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -11,19 +12,20 @@ import {
   Container,
   getCapabilities,
   Image,
-  Markdown,
   MouseRegion,
-  replaceControlCharacters,
   Spacer,
   stripTerminalSequences,
   Text,
 } from "@earendil-works/pi-tui";
 import type {Body, Call, ResultImages} from "./activity.js";
-import type {CopyAction} from "./copy.js";
+import type {NoticePresentation} from "./api.js";
+import {bodyText, plain, withoutLinks} from "./copy.js";
+import {decorateBody, structuredDetail} from "./detail.js";
 import {ICONS} from "./icons.js";
 import {markdownAction} from "./messages.js";
 import type {CardFields} from "./projection.js";
-import {questionReceipt} from "./questions.js";
+import type {Registry} from "./registry.js";
+import {isEditCallBox, resolveToolPath} from "./stock.js";
 
 const Metadata = Type.Object({customType: Type.String()});
 const NoticeMetadata = Compile(Metadata);
@@ -51,7 +53,7 @@ const Child = Compile(
 
 // ─── Expansion ───
 
-export function expand(
+function expand(
   card: ToolExecutionComponent,
   expandedHere: WeakSet<Component>,
 ) {
@@ -63,6 +65,68 @@ export function expand(
     // bypass.
     card.setExpanded(true);
   }
+}
+
+/**
+ * Renders Pi's expanded result with its syntax colors, truncation warnings and
+ * timers, but without the native title and success box.
+ */
+export function nativeResult(
+  card: ToolExecutionComponent,
+  width: number,
+  expandedHere: WeakSet<Component>,
+  open: boolean,
+  images?: ResultImages,
+) {
+  if (open) expand(card, expandedHere);
+  else if (expandedHere.delete(card)) card.setExpanded(false);
+
+  // Pi mounts fallback text in the result region without caching a renderer.
+  const layout = toolParts(card, images);
+  if (!layout || hasImage(layout.parts)) return;
+  if (
+    layout.resultAt === undefined &&
+    card["result"] !== undefined &&
+    !emptyFallback(card)
+  ) {
+    return;
+  }
+  const content = new Container();
+  content.children = layout.parts.slice(layout.resultAt ?? layout.parts.length);
+  const lines = content.render(width);
+  // Skip Pi's leading blank row only for passive output. Keep the original
+  // coordinates when an extension supplies a control inside its result.
+  const passive = content.children.every(
+    (part) => heading(part) !== undefined || separator(part, Spacer),
+  );
+  const rows = passive && lines[0]?.trim() === "" ? lines.slice(1) : lines;
+  return {rows, gutter: 0, content: passive ? undefined : content};
+}
+
+const Fallback = Compile(
+  Type.Object({
+    toolDefinition: Type.Object({
+      renderCall: Type.Function([], Type.Unknown()),
+      renderResult: Type.Optional(Type.Undefined()),
+    }),
+    getTextOutput: Type.Function([], Type.String()),
+  }),
+);
+
+// Pi omits the fallback region for empty output. Verify that the only
+// remaining region is the call, not a result we failed to separate.
+function emptyFallback(card: ToolExecutionComponent) {
+  const shell = card.children[1];
+  if (!(shell instanceof Box || shell instanceof Container)) return false;
+  const [region] = shell.children;
+  const candidate: unknown = card;
+  return (
+    shell.children.length === 1 &&
+    region instanceof MouseRegion &&
+    region["child"] === card["callRendererComponent"] &&
+    Fallback.Check(candidate) &&
+    candidate.getTextOutput() === ""
+  );
 }
 
 export function restoreExpansion(card: Component) {
@@ -211,34 +275,26 @@ function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
 
   const parts: Component[] = [];
   let resultAt;
+  let editBox = false;
   for (const [index, region] of shell.children.entries()) {
     if (index === 1) resultAt = parts.length;
     if (!(region instanceof MouseRegion)) return;
     const child: unknown = region["child"];
     if (!Child.Check(child)) return;
-    if (plainContainer(child)) parts.push(...child.children);
-    else parts.push(child);
+    if (plainBox(child) && isEditCallBox(card, child)) {
+      editBox = true;
+      parts.push(...child.children);
+    } else if (plainContainer(child)) {
+      parts.push(...child.children);
+    } else {
+      parts.push(child);
+    }
   }
 
-  return {parts, resultAt};
+  return {parts, resultAt, editBox};
 }
 
 // ─── Titles and text ───
-
-/**
- * Removes ordinary colors and emphasis.
- *
- * It returns nothing when other control sequences remain, because stripping
- * those could expose concealed text.
- */
-function plain(text: string) {
-  const value = text.replaceAll(
-    // oxlint-disable-next-line no-control-regex -- only foreground, emphasis and resets
-    /\u001B\[(?:0|1|2|3|4|22|22;39|23|24|3\d|9\d|38;5;\d+|38;2;\d+;\d+;\d+)m/gu,
-    "",
-  );
-  return replaceControlCharacters(value) === value ? value : undefined;
-}
 
 function heading(component: Component | undefined) {
   if (
@@ -256,31 +312,15 @@ function heading(component: Component | undefined) {
   return typeof text === "string" ? text : undefined;
 }
 
-function bodyText(rows: readonly string[]): CopyAction | undefined {
-  const lines = [];
-  for (const row of rows) {
-    // Remove only the hyperlink anchors and keep the text between them.
-    const line = plain(
-      // oxlint-disable-next-line no-control-regex -- OSC 8 hyperlink targets
-      row.replaceAll(/\u001B\]8;[^\u001B\u0007]*(?:\u0007|\u001B\\)/gu, ""),
-    );
-    if (line === undefined) return;
-    lines.push(line.trimEnd());
-  }
-
-  const text = lines.join("\n").trimEnd();
-  if (text) return {label: "displayed text", text};
-}
-
 function readable(name: string) {
   return name
     .replaceAll(/[_-]+/gu, " ")
     .replace(/^./u, (first) => first.toUpperCase());
 }
 
-function splitTitle(text: string, names: string[]) {
+function splitTitle(text: string, names: string[], keepLinks = false) {
   const [first = "", ...rest] = text.split("\n");
-  const line = plain(first)?.trim();
+  const line = plain(keepLinks ? first : withoutLinks(first))?.trim();
   if (!line) return;
 
   for (const name of names) {
@@ -300,71 +340,13 @@ function splitTitle(text: string, names: string[]) {
   }
 }
 
-/**
- * Puts the hook names and outcome in the header and moves the renderer's
- * bookkeeping beneath them.
- *
- * This applies only when both of its plain text rows match.
- */
-function hookReport(target: string, parts: Component[]) {
-  const match =
-    /^[✓✗] (\S+) · (\d+) hooks · (\d+) failed · (\d+) files · (\d+) changed · continue=(yes|no|unknown)$/u.exec(
-      target,
-    );
-  const hooks = plain(heading(parts[1]) ?? "");
-  if (!match || !hooks?.startsWith("Hooks: ")) return;
-
-  const [, event, count, failed, files, changed, proceed] = match;
-  const names = hooks.slice(7) || "No hooks";
-  const details = `${event} · ${count} ${count === "1" ? "hook" : "hooks"} · ${failed} failed · ${files} ${files === "1" ? "file" : "files"} · continue=${proceed}`;
-
-  return {
-    target: changed === "0" ? names : `${names} · ${changed} changed`,
-    parts: [new Text(details, 0, 0), ...parts.slice(2)],
-  };
-}
-
-function toolSummary(
-  suffix: string,
-  name: string,
-  state: Call["state"],
-  prompt?: Component,
-) {
-  let target = suffix;
-  if (name === "subagent") {
-    target = target.replace(/^(?:\[ok\]|[✓↻◌✗]) • /u, "");
-  } else if (state === "done") {
-    target = target.replace(/^(?:\[ok\]|✓) • /u, "");
-  } else if (state === "running" || state === "queued") {
-    target = target.replace(/^[↻◌] • /u, "");
-  } else if (state === "failed") {
-    target = target.replace(/^✗ • /u, "");
+function toolSummary(target: string, state: Call["state"]) {
+  if (state === "done") return target.replace(/^(?:\[ok\]|✓) • /u, "");
+  if (state === "running" || state === "queued") {
+    return target.replace(/^[↻◌] • /u, "");
   }
-  if (name !== "subagent") return target;
-
-  const fields = target.split(" • ");
-  const count = fields.at(-1);
-  if (fields.length < 3 || !count || !/^\d+ tools?$/u.test(count)) {
-    return target;
-  }
-
-  fields.pop();
-  const assignment = fields.slice(1).join(" • ");
-  const full: unknown =
-    prompt instanceof Markdown ? prompt["text"] : heading(prompt);
-  if (typeof full === "string") {
-    const prefix = assignment.replace(/(?:…|\.{3})$/u, "").trimEnd();
-    const normalized = full.replaceAll(/\s+/gu, " ").trim();
-    if (
-      normalized === assignment ||
-      (prefix && prefix !== assignment && normalized.startsWith(prefix))
-    ) {
-      fields.splice(1);
-    }
-  }
-
-  fields.splice(1, 0, count);
-  return fields.join(" · ");
+  if (state === "failed") return target.replace(/^✗ • /u, "");
+  return target;
 }
 
 // ─── Composing ───
@@ -422,18 +404,25 @@ function separator(
   );
 }
 
+type NativeBody = Omit<Body, "target"> & {target: string};
+
 function compose(
-  parts: Component[],
+  {
+    parts,
+    resultAt = 0,
+    editBox,
+  }: {parts: Component[]; resultAt?: number; editBox?: boolean},
   names: string[],
   open: boolean,
   state?: Call["state"],
-  resultAt = 0,
-): Body {
+): NativeBody {
   let start = 0;
   while (start < parts.length && heading(parts[start]) === "") start++;
 
   const text = heading(parts[start]);
-  const title = text ? splitTitle(text, names) : undefined;
+  // Keep extension links actionable in the open body. Stock Edit already
+  // has its own path heading and Open action.
+  const title = text ? splitTitle(text, names, open && !editBox) : undefined;
   if (title) {
     start++;
     // The native title's own rule is redundant under the highlighted header.
@@ -444,16 +433,9 @@ function compose(
   }
 
   const suffix = title?.target ?? "";
-  const target = state
-    ? toolSummary(
-        suffix,
-        names[0] ?? "",
-        state,
-        open ? parts[start] : undefined,
-      )
-    : suffix;
+  const target = state ? toolSummary(suffix, state) : suffix;
 
-  const body: Body = {target, actions: []};
+  const body: NativeBody = {target, actions: []};
   if (!open) return body;
 
   const children = parts.slice(start);
@@ -487,40 +469,72 @@ function noticeParts(component: Container) {
   return body ? [body] : [];
 }
 
-/**
- * The harness records outcomes even if the renderer changes its wording.
- *
- * This reads only the check classification, not hook commands, names or output.
- */
-const HookDetails = Compile(
+const Message = Compile(
   Type.Object({
-    event: Type.String(),
-    executedHooks: Type.Array(Type.Object({code: Type.Integer()}), {
-      minItems: 1,
-    }),
+    customType: Type.String(),
+    content: Type.Union([
+      Type.String(),
+      Type.Array(
+        Type.Object({type: Type.String(), text: Type.Optional(Type.String())}),
+      ),
+    ]),
+    details: Type.Optional(Type.Unknown()),
   }),
 );
 
-function noticeStatus(name: string, metadata: object, summary: string) {
-  const marked = /^[✗×✕✖]/u.test(summary);
-  if (name !== "filehooks") return {failed: marked};
+type NoticeCache = {
+  inputs: readonly unknown[];
+  description?: NoticePresentation;
+};
 
-  const details = "details" in metadata ? metadata.details : undefined;
-  if (!HookDetails.Check(details)) return {failed: marked};
+const notices = new WeakMap<Component, NoticeCache>();
 
-  const failed = marked || details.executedHooks.some(({code}) => code !== 0);
-  const {event} = details;
-  if (event !== "turn_end" && event !== "agent_before_settle") return {failed};
-
-  return {
-    failed,
-    checks: event,
-    label: event === "turn_end" ? "Checks" : "Final checks",
-    note: failed ? undefined : `${ICONS.unicode.success} passed`,
-  } as const;
+export function invalidateNotice(card: Component) {
+  notices.delete(card);
 }
 
-export function notice(component: Component): Call | undefined {
+function presentNotice(
+  card: Component,
+  metadata: Type.Static<typeof Metadata>,
+  registry: Registry,
+  theme: Theme,
+) {
+  // Pi can replace fields in place while keeping the same message object.
+  const {customType} = metadata;
+  const inputs: unknown[] = [registry, theme.colors, customType];
+  let resolve;
+  if (card instanceof CustomMessageComponent) {
+    if (!Message.Check(metadata)) return;
+    const {content, details} = metadata;
+    const hasRenderer =
+      card["customComponent"] !== undefined &&
+      card["customComponent"] === card.children[1];
+    inputs.push(content, details, hasRenderer, card["customRenderer"]);
+    resolve = () =>
+      registry.resolveMessage(
+        {customType, content, details, native: {hasRenderer}},
+        theme,
+      );
+  } else {
+    const data = "data" in metadata ? metadata.data : undefined;
+    inputs.push(data);
+    resolve = () => registry.resolveEntry({customType, data}, theme);
+  }
+  const prior = notices.get(card);
+  if (prior && inputs.every((value, i) => value === prior.inputs[i])) {
+    return prior.description;
+  }
+  const description = resolve();
+  notices.set(card, {inputs, description});
+  return description;
+}
+
+export function notice(
+  component: Component,
+  registry: Registry,
+  theme: Theme,
+  cwd: string,
+): Call | undefined {
   if (
     !(component instanceof Container) ||
     component.children.length !== 2 ||
@@ -528,30 +542,99 @@ export function notice(component: Component): Call | undefined {
   ) {
     return;
   }
-
   const message = component instanceof CustomMessageComponent;
   if (!message && !Entry.Check(component)) return;
   const metadata: unknown = message ? component["message"] : component.entry;
   if (!NoticeMetadata.Check(metadata)) return;
-  if (message && component["customComponent"] !== component.children[1]) return;
   const name = plain(metadata.customType)?.trim();
   if (!name) return;
-
   const parts = noticeParts(component);
   if (hasImage(parts)) return;
 
+  const description = presentNotice(component, metadata, registry, theme);
+  // A custom message without a renderer uses Pi's transformed Markdown box.
+  // Keep it intact unless an explicit presenter recognizes the message.
+  if (
+    message &&
+    component["customComponent"] !== component.children[1] &&
+    (!description ||
+      component["customRenderer"] !== undefined ||
+      component["box"] !== component.children[1])
+  ) {
+    return;
+  }
+
+  return noticeCall(component, name, theme, cwd, description);
+}
+
+function noticeHeader(
+  component: Container,
+  name: string,
+  cwd: string,
+  description: NoticePresentation,
+) {
   const label = readable(name);
   const names = [name, label];
-  const summary = compose(parts, names, false).target;
-  const {failed, ...status} = noticeStatus(name, metadata, summary);
+  const failed =
+    description.outcome === "failed" ||
+    (description.outcome === undefined &&
+      description.target === undefined &&
+      /^[✗×✕✖]/u.test(
+        compose({parts: noticeParts(component)}, names, false).target,
+      ));
+  const passed =
+    description.outcome === "passed"
+      ? `${ICONS.unicode.success} passed`
+      : undefined;
+  const header = {
+    card: component,
+    label: description.label ?? label,
+    kind: "notice" as const,
+    icon: description.icon ?? "",
+    color: description.color ?? "accent",
+    note: description.note ?? passed,
+    checks: description.check,
+    expandedTarget: description.expandedTarget,
+    openPath:
+      description.openPath && resolveToolPath(description.openPath, cwd),
+    state: failed ? ("failed" as const) : ("done" as const),
+  };
+
+  return {header, failed, names};
+}
+
+function noticeCall(
+  component: Container & {setExpanded(open: boolean): void},
+  name: string,
+  theme: Theme,
+  cwd: string,
+  description: NoticePresentation = {},
+): Call {
+  const {header, failed, names} = noticeHeader(
+    component,
+    name,
+    cwd,
+    description,
+  );
+  const detail = description.detail;
+  const render =
+    detail && detail.kind !== "native" && detail.kind !== "none"
+      ? structuredDetail(detail, theme, description.copy === undefined)
+      : undefined;
+  if (detail && detail.kind !== "native" && description.target !== undefined) {
+    return {
+      ...header,
+      target: description.target,
+      actions: description.copy?.slice() ?? [],
+      detail: render,
+    };
+  }
 
   return {
-    card: component,
-    label,
-    ...status,
-    verb: "Notice",
-    state: failed ? "failed" : "done",
-    view(open, expandedHere) {
+    ...header,
+    headerOnly: detail?.kind === "none",
+    view(requested, expandedHere) {
+      const open = requested && (!detail || detail.kind === "native");
       const expanded: unknown = Reflect.get(component, "_expanded");
       if (open && expanded === false) {
         component.setExpanded(true);
@@ -564,13 +647,8 @@ export function notice(component: Component): Call | undefined {
       }
 
       const current = noticeParts(component);
-      const report =
-        name === "filehooks" ? hookReport(summary, current) : undefined;
-      if (report) {
-        return {...compose(report.parts, [], open), target: report.target};
-      }
-
-      const body = compose(current, names, open);
+      if (hasImage(current)) return;
+      const body = compose({parts: current}, names, open);
       if (failed) body.target = body.target.replace(/^[✗×✕✖]\s*/u, "");
       if (!open && !body.target) {
         const first = heading(current[0])?.split("\n")[0];
@@ -578,8 +656,7 @@ export function notice(component: Component): Call | undefined {
           body.target = plain(first) ?? "";
         }
       }
-
-      return body;
+      return decorateBody(body, description, render);
     },
   };
 }
@@ -632,30 +709,14 @@ export function nativeCall(
     const layout = toolParts(card, images);
     if (!layout || hasImage(layout.parts)) return;
 
-    const receipt =
-      tool === "ask_user_question" &&
-      rawLabel === "Ask User Question" &&
-      customCall &&
-      customResult
-        ? questionReceipt(layout.parts, plain)
-        : undefined;
-    return {...layout, receipt};
+    return layout;
   }
 
   function display(
-    {parts, resultAt, receipt}: NonNullable<ReturnType<typeof currentParts>>,
+    layout: NonNullable<ReturnType<typeof currentParts>>,
     open: boolean,
-  ): Body {
-    if (!receipt) return compose(parts, names, open, state, resultAt);
-
-    const body: Body = {target: receipt.target, actions: []};
-    if (open) {
-      body.detail = (width) => {
-        const rows = receipt.rows(width);
-        return {rows, gutter: 0, action: bodyText(rows)};
-      };
-    }
-    return body;
+  ) {
+    return compose(layout, names, open, state);
   }
 
   if (opaque.has(card) && opaque.get(card) === card["result"]) return;
@@ -665,10 +726,11 @@ export function nativeCall(
   return {
     card,
     state,
-    verb: "Tool",
+    kind: "tool",
+    icon: ICONS.unicode.tool,
+    color: "mdLink",
     images,
-    label: compact.receipt ? "Question" : label,
-    note: compact.receipt?.note,
+    label,
     view(open, expandedHere) {
       const result: unknown = card["result"];
       const refresh = card["argsPending"] === true || card["expanded"] !== open;
@@ -685,16 +747,12 @@ export function nativeCall(
         expand(card, expandedHere);
       } else {
         compactOnly.delete(card);
-        if (
-          (expandedHere.delete(card) && card["expanded"] === true) ||
-          card["argsPending"] === true
-        ) {
+        if (expandedHere.delete(card) && card["expanded"] === true) {
           card.setExpanded(false);
+        } else if (card["argsPending"] === true) {
+          card.setExpanded(card["expanded"] === true);
         }
-        if (
-          (card["expanded"] === true && !compact.receipt) ||
-          definition === undefined
-        ) {
+        if (card["expanded"] === true || definition === undefined) {
           return {target: "", actions: []};
         }
       }
@@ -704,7 +762,6 @@ export function nativeCall(
         if (typeof result === "object" && result !== null) {
           opaque.set(card, result);
         }
-        expandedHere.delete(card);
         return;
       }
 
@@ -714,7 +771,9 @@ export function nativeCall(
       const render = body.detail;
       body.detail = (width, owned) => {
         const detail = render(width, owned);
-        if (detail.rows.length > 0 || !owned.has(card)) return detail;
+        if (!detail || detail.rows.length > 0 || !owned.has(card)) {
+          return detail;
+        }
 
         // Keep the compact body if the renderer shows nothing when opened.
         card.setExpanded(false);

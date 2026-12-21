@@ -1,3 +1,14 @@
+// Dense tool headings use the same glyphs in both styles.
+export const TOOL_ICONS = Object.freeze({
+  lines: "≡",
+  search: "◎",
+  diff: "±",
+  write: "↧",
+  shell: ">",
+  tool: "◇",
+  code: "λ",
+});
+
 // Keep spacing in the renderer. A missing Nerd Font variant inherits Unicode.
 const unicode = {
   copy: "⧉",
@@ -22,14 +33,7 @@ const unicode = {
   guide: "│",
   nestedGuide: "┊",
 
-  read: "≡",
-  list: "≡",
-  search: "◎",
-  edit: "±",
-  write: "↧",
-  bash: ">",
-  tool: "◇",
-  codemode: "λ",
+  ...TOOL_ICONS,
   success: "✓",
   failed: "×",
   active: "◌",

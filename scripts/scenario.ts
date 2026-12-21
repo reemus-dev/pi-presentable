@@ -206,14 +206,19 @@ function registerSubagent(pi: ExtensionAPI) {
       };
     },
     renderCall(args, theme, ctx) {
+      if (!ctx.isPartial || ctx.executionStarted) return new Text("", 0, 0);
       const title = theme.fg("toolTitle", theme.bold("subagent"));
-      return new Text(
-        ctx.isPartial && !ctx.executionStarted
-          ? `${title} ◌ • ${args.agentId ?? ""} • 0 tools`
-          : "",
+      const heading = new Text(
+        `${title} ◌ • ${args.agentId ?? ""} • 0 tools`,
         0,
         0,
       );
+      if (!ctx.expanded || !args.prompt) return heading;
+      const body = new Container();
+      body.addChild(heading);
+      body.addChild(border(theme));
+      body.addChild(new Markdown(args.prompt, 0, 0, getMarkdownTheme()));
+      return body;
     },
     renderResult(result, opts, theme, ctx) {
       const tools = result.details?.tools ?? [];
@@ -274,6 +279,7 @@ function registerSubagent(pi: ExtensionAPI) {
 function registerFilehooks(pi: ExtensionAPI) {
   const details = {
     event: "turn_end",
+    outcome: "clean",
     touchedFiles: ["client.ts", "notes.md"],
     changedFiles: [],
     executedHooks: [

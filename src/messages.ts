@@ -832,7 +832,7 @@ function proseCopy(
     }
 
     urls.add(url);
-    local.push({label: "URL", text: url, ...position});
+    local.push({kind: "url", label: "URL", text: url, ...position});
   }
 
   return {

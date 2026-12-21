@@ -95,6 +95,22 @@
   },
   "overrides": [
     {
+      "files": ["src/presenters/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../**", "!../api.js"],
+                "message": "Use the public presenter API."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       // Pi loads extensions from their default export.
       "files": ["src/index.ts", "scripts/scenario.ts"],
       "rules": {"import/no-default-export": "off"}

@@ -20,6 +20,7 @@ import {currentEditor, navigation} from "./navigation.js";
 import {bookmark, searchSession} from "./orientation.js";
 import {ActivityState, paintHover} from "./presentation.js";
 import {invalidateProjection, project} from "./projection.js";
+import type {Registry} from "./registry.js";
 import {decorate, installHooks, selectedMarkers} from "./screen.js";
 import type {SelectionFrame} from "./selection.js";
 import type {Preferences} from "./settings.js";
@@ -50,6 +51,7 @@ type Host = {
   preferences?: Preferences;
   requestImages: RequestImages;
   imageSettings: () => ImageSettings | undefined;
+  registry: Registry;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
   failed: (reason: string) => void;
@@ -109,6 +111,7 @@ function conversation(
     preferences,
     requestImages,
     imageSettings,
+    registry,
     builtins,
     expandAll,
   }: Host,
@@ -153,11 +156,25 @@ function conversation(
     tui["requestViewRender"]();
   }
 
-  function releaseCards() {
-    for (const child of chat.children) {
-      if (state.expandedHere.delete(child) && !expandAll()) {
-        restoreExpansion(child);
+  function releaseCards(visible?: ReturnType<typeof renderChat>) {
+    const owned = state.expandedHere;
+    if (owned.size === 0) return;
+    if (expandAll()) {
+      // Pi applies its global preference to every card itself.
+      owned.clear();
+      return;
+    }
+
+    // Cached rows and calls hidden by Work or a group can skip prepare.
+    const unused = new Set(owned);
+    for (const stop of visible?.stops ?? []) {
+      if (stop.kind === "call" && (all || state.folds.isOpen(stop))) {
+        unused.delete(stop.card);
       }
+    }
+    for (const card of unused) {
+      owned.delete(card);
+      restoreExpansion(card);
     }
   }
 
@@ -210,7 +227,7 @@ function conversation(
     if (all) state.hover = undefined;
 
     const groups = exchanges(
-      project(chat.children, builtins(), theme),
+      project(chat.children, {builtins: builtins(), registry, cwd}, theme),
       state.folds,
       all,
     );
@@ -226,6 +243,7 @@ function conversation(
       requestImages,
     );
 
+    releaseCards(frame);
     away.place(frame);
     measureGuides(frame.stops);
     releaseFocus(frame.spans);

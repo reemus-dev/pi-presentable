@@ -30,8 +30,9 @@ when Work also contains progress or thinking.
 
 Keep folds in memory only. Reopening Work restores its child folds.
 
-`src/activity.ts` models a call and labels the stock tools. `src/history.ts`
-groups calls and exchanges. `src/folds.ts` owns fold choices.
+`src/activity.ts` models a call. `src/history.ts` groups calls and exchanges.
+`src/folds.ts` owns fold choices. Keep names, payloads and special handling in
+`src/presenters/`, not in these consumers.
 
 ## Groups and calls
 
@@ -67,7 +68,10 @@ enables richer labels and copy actions, not grouping.
 A renderer may show the entire script in the call or redact sensitive arguments.
 Preserve both call and result, including their interactions.
 
-- Never infer a custom tool's preview or copy actions from its raw payload.
+- Generic composition uses only the visible renderer, never raw payloads.
+- An explicit [presenter](../../PRESENTERS.md) can interpret recognized data.
+  Bundled presenters use the same public contract as external ones. Decline
+  unknown shapes and preserve redactions, native controls and hidden entries.
 - If a tool has no call renderer, Pi's compact fallback heading is a valid
   preview.
 - If no safe heading exists, use the tool label alone.
@@ -148,12 +152,12 @@ reconstruct a historical change from today's files or screen rows.
 
 ## Nested calls
 
-For stock Codemode (`src/codemode.ts`), keep Script, Calls and Output under the
-parent. Each child call can expose its recorded argument preview, status, cost,
-timing and error. Count successful nested Edit and Write targets once per
-distinct recorded path alongside direct changes. Require a complete path value,
-even inside a truncated preview. Show written lines only with complete content.
-Use that preview alone. Pi keeps full arguments only on replay, so using them
-would make live and reopened sessions disagree. Pi does not record a separate
-result for each child. Never invent edit statistics, run a script to reconstruct
-output or count children as top-level calls.
+For stock Codemode (`src/presenters/codemode.ts`), keep Script, Calls and Output
+under the parent. Each child call can expose its recorded argument preview,
+status, cost, timing and error. Count successful nested Edit and Write targets
+once per distinct recorded path alongside direct changes. Require a complete
+path value, even inside a truncated preview. Show written lines only with
+complete content. Use that preview alone. Pi keeps full arguments only on
+replay, so using them would make live and reopened sessions disagree. Pi does
+not record a separate result for each child. Never invent edit statistics, run a
+script to reconstruct output or count children as top-level calls.
