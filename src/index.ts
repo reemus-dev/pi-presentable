@@ -1,14 +1,13 @@
-import {
-  type ExtensionAPI,
-  type ExtensionContext,
-  VERSION,
+import type {
+  ExtensionAPI,
+  ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {identifyCodemode} from "./codemode.js";
 import {ICONS} from "./icons.js";
 import {imageRecords} from "./image-records.js";
 import {settingsPanel} from "./settings-ui.js";
 import {DEFAULTS, settings} from "./settings.js";
-import {mount, SUPPORTED_PI} from "./transcript.js";
+import {mount} from "./transcript.js";
 
 function loadSettings(ctx: ExtensionContext) {
   return settings(ctx.cwd, (message) => ctx.ui.notify(message, "warning"));
@@ -21,7 +20,6 @@ export default function presentable(pi: ExtensionAPI) {
 
   let view: ReturnType<typeof mount>;
   let images: ReturnType<typeof imageRecords>;
-  let warned = false;
   let conflictReported = false;
 
   pi.registerFlag("presentable-inspect", {
@@ -31,17 +29,6 @@ export default function presentable(pi: ExtensionAPI) {
 
   function enable(ctx: ExtensionContext) {
     if (ctx.mode !== "tui") return;
-
-    if (VERSION !== SUPPORTED_PI) {
-      if (!warned) {
-        warned = true;
-        ctx.ui.notify(
-          `Presentable supports Pi ${SUPPORTED_PI}. Using native rendering on Pi ${VERSION}.`,
-          "warning",
-        );
-      }
-      return;
-    }
 
     identifyCodemode(pi);
     ctx.ui.setWidget(
@@ -65,7 +52,7 @@ export default function presentable(pi: ExtensionAPI) {
             cwd: ctx.cwd,
             preferences,
             requestImages: images.request,
-            imageSettings: () => pi.getSettings().terminal,
+            imageSettings: () => pi.getSettings?.().terminal,
             builtins: () =>
               new Set(
                 pi

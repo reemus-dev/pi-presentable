@@ -7,7 +7,7 @@ Inspect one detail and return to the draft without losing your place.
 Use synthetic sessions at 54, 80 and 130+ columns, live and reopened. Compare
 stock Pi first, then optional renderers. Keep a draft in the editor.
 
-## Before supporting a new Pi version
+## When upgrading Pi
 
 Run both `mise run demo` and `mise run demo -- --compat`. Check that the slow
 first call stays first and the failure stays visible when folded. The unfamiliar

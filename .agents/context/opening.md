@@ -115,8 +115,8 @@ launch failures to the extension.
 owned Markdown link that needs routing, verify the original target against
 `getOsc8LinkAtColumn` on `getScreenLines()` and the current row owner. Clearing
 only that pending URL lets Pi dispatch the component `click` itself. Cancel a
-stale activation rather than opening either destination. Keep private access
-version-checked and preserve native behavior when the host is unfamiliar.
+stale activation rather than opening either destination. Preserve native
+behavior when the host is unfamiliar.
 
 Without OSC 8, keep Pi's printed URLs. To locate the clickable labels, mark link
 tokens in a private render and require the same visible rows. Don't search for a

@@ -1,5 +1,21 @@
 # Pi integration
 
+## Pi compatibility
+
+Develop and test against the pinned Pi version. Document the tested version in
+the README without restricting which versions users can run.
+
+- Check for required functionality rather than specific Pi versions.
+- Skip optional operations when an API is unavailable and doing so is
+  straightforward.
+- Prefer simple, practical safeguards over compatibility layers, speculative
+  fallbacks or version-specific implementations.
+- Accept that other Pi versions and extensions may introduce incompatibilities.
+  Address concrete problems on their merits.
+
+Compatibility with every Pi release or extension combination is not a goal. When
+upgrading Pi, run the [compatibility review](review.md).
+
 ## Transcript selection
 
 `/presentable` opens Pi's selector. Mark the current view and accept either name
@@ -40,14 +56,13 @@ in terminal cells, not UTF-16 units.
 
 `src/index.ts` registers the extension. Use a named widget for TUI access and
 disposal so the user keeps their own footer. `src/transcript.ts` mounts and
-restores the version-checked fullscreen layout. Its `mount` owns Pi's hooks and
-every failure. Its `conversation` presents frames and input and may throw.
+restores the fullscreen layout. Its `mount` owns Pi's hooks and every failure.
+Its `conversation` presents frames and input and may throw.
 
-Keep private Pi access version-checked and reversible. Pi can switch renderers
-before disposal. Restore only what the extension owns without assuming the old
-renderer is still active. Warn once on an unsupported version. On uncertainty
-prefer native content and input. Never replay a failed inspection key as an
-editor action.
+Verify the layout and hooks before attaching. Pi can switch renderers before
+disposal. Restore only what the extension owns without assuming the old renderer
+is still active. On uncertainty prefer native content and input. Never replay a
+failed inspection key as an editor action.
 
 ### Attachment
 
@@ -93,8 +108,6 @@ content native.
 `src/frame.ts` reuses settled activity. Keep live results and custom renderers
 out of the settled cache. Their visible content can change independently of the
 recorded result.
-
-Before supporting a new version, run the [compatibility review](review.md).
 
 ## Proposed Pi hooks
 

@@ -26,9 +26,6 @@ import type {Preferences} from "./settings.js";
 
 // ─── Host ───
 
-/** The Pi version whose private fields this extension reads. */
-export const SUPPORTED_PI = "1.10.0";
-
 /**
  * Names only the error type and our own stack frames.
  *

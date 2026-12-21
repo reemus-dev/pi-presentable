@@ -1,10 +1,6 @@
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
-import {
-  createCodemodeExtension,
-  type ExtensionAPI,
-  highlightCode,
-} from "@earendil-works/pi-coding-agent";
+import * as agent from "@earendil-works/pi-coding-agent";
 import {
   type Component,
   Container,
@@ -35,9 +31,9 @@ let stock: Fields["toolDefinition"];
  *
  * Nothing is registered in the live session, neither the tool nor a listener.
  */
-export function identifyCodemode(pi: ExtensionAPI) {
-  if (stock) return;
-  void createCodemodeExtension()({
+export function identifyCodemode(pi: agent.ExtensionAPI) {
+  if (stock || typeof agent.createCodemodeExtension !== "function") return;
+  void agent.createCodemodeExtension()({
     ...pi,
     registerTool(definition) {
       if (definition.name === "codemode") {
@@ -113,7 +109,7 @@ function textBody(text: string, script = false) {
       .split("\n")
       .map((line) => replaceControlCharacters(line.replaceAll("\t", "   ")));
     const highlighted = script
-      ? highlightCode(lines.join("\n"), "javascript")
+      ? agent.highlightCode(lines.join("\n"), "javascript")
       : lines;
 
     return {

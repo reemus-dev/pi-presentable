@@ -1,3 +1,6 @@
+**Compatibility:** Tested with Pi 1.10.0. Other versions may work, but some
+features depend on Pi internals that can change between releases.
+
 ## Features
 
 - **Collapse each turn’s activity** into a one-line summary.

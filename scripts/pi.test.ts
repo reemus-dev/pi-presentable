@@ -26,7 +26,6 @@ import {theme} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/
 import {imageRecords} from "../src/image-records.js";
 import {mount} from "../src/transcript.js";
 
-// Exercise the projection even on versions the extension won't enable yet.
 void test(`Pi ${VERSION}: fullscreen transcript contract`, async (t) => {
   initTheme("dark");
   const tui = new TuiAltScreen(new ProcessTerminal());
