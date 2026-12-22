@@ -53,9 +53,13 @@ export default function headings(pi: ExtensionAPI) {
 ```
 
 Pi erases the type imports. No runtime import or separate loader is needed. For
-editor support, use a local checkout as a development dependency, e.g.
-`"pi-presentable": "file:../pi-presentable"`. The package isn't published. See
-[the type reference](src/api.ts) and [built-in presenters](src/presenters/).
+editor support, install the types in your extension’s project:
+
+```sh
+npm install --save-dev pi-presentable
+```
+
+See [the type reference](src/api.ts) and [built-in presenters](src/presenters/).
 
 Subscribe in the extension factory, not in `session_start`. Presentable emits
 once per TUI session before mounting. Install synchronously. Registration closes

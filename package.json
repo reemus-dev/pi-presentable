@@ -1,13 +1,20 @@
 {
   "name": "pi-presentable",
-  "version": "0.0.0",
-  "private": true,
-  "description": "A conversation-first view for fullscreen Pi, with compact activity and inline inspection.",
+  "version": "0.1.0",
+  "description": "A conversation view for fullscreen Pi. Fold tool activity, inspect diffs and search results without leaving your draft.",
   "keywords": [
     "pi-package"
   ],
+  "homepage": "https://github.com/reemus-dev/pi-presentable#readme",
+  "bugs": "https://github.com/reemus-dev/pi-presentable/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/reemus-dev/pi-presentable.git"
+  },
   "files": [
     "src",
+    "CHANGELOG.md",
     "PRESENTERS.md"
   ],
   "type": "module",
@@ -25,6 +32,7 @@
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@earendil-works/pi-tui": "1.11.0",
     "@types/node": "26.6.11",
+    "jiti": "2.7.0",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
@@ -32,9 +40,13 @@
     "typescript": "7.0.2"
   },
   "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   },
   "allowScripts": {
     "protobufjs": false
