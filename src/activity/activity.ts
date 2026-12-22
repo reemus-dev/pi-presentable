@@ -6,6 +6,7 @@ import type {
 import type {Component, Container} from "@earendil-works/pi-tui";
 import type {Target, ToolContext} from "../api.js";
 import type {CopyAction} from "../messages/copy.js";
+import type {Span} from "../messages/selection.js";
 
 export type ResultImages = {
   card: ToolExecutionComponent;
@@ -17,6 +18,8 @@ export type Detail = {
   rows: readonly string[];
   gutter: number;
   source?: string;
+  /** Detail-relative blocks override the single source and gutter. */
+  spans?: Span[];
   content?: Container;
   action?: CopyAction;
 };

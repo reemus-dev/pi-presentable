@@ -5,6 +5,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   Markdown,
+  stripTerminalSequences,
   Text,
   truncateToWidth,
   visibleWidth,
@@ -17,7 +18,8 @@ import type {
   ToolPresentation,
 } from "../api.js";
 import {bodyText, outputText} from "../messages/copy.js";
-import {markdownAction} from "../messages/messages.js";
+import {markdownAction, markdownSpans} from "../messages/messages.js";
+import type {Span} from "../messages/selection.js";
 import type {Body, Detail} from "./activity.js";
 import {renderEdit, renderWrite} from "./changes.js";
 import {reportDetailFailure} from "./registry.js";
@@ -52,9 +54,18 @@ function fields(
   const size = Math.min(column, Math.floor(width / 3));
   const indent = " ".repeat(size + gap.length);
   const rows: string[] = [];
+  const spans: Span[] = [];
   function append(value: string, prefix?: string, padding = indent) {
     const room = Math.max(1, width - padding.length);
-    const lines = wrapTextWithAnsi(outputText(value), room);
+    const source = outputText(value);
+    const lines = wrapTextWithAnsi(source.replaceAll("\t", "   "), room);
+    spans.push({
+      at: rows.length,
+      height: lines.length,
+      left: 0,
+      source: stripTerminalSequences(prefix ?? "") + source,
+      gutters: lines.map((_, i) => (i === 0 && prefix ? 0 : padding.length)),
+    });
     for (const [i, line] of lines.entries()) {
       const text = theme.fg(prefix ? "toolOutput" : "dim", line);
       const left = i === 0 && prefix ? prefix : padding;
@@ -77,7 +88,7 @@ function fields(
   }
   if (detail.footer) append(detail.footer, undefined, "  ");
   const action = inherit ? bodyText(rows) : undefined;
-  return {rows, gutter: 0, action};
+  return {rows, gutter: 0, spans, action};
 }
 
 function format(
@@ -99,6 +110,7 @@ function format(
     const rows = markdown.render(width);
     return {
       rows,
+      spans: markdownSpans(markdown, rows, width),
       gutter: 0,
       action: inherit
         ? (markdownAction(markdown, rows, width, style) ?? bodyText(rows))

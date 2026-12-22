@@ -15,11 +15,14 @@ import {plain, withoutLinks} from "./copy.js";
 export type Span = {
   at: number;
   height: number;
+  /** Decorative rows immediately above and below the content. */
+  padding?: number;
   left: number;
   kind?: string;
   source?: string;
   markdown?: string;
   gutters?: number[];
+  cells?: string[][];
   underline?: boolean;
   headingLabel?: {left: number; text: string};
   inline?: {start: number; end: number; raw: string}[];
@@ -112,6 +115,7 @@ type Row = {
   left: number;
   text: string;
   before?: string;
+  gap?: string;
   tabs?: number[];
   offset?: number;
   sourceAt?: number;
@@ -143,6 +147,10 @@ function restoreTabs(text: string, tabs: number[], from: number) {
   return result;
 }
 
+function leadingSpaces(text: string) {
+  return /^ */u.exec(text)?.[0] ?? "";
+}
+
 /**
  * Matches rows to their source.
  *
@@ -165,17 +173,24 @@ function matchRows(rows: Row[], {source, kind}: Pick<Span, "source" | "kind">) {
 
     let {text, left} = row;
     let before = "\n";
-    if (offset > 0) {
-      const gap = /^ */u.exec(line.text.slice(offset))?.[0] ?? "";
-      before = restoreTabs(gap, line.tabs, offset);
-      offset += gap.length;
+    const prior = mapped.at(-1);
+    if (prior && mapped.length > verified) {
+      // A long word can leave a blank wrap after an exact-width prefix.
+      // Don't advance the source until the next visible fragment matches.
+      before = "";
       left += text.length - text.trimStart().length;
       text = text.trimStart();
+      if (text) {
+        prior.gap = leadingSpaces(line.text.slice(offset));
+        offset += prior.gap.length;
+      }
+    } else if (!text && line.text.trim()) {
+      // An indent may occupy the entire first wrap. Only a verified match
+      // on the following rows can put it back.
+      text = leadingSpaces(line.text);
+      if (!text && kind !== "code") break;
     }
-
-    if ((!text && line.text.trim()) || !line.text.startsWith(text, offset)) {
-      break;
-    }
+    if (!line.text.startsWith(text, offset)) break;
 
     mapped.push({
       text,
@@ -206,37 +221,34 @@ function matchRows(rows: Row[], {source, kind}: Pick<Span, "source" | "kind">) {
   }
 }
 
-function fragment(row: Row, columns: Columns) {
+function fragment(row: Row, columns: Columns, throughWrap: boolean) {
   const start = Math.max(0, columns.start - row.left);
-  const size = columns.end - row.left - start;
+  // Spaces lost at a wrap belong to the preceding row. A drag starting
+  // after a field label may include only part of that gap.
+  const line = throughWrap && row.gap ? row.text + row.gap : row.text;
+  const size =
+    (throughWrap ? visibleWidth(line) : columns.end - row.left) - start;
   if (size <= 0) return "";
 
-  const text = sliceByColumn(row.text, start, size, true);
+  const text = sliceByColumn(line, start, size, true);
   if (!row.tabs || row.tabs.length === 0) return text;
   // Tab offsets index the input string, not terminal cells.
   return restoreTabs(
     text,
     row.tabs,
-    (row.offset ?? 0) + sliceByColumn(row.text, 0, start, true).length,
+    (row.offset ?? 0) + sliceByColumn(line, 0, start, true).length,
   );
-}
-
-function content(row: Row, table: boolean) {
-  if (!table) return row.text.trim();
-  if (/^[┌├└]/u.test(row.text)) return "";
-  return row.text.replaceAll(/^[ │]+|[ │]+$/gu, "");
 }
 
 function covered(
   rows: Row[],
-  table: boolean,
   code: boolean,
   columns: (i: number) => Columns | undefined,
 ) {
   let found = false;
 
   for (const [i, row] of rows.entries()) {
-    const text = code ? row.text : content(row, table);
+    const text = code ? row.text : row.text.trim();
     if (!code && !text) continue;
 
     const selection = columns(i);
@@ -285,21 +297,25 @@ function blockPieces(
     return {left, text: stripTerminalSequences(line).slice(left).trimEnd()};
   });
 
-  const table =
-    span.kind === "table" && visible[0]?.text.startsWith("┌") === true;
+  if (span.cells) {
+    return (
+      tablePieces(span, span.cells, visible, columns) ??
+      fragments(span, visible, visible, columns)
+    );
+  }
   const matched = matchRows(visible, span);
   const rows = matched ?? visible;
 
   if (span.kind === "code") return codePieces(rows, matched && span, columns);
-  if (span.markdown && covered(rows, table, false, columns)) {
+  if (span.markdown && covered(rows, false, columns)) {
     const text = span.markdown;
     return span.kind === "blockquote"
       ? [{text, standalone: quoteContents(text)}]
       : [{text}];
   }
 
-  const parts = fragments(span, rows, visible, table, columns);
-  if (table || !matched || !span.inline || !span.source) return parts;
+  const parts = fragments(span, rows, visible, columns);
+  if (!matched || !span.inline || !span.source) return parts;
   return inlinePieces(span.source, span.inline, parts);
 }
 
@@ -333,10 +349,9 @@ function inlinePieces(
 }
 
 function fragments(
-  span: Span,
+  span: Span | undefined,
   rows: Row[],
   visible: Row[],
-  table: boolean,
   columns: (i: number) => Columns | undefined,
 ) {
   const parts: Piece[] = [];
@@ -346,10 +361,10 @@ function fragments(
   for (const [i, row] of rows.entries()) {
     if (i < skip) continue;
 
-    const nested = span.nested?.[next];
-    if (nested && i === nested.at - 1) {
+    const nested = span?.nested?.[next];
+    if (span && nested && i === nested.at - 1) {
       next++;
-      const body = nestedPieces(nested, visible, columns);
+      const body = nestedPieces(nested, span.left, visible, columns);
       if (body) {
         skip = nested.at + nested.columns.length + 1;
         parts.push(...body);
@@ -358,27 +373,15 @@ function fragments(
     }
 
     const range = columns(i);
-    if (!range || (table && !content(row, true))) continue;
-    let text = fragment(row, range);
-    if (span.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
+    if (!range) continue;
+    let text = fragment(row, range, !!row.gap && !!columns(i + 1));
+    if (span?.kind === "header") text = text.trim().replaceAll(/ {2,}/gu, " ");
 
     const part: Piece = {text, before: row.before};
-    if (span.inline && row.sourceAt !== undefined) {
+    if (span?.inline && row.sourceAt !== undefined) {
       const prefix = Math.max(0, range.start - row.left);
       part.sourceAt =
         row.sourceAt + sliceByColumn(row.text, 0, prefix, true).length;
-    }
-
-    // Restore syntax at the original cell offsets before removing table borders.
-    if (table) {
-      if (span.inline && span.source) {
-        text = joinPieces(inlinePieces(span.source, span.inline, [part]));
-      }
-      part.text = text
-        .split("│")
-        .map((cell) => cell.trim())
-        .join("\t")
-        .trim();
     }
 
     parts.push(part);
@@ -387,15 +390,122 @@ function fragments(
   return parts;
 }
 
+/** The top rule gives cell boundaries even when a cell contains a literal │. */
+function tableWidths(rows: Row[]) {
+  const rule = rows[0]?.text ?? "";
+  if (!/^┌─{3,}(?:┬─{3,})*┐$/u.test(rule)) return;
+  if (rows.some((row) => visibleWidth(row.text) !== rule.length)) return;
+  return rule
+    .slice(1, -1)
+    .split("┬")
+    .map((section) => section.length - 2);
+}
+
+function tablePieces(
+  span: Span,
+  cells: string[][],
+  rows: Row[],
+  columns: (i: number) => Columns | undefined,
+) {
+  const widths = tableWidths(rows);
+  if (!widths) return;
+  const compact = rows.length === cells.length + 3;
+  const ranges = rows.map((_, i) => columns(i));
+  const parts: Piece[] = [];
+  let complete = true;
+  let sourceAt = 0;
+  let at = 1;
+
+  for (const group of cells) {
+    if (rows[at]?.text.startsWith("├")) at++;
+    let end = at;
+    while (rows[end]?.text.startsWith("│")) {
+      end++;
+      if (compact) break;
+    }
+    if (end === at || widths.length !== group.length) return;
+    const lines = rows.slice(at, end);
+    const selection = ranges.slice(at, end);
+    const selected: string[] = [];
+    let x = 2;
+    for (const [i, source] of group.entries()) {
+      const width = widths[i];
+      if (width === undefined) return;
+      const cell = selectedCell(
+        span,
+        lines,
+        selection,
+        x,
+        width,
+        source,
+        sourceAt,
+      );
+      if (!cell.complete) complete = false;
+      if (cell.text !== undefined) selected.push(cell.text);
+      sourceAt += source.length + 1;
+      x += width + 3;
+    }
+    if (selected.length > 0) parts.push({text: selected.join("\t")});
+    at = end;
+  }
+  if (at !== rows.length - 1) return;
+  if (!complete || !span.markdown) return parts;
+  return parts.some((part) => part.text.trim())
+    ? [{text: span.markdown}]
+    : parts;
+}
+
+/** Join a cell's soft wraps before separating it from its neighbours with tabs. */
+function selectedCell(
+  span: Span,
+  lines: Row[],
+  ranges: (Columns | undefined)[],
+  x: number,
+  width: number,
+  source: string,
+  sourceAt: number,
+) {
+  const left = span.left + x;
+  const columns = (i: number) => {
+    const range = ranges[i];
+    if (range && range.start < left + width && range.end > left) return range;
+  };
+  const visible = lines.map(({text}) => ({
+    left,
+    text: sliceByColumn(text, x, width, true).trimEnd(),
+  }));
+  // Shorter cells have blank filler alongside a wrapping neighbour.
+  while (visible.length > 0 && !visible.at(-1)?.text) visible.pop();
+  if (visible.length === 0) {
+    return {
+      complete: !!columns(0),
+      text: ranges.some((_, i) => columns(i)) ? "" : undefined,
+    };
+  }
+  const matched = matchRows(visible, {source, kind: "table"});
+  const rows = matched ?? visible;
+  const complete = covered(rows, false, columns);
+  let parts = fragments(span, rows, visible, columns);
+  if (matched && span.inline && span.source) {
+    const first = parts[0];
+    if (first?.sourceAt !== undefined) first.sourceAt += sourceAt;
+    parts = inlinePieces(span.source, span.inline, parts);
+  }
+  const text = joinPieces(parts).trim();
+  return {complete, text: text || undefined};
+}
+
 function nestedPieces(
   code: NonNullable<Span["nested"]>[number],
+  inset: number,
   rows: Row[],
   columns: (i: number) => Columns | undefined,
 ) {
   const {at, source} = code;
   if (!code.columns.some((_, i) => columns(at + i))) return;
 
-  const visible = code.columns.map((left, i) => {
+  const visible = code.columns.map((column, i) => {
+    const left = inset + column;
     const row = rows[at + i];
     return {left, text: row ? row.text.slice(left - row.left) : ""};
   });
@@ -409,11 +519,7 @@ function codePieces(
   verified: Pick<Span, "markdown" | "source"> | undefined,
   columns: (i: number) => Columns | undefined,
 ): Piece[] {
-  if (
-    verified?.markdown &&
-    verified.source &&
-    covered(rows, false, true, columns)
-  ) {
+  if (verified?.markdown && verified.source && covered(rows, true, columns)) {
     return [
       {
         text: verified.markdown,
@@ -422,10 +528,7 @@ function codePieces(
     ];
   }
 
-  return rows.flatMap((row, i) => {
-    const range = columns(i);
-    return range ? [{text: fragment(row, range), before: row.before}] : [];
-  });
+  return fragments(undefined, rows, rows, columns);
 }
 
 export function selectedText(
@@ -460,7 +563,8 @@ export function selectedText(
     if (end <= row) continue;
     if (top + span.at > last) break;
 
-    plainUntil(span.at);
+    const padding = span.padding ?? 0;
+    plainUntil(span.at - padding);
     const contentEnd = span.underline ? end - 1 : end;
     const block = blockPieces(span, rows.slice(span.at, contentEnd), (i) => {
       const y = span.at + i;
@@ -468,17 +572,19 @@ export function selectedText(
       return columns(rows[y] ?? "", top + y);
     });
     for (const piece of block) parts.push(piece);
-    row = end;
+    row = end + padding;
   }
 
   plainUntil(last - top + 1);
 
-  const start = parts.findIndex(({text}) => text.trim());
+  let start = parts.findIndex(({text}) => text.trim());
   const finish = parts.findLastIndex(({text}) => text.trim());
 
   // Pi distinguishes an empty selection from no selection. Returning undefined
   // here would make Ctrl+X copy the last assistant message instead.
   if (start < 0) return "";
+  // A selected indent may be the only text on the previous soft wrap.
+  while (start > 0 && parts[start]?.before === "") start--;
   if (start === finish) return parts[start]?.standalone ?? parts[start]?.text;
   return joinPieces(parts.slice(start, finish + 1));
 }

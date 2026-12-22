@@ -314,11 +314,12 @@ function pathRows(source: string, width: number) {
 }
 
 function targetRows(
-  source: string,
+  text: string,
   target: Call["target"],
   width: number,
   next?: string,
 ) {
+  const source = text.replaceAll("\t", "   ");
   if (
     typeof target === "object" &&
     target.kind === "path" &&
@@ -746,32 +747,35 @@ export function activity(
     const left = indent + 2;
     const room = Math.max(1, width - left - 2);
 
-    const target = fullTarget
-      ?.split("\n")
-      .map(replaceControlCharacters)
-      .join("\n");
-    const input = target
-      ? targetRows(target, shown, room, detail?.rows[0])
-      : [];
-
     const margin = " ".repeat(left);
-    function append(rows: readonly string[], padding: number, source?: string) {
-      spans.push({
-        owner: call.card,
-        at: lines.length,
-        height: rows.length,
-        left: left + padding,
-        source,
-      });
+    function append({rows, gutter, source, spans: blocks}: Detail) {
+      for (const block of blocks ?? [
+        {at: 0, height: rows.length, left: gutter, source},
+      ]) {
+        spans.push({
+          ...block,
+          owner: call.card,
+          at: lines.length + block.at,
+          left: left + block.left,
+        });
+      }
       for (const row of rows) lines.push(margin + row);
     }
 
-    if (input.length > 0) append(input, 0, target);
+    if (fullTarget) {
+      const source = fullTarget.replaceAll(
+        /[^\t\n]+/gu,
+        replaceControlCharacters,
+      );
+      const rows = targetRows(source, shown, room, detail?.rows[0]);
+      append({rows, gutter: 0, source});
+    }
     const start = lines.length;
     if (detail && detail.rows.length > 0) {
-      append(detail.rows, detail.gutter, detail.source);
+      append(detail);
     } else if (detail && !fullTarget && !call.images) {
-      append([theme.fg("muted", pending(call) ? "Waiting…" : "No output")], 0);
+      const placeholder = pending(call) ? "Waiting…" : "No output";
+      append({rows: [theme.fg("muted", placeholder)], gutter: 0});
     }
 
     if (lines.length > start && detail?.content) {
