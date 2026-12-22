@@ -31,8 +31,40 @@ import {skillView} from "./skill.js";
 import type {Stop} from "./stops.js";
 import {fill, surfaces} from "./surfaces.js";
 
-/** Pi's `Container` keeps the rows of each child it rendered in `childLines`. */
-const Layout = Compile(Type.Object({parts: Type.Array(Type.Unknown())}));
+const Nested = Compile(Type.Object({height: Type.Integer({minimum: 0})}));
+
+function rowCount(entry: unknown) {
+  // Pi 1.10 keeps the rows themselves.
+  if (Array.isArray(entry)) return entry.length;
+  if (typeof entry !== "object" || entry === null) return;
+  if ("lines" in entry && Array.isArray(entry.lines)) return entry.lines.length;
+  if ("childLines" in entry && Nested.Check(entry.childLines)) {
+    return entry.childLines.height;
+  }
+}
+
+/**
+ * Returns the height of each child from the container's last render, which Pi
+ * keeps in `childLines`.
+ */
+function childHeights(container: Container) {
+  const layout: unknown = container["childLines"];
+  if (typeof layout !== "object" || layout === null) return;
+
+  const entries: unknown =
+    "parts" in layout ? layout.parts : Reflect.get(layout, "entries");
+  if (!Array.isArray(entries) || entries.length !== container.children.length) {
+    return;
+  }
+
+  const heights: number[] = [];
+  for (const entry of entries) {
+    const height = rowCount(entry);
+    if (height === undefined) return;
+    heights.push(height);
+  }
+  return heights;
+}
 
 // ─── Message stops ───
 
@@ -138,35 +170,25 @@ export function nativeAnchor(
 ) {
   if (viewport.isFollowingEnd && !target) return;
 
-  const root: unknown = document["childLines"];
-  const layout: unknown = chat["childLines"];
-  if (
-    !Layout.Check(root) ||
-    !Layout.Check(layout) ||
-    layout.parts.length !== chat.children.length
-  ) {
-    return;
-  }
-
   // The header and loaded resources sit above the chat.
-  const [a, b] = root.parts;
-  if (!Array.isArray(a) || !Array.isArray(b)) return;
+  const [header, resources] = childHeights(document) ?? [];
+  const heights = childHeights(chat);
+  if (header === undefined || resources === undefined || !heights) return;
 
-  let row = a.length + b.length;
+  let row = header + resources;
   for (const [i, card] of chat.children.entries()) {
-    const rows = layout.parts[i];
-    if (!Array.isArray(rows)) return;
+    const height = heights[i] ?? 0;
 
     if (
       target
         ? card === target
-        : row + rows.length > viewport.scrollTop &&
-          rows.length > 0 &&
+        : row + height > viewport.scrollTop &&
+          height > 0 &&
           !(card instanceof Spacer)
     ) {
       return {card, row};
     }
-    row += rows.length;
+    row += height;
   }
 }
 
@@ -531,20 +553,15 @@ export function renderChat(
 
   const spans: SelectionFrame["spans"] = [];
   // Pi's measured heights also cover native cards, which have no layout here.
-  const layout: unknown = view["childLines"];
-  if (!Layout.Check(layout) || layout.parts.length !== groups.length) {
-    return {rows, stops, spans, width};
-  }
+  // Without them the view has no targets, so leave Pi in control.
+  const heights = childHeights(view);
+  if (!heights) throw new TypeError("Unknown container layout");
 
-  const {parts} = layout;
   let top = 0;
   let work: Stop | undefined;
 
   for (const [index, group] of groups.entries()) {
-    const part = parts[index];
-    if (!Array.isArray(part)) return {rows, stops: [], spans: [], width};
-
-    const height = part.length;
+    const height = heights[index] ?? 0;
     work = trackWork(work, group, top, height);
     const parent = group.parent ? work : undefined;
 

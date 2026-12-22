@@ -3,7 +3,7 @@
 Show enough to recognize an image while scanning. Let the reader compare larger
 previews in place or open one image at full recorded quality. Keep previews with
 the request or result they explain, live and after reopening. This guide defines
-the target behavior and the limits of Pi 1.10.0.
+the target behavior and the limits of Pi 1.11.0.
 
 ## What counts as an image
 
@@ -71,7 +71,7 @@ restores child folds. Don't repeat thumbnails on the folded heading.
   and dimensions when available. Reuse Pi's fallback text. Use `▸` and `▾`
   instead of zoom controls when revealing text details. Omit empty toggles.
 
-## Safe integration with Pi 1.10.0
+## Safe integration with Pi 1.11.0
 
 Require a verified owner. Never match by prompt text, placeholder number or
 position in a parallel history. When uncertain, keep Pi's native content and

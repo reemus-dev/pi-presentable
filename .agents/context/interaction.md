@@ -47,7 +47,8 @@ the actions available during inspection.
 Enter inspection in place, even halfway through a long result. Show the
 beginning of an expanded result, not its tail. Keep following if the header
 stays visible. Otherwise keep the header in view. Preserve the inspected item
-and its screen position across reflow. New output must not pull a reader away
+and its screen position across reflow. Inside a long message, keep the text at
+the top in place when the width changes. New output must not pull a reader away
 from older work. Submitting a prompt resumes following.
 
 `src/navigation.ts` anchors the reader to rows measured by `src/frame.ts`. Apply

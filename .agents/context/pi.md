@@ -2,8 +2,9 @@
 
 ## Pi compatibility
 
-Develop and test against the pinned Pi version. Document the tested version in
-the README without restricting which versions users can run.
+Develop and test against the pinned Pi version. Document the tested versions in
+the README without restricting which versions users can run. When upgrading,
+keep the previously pinned version working and check it as well.
 
 - Check for required functionality rather than specific Pi versions.
 - Skip optional operations when an API is unavailable and doing so is
@@ -88,6 +89,9 @@ focused component. When a failure stops the view in between, consume that key if
 the reader was inspecting or a tool result had focus. It was aimed at the
 conversation. Pass the next key to Pi.
 
+Pi stops the renderer before it prints the document for an external editor. No
+paint pass runs then, so give it the native chat.
+
 Stay silent when Pi switches to its regular renderer. Attach again when
 fullscreen returns.
 
@@ -124,9 +128,10 @@ native behavior when the extension declines a change or unloads.
 
 ### 1. Present adjacent items together
 
-**Pi 1.10.0:** `registerToolRenderer` handles one tool at a time. A widget can
+**Pi 1.11.0:** `registerToolRenderer` handles one tool at a time. A widget can
 access the TUI, but `src/transcript.ts` has to locate the chat by child index.
 `src/projection.ts` reads `lastMessage` and `toolCallId` to recover call order.
+`src/frame.ts` reads the row counts of each child from `childLines`.
 `src/native.ts` unwraps mouse regions to preserve custom controls without a
 second fold toggle.
 
@@ -141,10 +146,12 @@ second finishes first.
 
 ### 2. Decorate the viewport
 
-**Pi 1.10.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
-to anchor rows after reflow. `src/screen.ts` replaces
-`compositeScrollToEndIndicator` to paint controls outside searchable text. Pi
-handles scrollbar presses before component input. We intercept
+**Pi 1.11.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
+to anchor rows after reflow. Pi keeps the top text in place on resize, but
+counts it from the start of a child. Our transcript is one child whose shortened
+headings change with the width, so that position drifts. `src/screen.ts`
+replaces `compositeScrollToEndIndicator` to paint controls outside searchable
+text. Pi handles scrollbar presses before component input. We intercept
 `handleViewportInput` to distinguish a marker click from a native drag.
 
 **Request:** Provide measured item rows and a scroll correction callback after
@@ -155,7 +162,7 @@ bounds. Let track decorations handle clicks without taking over dragging.
 
 ### 3. Expose Markdown blocks
 
-**Pi 1.10.0:** `registerMarkdownTransformer` runs before parsing. For wide
+**Pi 1.11.0:** `registerMarkdownTransformer` runs before parsing. For wide
 tables and code, `src/messages.ts` reads `cachedTokens` and `blocks` afterward.
 
 **Request:** Expose read-only top-level blocks for the current width, with kind,
@@ -164,7 +171,7 @@ different width without repeating the transform.
 
 ### 4. Expose the reported background
 
-**Pi 1.10.0:** `Theme.colors` resolves defaults and guesses missing colors.
+**Pi 1.11.0:** `Theme.colors` resolves defaults and guesses missing colors.
 `src/surfaces.ts` reads `resolvedColors.terminal.background` to distinguish an
 actual report from a guess.
 
@@ -173,7 +180,7 @@ actual report from a guess.
 
 ### 5. Map selected cells to text
 
-**Pi 1.10.0:** `copyActiveSelectionToClipboard()` copies the current selection.
+**Pi 1.11.0:** `copyActiveSelectionToClipboard()` copies the current selection.
 To omit guides and soft wraps, we replace `getActiveSelectionText`.
 
 **Request:** Pass the selected document rows, per-row cell ranges and native
@@ -182,7 +189,7 @@ stale rows. Pi should still handle gestures, copy-on-select and delivery.
 
 ### 6. Open hyperlinks
 
-**Pi 1.10.0:** `TuiAltScreen` captures an OSC 8 destination on press and calls
+**Pi 1.11.0:** `TuiAltScreen` captures an OSC 8 destination on press and calls
 its private `openUrl` callback before dispatching a component `click`. The
 callback receives only the URL. It cannot distinguish modifiers, identify the
 originating component or verify that the destination hasn't changed.

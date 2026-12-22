@@ -8,6 +8,7 @@ import {
   matchesKey,
   parseKey,
   type ScrollView,
+  stripTerminalSequences,
   truncateToWidth,
   type TuiAltScreen,
   type TuiMouseEvent,
@@ -22,6 +23,13 @@ import type {ActivityState} from "./presentation.js";
 import {isTurn, locate, type Stop, type Turn} from "./stops.js";
 
 type Frame = {stops: Stop[]; top: number};
+type Position = {
+  previousRow: number;
+  top: number;
+  wasFollowing: boolean;
+  focused: boolean;
+};
+type Rendered = {stops: Stop[]; rows: readonly string[]; width: number};
 
 const INSPECTION_KEYS = ["up", "down", "left", "right", "enter"] as const;
 
@@ -104,6 +112,101 @@ function survivingStop(next: Stop[], stop: Stop) {
     candidate = candidate.parent;
   }
 }
+
+function within(row: number, top: number, height: number) {
+  return row >= top && row < top + height;
+}
+
+/** Returns how many rows to show below a revealed row, up to `end`. */
+function rowsBelow(stop: Stop, row: number, end: number, room: number) {
+  const preview =
+    stop.kind === "message" ? Math.max(0, room - 1) : Math.floor(room / 3);
+  return Math.min(preview, Math.max(0, end - row - 1));
+}
+
+/** Returns the top row that shows `row` of `stop` at `offset` in the viewport. */
+function topRow(
+  stops: Stop[],
+  stop: Stop,
+  row: number,
+  offset: number,
+  view: ScrollView,
+) {
+  const next = stops[stops.indexOf(stop) + 1];
+  const top = row - Math.min(offset, Math.max(0, view.viewportHeight - 2));
+  return next && top >= next.row ? stop.row : top;
+}
+
+// ─── Rewrapped text ───
+
+/** Counts the characters of a row that rewrapping moves but never changes. */
+function textLength(row: string) {
+  return stripTerminalSequences(row).replaceAll(/[\s\u2500-\u259F]/gu, "")
+    .length;
+}
+
+/**
+ * Keeps the text at the top of the viewport in place when a new width rewraps
+ * the message around it.
+ *
+ * The same text is reused until the reader or a fold moves the view. Reading it
+ * again at each width would move up to a row further back every time.
+ */
+function readingPlace(view: ScrollView) {
+  let before = {rows: [] as readonly string[], width: 0, room: 0, prefix: 0};
+  let after = before;
+  let held: {stop: Stop; text: number; top: number} | undefined;
+
+  const rewrapped = () => before.width !== after.width;
+
+  return {
+    resized: () => rewrapped() || before.room !== after.room,
+    /** Runs for every layout, because scrolling alone renders no new rows. */
+    check(top: number) {
+      if (held?.top !== top) held = undefined;
+    },
+    update({stops, rows, width}: Rendered, height: number) {
+      before = after;
+      const room = view.viewportHeight;
+      after = {rows, width, room, prefix: height - rows.length};
+      if (!held || rewrapped()) return;
+
+      const stop = locate(stops, held.stop);
+      held = stop?.row === held.stop.row ? {...held, stop} : undefined;
+    },
+    /** Returns whether it placed the view, so the caller can use a row offset. */
+    restore(stops: Stop[], anchor: Stop, top: number) {
+      if (!rewrapped()) return false;
+
+      const stop = held?.stop ?? anchor;
+      let text = held?.text ?? 0;
+      if (!held) {
+        if (stop.kind !== "message" || stop.row >= top) return false;
+        const {rows, prefix} = before;
+        for (const row of rows.slice(stop.row - prefix, top - prefix)) {
+          text += textLength(row);
+        }
+      }
+
+      const item = locate(stops, stop);
+      if (!item) return false;
+
+      let row = item.row;
+      let count = textLength(after.rows[row - after.prefix] ?? "");
+      while (count <= text && row < item.lastRow) {
+        row++;
+        count += textLength(after.rows[row - after.prefix] ?? "");
+      }
+
+      // The end can come into view before the row reaches the top.
+      view.scrollTo(row, {disableFollow: true});
+      held = {stop: item, text, top: view.scrollTop};
+      return true;
+    },
+  };
+}
+
+// ─── Turns ───
 
 function adjacentTurn(stops: Stop[], row: number, down: boolean) {
   const candidate = (stop: Stop): stop is Turn =>
@@ -315,6 +418,7 @@ export function navigation(
   let following = view.isFollowingEnd;
   let pinned = false;
   let reveal = false;
+  const place = readingPlace(view);
 
   function readingRow(stop: Stop) {
     const offset =
@@ -326,8 +430,7 @@ export function navigation(
   }
 
   function visible(stop: Stop) {
-    const row = readingRow(stop);
-    return row >= view.scrollTop && row < view.scrollTop + view.viewportHeight;
+    return within(readingRow(stop), view.scrollTop, view.viewportHeight);
   }
 
   function select(stop?: Stop, action = 0) {
@@ -340,6 +443,8 @@ export function navigation(
     reveal = inspecting;
     state.hover = undefined;
     tui.requestRender();
+    // Pi can delay changed content while a reply streams, but not view changes.
+    tui["requestViewRender"]();
   }
 
   function edit() {
@@ -410,8 +515,7 @@ export function navigation(
     }
     if (isKeyRepeat(data)) return true;
 
-    const actions = focus?.buttons?.copies;
-    const action = actions?.[choice];
+    const action = focus?.buttons?.copies[choice];
 
     if (focus && !reveal && !visible(focus)) {
       select(focus, choice);
@@ -489,13 +593,7 @@ export function navigation(
     const next = stops[stops.indexOf(stop) + 1];
     const room = Math.max(0, view.viewportHeight - 2);
     const row = changed ? stop.row : readingRow(stop);
-
-    const preview =
-      stop.kind === "message" ? Math.max(0, room - 1) : Math.floor(room / 3);
-    const below = Math.min(
-      preview,
-      Math.max(0, (next?.row ?? height) - row - 1),
-    );
+    const below = rowsBelow(stop, row, next?.row ?? height, room);
 
     // Follow an expansion that fits, but don't skip its header to show the
     // tail.
@@ -517,8 +615,7 @@ export function navigation(
   }
 
   function anchorAt(top: number, height: number) {
-    const onScreen = (stop: Stop) =>
-      readingRow(stop) >= top && readingRow(stop) < top + height;
+    const onScreen = (stop: Stop) => within(readingRow(stop), top, height);
     if (focus && onScreen(focus)) return focus;
 
     return (
@@ -528,22 +625,22 @@ export function navigation(
     );
   }
 
-  function restorePosition(anchor: Stop, previousRow: number, top: number) {
+  function restorePosition(
+    anchor: Stop,
+    {previousRow, top, wasFollowing, focused}: Position,
+  ) {
+    const byRow = wasFollowing || (focused && previousRow >= top);
+    if (!byRow && place.restore(stops, anchor, top)) return;
+
     const item = survivingStop(stops, anchor);
     if (!item) return;
 
-    const offset = Math.min(
-      previousRow - top,
-      Math.max(0, view.viewportHeight - 2),
-    );
-
-    const next = stops[stops.indexOf(item) + 1];
-    const target = readingRow(item) - offset;
-    const row = next && target >= next.row ? item.row : target;
+    const row = topRow(stops, item, readingRow(item), previousRow - top, view);
 
     // Pi would otherwise resume following at the last row during a passive
-    // reflow.
-    view.scrollTo(row, {disableFollow: !view.isFollowingEnd});
+    // reflow. A resize alone never resumes it.
+    const follow = place.resized() ? wasFollowing : view.isFollowingEnd;
+    view.scrollTo(row, {disableFollow: !follow});
   }
 
   /**
@@ -553,21 +650,24 @@ export function navigation(
    * translated the document into the viewport.
    */
   function layout(
-    next: Stop[] | undefined,
+    next: Rendered | undefined,
     height: number,
     top: number,
     wasFollowing: boolean,
     oldHeight: number,
   ) {
     if (!following && wasFollowing && !reveal) pinned = false;
+    place.check(top);
 
     if (next) {
       const anchor = anchorAt(top, oldHeight);
       const previousRow = anchor ? readingRow(anchor) : top;
-      const hold = !wasFollowing || (pinned && anchor === focus);
+      const focused = anchor === focus;
+      const hold = !wasFollowing || (pinned && focused);
 
       const previous = stops;
-      stops = next;
+      ({stops} = next);
+      place.update(next, height);
       reconcile();
 
       const change = state.changed;
@@ -579,7 +679,8 @@ export function navigation(
       } else if (focus && reveal) {
         show(focus, height, top, false);
       } else if (anchor && hold) {
-        restorePosition(anchor, previousRow, top);
+        const position = {previousRow, top, wasFollowing, focused};
+        restorePosition(anchor, position);
       } else if (wasFollowing && view.scrollTop > top) {
         const header = growingHeader(
           {stops: previous, top},

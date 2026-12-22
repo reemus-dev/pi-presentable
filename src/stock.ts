@@ -13,9 +13,14 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
   type ExtensionAPI,
-  type ToolExecutionComponent,
+  ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
-import {Container, Text} from "@earendil-works/pi-tui";
+import {
+  Container,
+  stripTerminalSequences,
+  Text,
+  type TUI,
+} from "@earendil-works/pi-tui";
 import type {CardFields} from "./projection.js";
 
 /** Pi's own Codemode renderers. */
@@ -135,14 +140,40 @@ export function liveDiff(card: ToolExecutionComponent, fields: CardFields) {
   if (Preview.Check(call)) return call.preview.diff;
 }
 
+let normalizesPaths = false;
+
+/**
+ * Learns whether Pi's tools rewrite a path before they use it.
+ *
+ * Pi 1.10 drops a leading `@` and replaces Unicode spaces. Pi 1.11 uses a path
+ * as written. Its Read heading shortens the path of an `AGENTS.md` after
+ * resolving it, so an unexecuted card shows which rule applies.
+ */
+export function identifyPaths(tui: TUI) {
+  const name = "@AGENTS.md";
+  const card = new ToolExecutionComponent(
+    "read",
+    "",
+    {path: name},
+    undefined,
+    createReadToolDefinition("/"),
+    tui,
+    "/",
+  );
+  const heading = stripTerminalSequences(card.render(80).join(""));
+  normalizesPaths = heading.includes("AGENTS.md") && !heading.includes(name);
+}
+
 /**
  * Expands a path the way Pi's tools do, but without probing the filesystem on
  * render.
  */
 export function resolveToolPath(raw: string, cwd: string) {
-  const path = raw
-    .replace(/^@/u, "")
-    .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ");
+  const path = normalizesPaths
+    ? raw
+        .replace(/^@/u, "")
+        .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ")
+    : raw;
   if (!path || path.includes("\0")) return;
 
   if (path.startsWith("file://")) {

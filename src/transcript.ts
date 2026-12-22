@@ -207,6 +207,10 @@ function conversation(
   }
 
   function render(width: number) {
+    // Pi prints the document for an external editor after it stops this
+    // renderer. Nothing paints images then, so print Pi's own cards.
+    if (tui["stopped"]) return chat.render(width);
+
     renderedBy = document.children[2];
 
     if (tui.mode !== "fullscreen" || width < 18) {
@@ -288,7 +292,7 @@ function conversation(
       dock.reset();
     }
     nav.layout(
-      replaced ? [] : frame?.stops,
+      replaced ? {stops: [], rows: [], width: 0} : frame,
       height,
       scrollTop,
       isFollowingEnd,

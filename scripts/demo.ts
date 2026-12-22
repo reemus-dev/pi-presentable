@@ -165,15 +165,15 @@ function seedPrintReview() {
   const desktop = Object.entries({coast, pine, peaks}).map(([name, image]) => {
     const path = `desktop/${name}.png`;
     writeFileSync(join(home, path), image.data, "base64");
-    return {call: fauxToolCall("read", {path}), image};
+    return {call: fauxToolCall("read", {path}), path, image};
   });
   work(
     "I’ll compare the desktop exports first.",
     ...desktop.map(({call}) => call),
   );
-  for (const {call, image} of desktop) {
+  for (const {call, path, image} of desktop) {
     recordResult(call, {
-      content: [fauxText("Read image file [image/png]"), image],
+      content: [fauxText(`Read image file ${path} [image/png]`), image],
     });
   }
 

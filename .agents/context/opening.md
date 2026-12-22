@@ -81,9 +81,13 @@ an agent tool or change system associations.
 
 - **Files and directories:** Resolve relative paths against the conversation's
   working directory. Leave symlink resolution and existence checks to the
-  opener.
+  opener. Pi 1.10 drops a leading `@` and replaces Unicode spaces in tool paths,
+  while Pi 1.11 keeps them. `identifyPaths` in `src/stock.ts` asks Pi which rule
+  applies.
 - **URLs:** Preserve the scheme, query and fragment, including for `file:` URLs.
-  The opener decides which schemes to allow, confirm or refuse.
+  The opener decides which schemes to allow, confirm or refuse. Pi 1.11 resolves
+  file links itself and shows a link that leads nowhere as plain text. Open what
+  Pi resolved and leave plain text alone. Copy the original target.
 - **Images:** On activation, export the individual image's recorded bytes to a
   private file with the appropriate extension in the system temporary directory.
   Pass its path to the configured or default opener. Leave cleanup to the OS.
@@ -111,7 +115,7 @@ Don't replace `openUrl` globally. It also handles links outside the transcript,
 including in sign-in dialogs. Pi's launcher starts in `/` and doesn't report
 launch failures to the extension.
 
-[UNTIL] Pi exposes a [hyperlink hook](pi.md#6-open-hyperlinks), Pi 1.10.0 routes
+[UNTIL] Pi exposes a [hyperlink hook](pi.md#6-open-hyperlinks), Pi 1.11.0 routes
 `release` to the transcript before acting on its private `pressedUrl`. For an
 owned Markdown link that needs routing, verify the original target against
 `getOsc8LinkAtColumn` on `getScreenLines()` and the current row owner. Clearing

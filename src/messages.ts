@@ -7,6 +7,7 @@ import {
   getCapabilities,
   hyperlink,
   Markdown,
+  type MarkdownTheme,
   mixColors,
   stripTerminalSequences,
   visibleWidth,
@@ -76,6 +77,12 @@ const Renderer = Type.Object({
   theme: Type.Object({
     codeBlockIndent: Type.Optional(Type.String()),
     quoteBorder: Type.Function([Type.String()], Type.String()),
+    resolveLink: Type.Optional(
+      Type.Function(
+        [Type.String()],
+        Type.Union([Type.String(), Type.Undefined()]),
+      ),
+    ),
   }),
   renderToken: Type.Function([Token, Type.Number()], Type.Array(Type.String())),
   getStylePrefix: Type.Function([TextStyle], Type.String()),
@@ -88,6 +95,9 @@ const Renderer = Type.Object({
   ),
 });
 const Native = Compile(Renderer);
+
+/** Returns the URL Pi opens for a link, or nothing when it leads nowhere. */
+type LinkTarget = (href: string) => string | undefined;
 
 function cachedTokens(markdown: Markdown): unknown {
   const ref: unknown = markdown["cachedTokens"];
@@ -396,17 +406,27 @@ function canCopyMarkdown(source: string, tokens: Block[]) {
   );
 }
 
+/** Pi 1.10 has no link settings. */
+type LinkTheme = MarkdownTheme & {
+  resolveLink?: LinkTarget;
+  showLinkUrls?: boolean;
+};
+
 /** Actions that `markdownAction` already checked, keyed by the rows Pi rendered. */
 const verified = new WeakMap<readonly string[], CopyAction>();
 
 /**
  * Offers the transformed source only when stock Pi renders the same cells from
  * it, because a custom theme can redact part of an otherwise ordinary block.
+ *
+ * Pi resolves links in its own messages. Pass `links` only for those, because a
+ * custom resolver can redact a URL.
  */
 export function markdownAction(
   component: Component | undefined,
   rows: readonly string[],
   width: number,
+  links?: LinkTheme,
 ): CopyAction | undefined {
   if (
     !(component instanceof Markdown) ||
@@ -431,7 +451,12 @@ export function markdownAction(
     return;
   }
 
-  const stock = new Markdown(source, 0, 0, getMarkdownTheme()).render(width);
+  const theme = {
+    ...getMarkdownTheme(),
+    resolveLink: links?.resolveLink,
+    showLinkUrls: links?.showLinkUrls,
+  };
+  const stock = new Markdown(source, 0, 0, theme).render(width);
   if (
     stock.length !== rows.length ||
     !stock.every((line, i) => line === rows[i])
@@ -654,6 +679,7 @@ function linkRows(
   token: Block,
   rows: string[],
   render: (block: Block) => {rows: string[]},
+  linkTarget: LinkTarget,
 ) {
   if (token.type === "code" || token.raw.includes("\u001B")) return;
   if (getCapabilities().hyperlinks) return rows;
@@ -668,7 +694,9 @@ function linkRows(
 
     const tokens: unknown = Reflect.get(child, "tokens");
     if (!Children.Check(tokens)) return;
-    const [before, after] = hyperlink("\0", child.href).split("\0");
+    const target = linkTarget(child.href);
+    if (target === undefined) return;
+    const [before, after] = hyperlink("\0", target).split("\0");
     if (!before || !after) return;
 
     tokens.unshift({type: "text", text: before, raw: before});
@@ -796,6 +824,7 @@ function proseCopy(
   rows: string[],
   source: string | undefined,
   render: (token: Block) => {source?: string},
+  linkTarget: LinkTarget,
   {local}: MessageLayout,
   position: ReturnType<typeof placement>,
 ): Pick<Span, "markdown" | "inline"> {
@@ -824,9 +853,11 @@ function proseCopy(
       continue;
     }
 
+    const target = linkTarget(url);
     if (
-      getCapabilities().hyperlinks &&
-      !rows.some((row) => row.includes(`\u001B]8;;${url}\u001B\\`))
+      target === undefined ||
+      (getCapabilities().hyperlinks &&
+        !rows.some((row) => row.includes(`\u001B]8;;${target}\u001B\\`)))
     ) {
       continue;
     }
@@ -905,6 +936,10 @@ function layout(
     bold: user,
     inverse: focused,
   });
+
+  const {resolveLink} = renderer.theme;
+  const linkTarget: LinkTarget = (href) =>
+    resolveLink ? resolveLink(href) : href;
 
   const blocks = sources(block, parsed, meta);
 
@@ -1006,14 +1041,23 @@ function layout(
       height: rows.length - 2 * padding,
       kind: token.type,
       source: code ?? source,
-      ...proseCopy(token, markdown, rows, source, render, meta, position),
+      ...proseCopy(
+        token,
+        markdown,
+        rows,
+        source,
+        render,
+        linkTarget,
+        meta,
+        position,
+      ),
     };
     headingLabel(token, span, block, theme, icons);
     meta.spans.push(span);
 
     recordLinks(
       meta,
-      linkRows(token, rows, render),
+      linkRows(token, rows, render, linkTarget),
       lines.length + Number(first),
       left,
     );

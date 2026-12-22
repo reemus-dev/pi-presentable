@@ -141,7 +141,11 @@ export function timelineEvent(component: Component): Call | undefined {
       }
 
       const rows = markdown.render(width);
-      return {rows, gutter: 0, action: markdownAction(markdown, rows, width)};
+      return {
+        rows,
+        gutter: 0,
+        action: markdownAction(markdown, rows, width, theme),
+      };
     },
   };
 }

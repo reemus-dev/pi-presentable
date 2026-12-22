@@ -10,7 +10,7 @@ import {codemode} from "./presenters/codemode.js";
 import {createRegistry, type Registry} from "./registry.js";
 import {settingsPanel} from "./settings-ui.js";
 import {DEFAULTS, settings} from "./settings.js";
-import {identifyCodemode} from "./stock.js";
+import {identifyCodemode, identifyPaths} from "./stock.js";
 import {mount} from "./transcript.js";
 
 function loadSettings(ctx: ExtensionContext) {
@@ -43,6 +43,7 @@ export default function presentable(pi: ExtensionAPI) {
       (tui, theme) => {
         let unsubscribe: (() => void) | undefined;
         enabled = true;
+        identifyPaths(tui);
 
         /**
          * Runs when the widget mounts and on every invalidation, which Pi
