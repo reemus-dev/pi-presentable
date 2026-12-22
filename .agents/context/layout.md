@@ -12,15 +12,16 @@ one chronological transcript with one scroll position.
 
 ## Reading width
 
-Center the reading column, not each line. `reading.width` limits requests and
-replies to 88 columns by default. `full` removes the limit, not the gutters. Use
-the same column for skills and request images. Align headings, lists, tables and
-code to the same left edge. When a table or code block needs more space, center
-that block independently so it grows into both margins. Preserve indentation.
+Center requests, replies, skills and request images in one reading column
+(`reading.width`: 88 by default, `full` keeps gutters). Align blocks left.
+Center wide tables and code independently. Preserve indentation.
 
-When the provider gives no phase, start streaming prose in the reading column. A
-later tool call can establish that it was progress. Keep a long answer in place
-when streaming ends so the reader doesn't lose their line.
+Stream unclassified prose in the reading column. Move it only if a tool call
+identifies it as progress.
+
+Underline H1. Use markers and hanging indents for H2–H6. Paint level labels in
+spare margin cells outside search and selection. Glyphs shown are Unicode
+defaults.
 
 ### Tables
 

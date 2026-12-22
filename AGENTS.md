@@ -10,12 +10,12 @@ emerges, consider whether it should apply elsewhere too.
 ## Boundaries
 
 Pi owns the transcript, editor, prompts, selection and scroll position. Change
-presentation only. Never modify messages, execute a tool or persist presentation
-state to make the view work. Never expose hidden thinking. When composition is
-unsafe, preserve Pi's native content and controls.
+presentation only. Never modify messages, run tools or expose hidden thinking.
+Persist only explicit preferences. If composition is unsafe, keep Pi's native
+content and controls.
 
-Use only synthetic fixtures. Get approval before adding automated tests,
-installing into a daily Pi profile or using a live provider.
+Use synthetic fixtures only. Ask before installing into a daily Pi profile or
+using a live provider.
 
 ## Design and implementation
 
@@ -66,21 +66,18 @@ and `api.ts` holds the public types, which any folder can import.
 
 ## Development
 
-Use `mise install`, then `mise run install`. `.mise.toml` is the authority for
-commands and tool versions. `mise run check` runs all automated checks.
-
-npm saves exact versions and enforces a three-day release age by default. See
-`.npmrc` for exemptions.
+- Setup: `mise install`, then `mise run install`.
+- Verify: `mise run check`. Apply lint and formatting fixes with `mise run fix`.
+- Tool versions and tasks: `.mise.toml`. Dependency policy: `.npmrc`.
 
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided
 peers, with exact versions for development.
 
 ### Offline demo
 
-Run `mise run demo` in an interactive terminal. The demo runs Read, Edit and
-Write in an isolated workspace. It simulates subagents, Web Fetch and Filehooks.
-It displays recorded Bash, Codemode and Ask User Question calls without
-executing them.
+Run `mise run demo` in a terminal. Read, Edit and Write use temporary files. The
+demo simulates subagents, Web Fetch and Filehooks and replays Bash, Codemode and
+Ask User Question. Open can launch real applications.
 
 - Run `mise run demo -- --compat` for an interrupted turn and an unfamiliar
   policy review card.

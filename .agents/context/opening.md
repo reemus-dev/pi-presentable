@@ -33,37 +33,21 @@ original file to substitute for an image.
   Copy's hover styling. Use free cells, never an extra row. Don't add buttons to
   links or over images. Keep opening instructions and destinations off the
   editor border.
-- Let Pi start a selection even on a control. Open once on an unmodified primary
-  click. For `↗` and thumbnails, follow the same rule as Copy: the release must
-  find the same target as the press. If the view was following live output and
-  scrolled forward beneath a stationary pointer, act on the original target.
-  Never act on the row that moved under the pointer. Cancel on a drag, any other
-  scrolling, an overlay or a visible change to the original row. Keep Pi's
-  same-cell click requirement for Markdown links.
-- Preserve native modified clicks. In Rex, **Cmd+click** opens a terminal
-  hyperlink (OSC 8) in the system default app. Give `↗` an absolute `file:` URL
-  where supported. Keep the heading itself a fold target. **Opt+click** can
-  reach Pi as Alt+click when terminal automation doesn't claim it. Let Pi handle
-  that gesture as usual, even when it opens the same link as a plain click.
-- Click is primary. Keyboard Open is optional. If provided, use the same target
-  and opener from [inspection](interaction.md#inspection-and-focus). Keep `C`
-  for copy and `Enter` for navigation and folding.
+- Let Pi start a drag anywhere. On a plain primary click, open once. Verify the
+  original row owner and action on release. Cancel on drag, overlays or
+  scrolling, except when live output advances under a still pointer. Then
+  recheck Copy, `↗` or the thumbnail at its original document position, never
+  the new row. Markdown links still require Pi's same-cell click.
+- Preserve native modified clicks. Give `↗` an absolute `file:` hyperlink where
+  supported. Keep `C` for Copy and `Enter` for navigation and folding.
 
 ## Opener configuration
 
-`TERMINAL_OPENER` is the only opener setting. It contains a trusted POSIX shell
-command. Set it in the terminal's environment, for example in Rex with an
-`open_with` action:
-
-```sh
-export TERMINAL_OPENER='rex do -b "$REX_BLOCK" open_with "target=$1"'
-```
-
-- **Unset or empty:** use the platform default without a shell. Preserve Pi's
-  native link handling where it works.
-- **Set:** use the command for every plain click or tap Presentable handles,
-  including Markdown links of every scheme. Keep terminal detection and routing
-  rules outside Presentable.
+- **Unset or empty `TERMINAL_OPENER`:** preserve native link handling where
+  possible. Otherwise use the platform default without a shell.
+- **Set:** run this trusted POSIX shell command for every plain activation
+  Presentable handles, including all Markdown link schemes. Keep routing rules
+  outside Presentable.
 
 ## Passing the target
 
@@ -100,13 +84,6 @@ appear in process listings. Stay quiet on success. On a nonzero exit, launch
 failure or interrupted handoff, use `tui.flash()` with a short, sanitized reason
 or `Open failed`. Never retry through another route.
 
-## Opener responsibilities
-
-The opener chooses the application, pane and device. Keep in-session viewers in
-the session. Open external apps on the device the reader is using. A session can
-move from a Mac to a phone without restarting Pi. Identify the client at
-activation or report failure rather than guess.
-
 ## Compatibility checks
 
 Pi compares document cells on release. Following live output can turn a button
@@ -129,14 +106,12 @@ Without OSC 8, keep Pi's printed URLs. To locate the clickable labels, mark link
 tokens in a private render and require the same visible rows. Don't search for a
 label in the text. It may appear more than once.
 
-Pi reports Shift, Alt and Ctrl, not Cmd. Verify native Cmd+click in the terminal
-itself. A linked icon can expose its destination before activation. Cmd+click on
-a thumbnail is optional. Don't export images in advance to support it.
+Pi reports Shift, Alt and Ctrl, not Cmd. Test terminal gestures in the terminal.
+Linked icons can reveal paths. Never export images before activation.
 
 Use the [review](review.md) widths with a draft, live and reopened. Check a
 wrapped label, a relative link, a shortened Read with a range, a directory and
 an image. Compare plain click, native modified clicks and drag selection. Check
 with and without OSC 8 and a configured opener. Verify that spaces, quotes and
 shell metacharacters reach the opener unchanged in one argument. A successful
-click should open once and a refused request not at all. Verify client handoff
-separately before claiming mobile support.
+click should open once and a refused request not at all.

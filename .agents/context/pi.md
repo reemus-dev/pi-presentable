@@ -2,23 +2,14 @@
 
 ## Pi compatibility
 
-Develop and test against the pinned Pi version. Document the tested versions in
-the README without restricting which versions users can run. When upgrading,
-keep Pi 1.10.0 (the original baseline) and the previously pinned version
-working. Check each in a scratch copy with matching Pi packages.
-`mise run check` in the checkout covers only the pinned version. Keep older
-releases working where the same code or a small capability check suffices.
+Support the latest stable Pi. Keep older versions working where practical,
+without guarantees. Check capabilities, not version numbers. Skip optional
+features when absent rather than maintaining parallel implementations.
 
-- Check for required functionality rather than specific Pi versions.
-- Skip optional operations when an API is unavailable and doing so is
-  straightforward.
-- Prefer simple, practical safeguards over compatibility layers, speculative
-  fallbacks or version-specific implementations.
-- Accept that other Pi versions and extensions may introduce incompatibilities.
-  Address concrete problems on their merits.
-
-Compatibility with every Pi release or extension combination is not a goal. When
-upgrading Pi, run the [compatibility review](review.md).
+Upgrade the pinned Pi packages together and run the [review](review.md).
+`mise run check` covers the pinned version. Check older versions in scratch
+copies with matching Pi packages. List tested versions in the README without
+restricting use.
 
 ## Transcript selection
 
@@ -28,15 +19,14 @@ Pi's transcript.
 
 ## Preferences
 
-`/presentable-settings` replaces the editor through Pi's `ui.custom`. Open in
-global scope. `Tab` switches scope. Confirm changes individually and apply them
-without remounting the conversation. `Esc` cancels an unfinished edit or closes
-the panel. `R` removes the selected key to restore the default or inherit again.
+`/presentable-settings` opens in Global scope via `ui.custom`. For untrusted
+projects, skip project settings entirely and disable `Tab` scope switching.
+Apply each confirmed edit without remounting. `Esc` cancels an edit or closes
+the panel. `R` restores the default or inherited value.
 
-Save only explicit preferences, never interaction state. Resolve each literal
-dotted key in `pi-presentable.json` from defaults, Pi's agent directory, the
-project's `.pi` directory, then the environment. Use `PI_PRESENTABLE_` plus
-uppercase words separated by underscores, e.g.
+Resolve literal dotted keys in `pi-presentable.json` from defaults, Pi's agent
+directory, trusted project `.pi`, then the environment. Use `PI_PRESENTABLE_`
+plus uppercase words separated by underscores, e.g.
 `PI_PRESENTABLE_TOOLS_GROUPS_DEFAULT_STATE`. Show which values mask an edit.
 Preserve unrelated keys and refuse to overwrite unreadable files.
 
@@ -125,90 +115,57 @@ change independently of the recorded result.
 
 ## Proposed Pi hooks
 
-These are requests for upstream changes, not APIs the extension can use today.
-Start with transcript composition. Pi should keep ownership of messages, tool
-execution, input and scrolling. Make each hook optional and disposable. Restore
-native behavior when the extension declines a change or unloads.
+These proposals would replace the Pi 1.11.0 workarounds below. They are not
+available APIs. Prioritize composition. Keep hooks optional and disposable, with
+native fallback on decline or unload.
 
 ### 1. Present adjacent items together
 
-**Pi 1.11.0:** `registerToolRenderer` handles one tool at a time. A widget can
-access the TUI, but `src/transcript.ts` has to locate the chat by child index.
-`src/activity/projection.ts` reads `lastMessage` and `toolCallId` to recover
-call order. `src/frame/frame.ts` reads the row counts of each child from
-`childLines`. `src/activity/native.ts` unwraps mouse regions to preserve custom
-controls without a second fold toggle.
+`registerToolRenderer` handles one tool. We locate chat by child index, match
+`lastMessage` to `toolCallId`, measure `childLines` and unwrap Pi's fold
+regions.
 
-**Request:** Offer a presenter the ordered, read-only display items for both
-live and restored sessions. Include stable identities, change revisions, message
-boundaries, call IDs, status and native components. Include image-only requests
-even without a text card. Associate each request with its finalized attachments.
-Let the presenter replace a contiguous range with one component. For tools,
-expose the rendered call and result without Pi’s fold handler. Keep renderer
-controls and redactions intact. A slow first call must stay first even if the
-second finishes first.
+**Request:** Let a presenter replace adjacent read-only items in transcript
+order, live and restored. Include stable IDs, revisions, message boundaries,
+status, finalized attachments (even on textless requests) and native call and
+result components without Pi's toggle. Preserve controls and redactions.
 
 ### 2. Decorate the viewport
 
-**Pi 1.11.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
-to anchor rows after reflow. Pi keeps the top text in place on resize, but
-counts it from the start of a child. Our transcript is one child whose shortened
-headings change with the width, so that position drifts.
-`src/viewport/screen.ts` replaces `compositeScrollToEndIndicator` to paint
-controls outside searchable text. Pi handles scrollbar presses before component
-input. We intercept `handleViewportInput` to distinguish a marker click from a
-native drag.
+Pi anchors within a child. Our transcript is one child, so shortening headings
+on resize shifts the anchor. We correct it after `updateLayout`, paint outside
+searchable rows via `compositeScrollToEndIndicator` and intercept
+`handleViewportInput` because Pi handles scrollbar presses before components.
 
-**Request:** Provide measured item rows and a scroll correction callback after
-layout. After search highlighting and before overlays and selection, accept cell
-decorations with hit areas. Supply the viewport and active editor bounds and let
-a decoration host Pi’s jump-to-end action. Expose the scrollbar track and thumb
-bounds. Let track decorations handle clicks without taking over dragging.
+**Request:** Expose measured rows, post-layout scroll correction and clickable
+decorations after search but before overlays and selection. Include viewport,
+editor, track and thumb bounds. Support native Latest and scrollbar dragging.
 
 ### 3. Expose Markdown blocks
 
-**Pi 1.11.0:** `registerMarkdownTransformer` runs before parsing. For wide
-tables and code, `src/messages/messages.ts` reads `cachedTokens` and `blocks`
-afterward.
-
-**Request:** Expose read-only top-level blocks for the current width, with kind,
-transformed source ranges and rendered lines. Let callers render a block at a
-different width without repeating the transform.
+We read `cachedTokens` and `blocks` because `registerMarkdownTransformer` runs
+before parsing. Expose read-only blocks with kind, transformed source ranges and
+rendered rows. Allow wider rendering without repeating the transform.
 
 ### 4. Expose the reported background
 
-**Pi 1.11.0:** `Theme.colors` resolves defaults and guesses missing colors.
-`src/theme/surfaces.ts` reads `resolvedColors.terminal.background` to
-distinguish an actual report from a guess.
-
-**Request:** Add an optional read-only RGB background to `Theme`, updated with
-`colors`. Return `undefined` without a report. Avoid a second terminal query.
+`Theme.colors` guesses missing colors. Expose the optional RGB report from
+`resolvedColors.terminal.background` on `Theme` to avoid a second query.
 
 ### 5. Map selected cells to text
 
-**Pi 1.11.0:** `copyActiveSelectionToClipboard()` copies the current selection.
-To omit guides and soft wraps, we replace `getActiveSelectionText`.
-
-**Request:** Pass the selected document rows, per-row cell ranges and native
-text to a mapper. Accept replacement text, native fallback or cancellation for
-stale rows. Pi should still handle gestures, copy-on-select and delivery.
+Instead of replacing `getActiveSelectionText`, let a mapper receive rows, cell
+ranges and native text. Accept replacement text, native fallback or
+cancellation. Leave gestures, copy-on-select and delivery to Pi.
 
 ### 6. Open hyperlinks
 
-**Pi 1.11.0:** `TuiAltScreen` captures an OSC 8 destination on press and calls
-its private `openUrl` callback before dispatching a component `click`. The
-callback receives only the URL. It cannot distinguish modifiers, identify the
-originating component or verify that the destination hasn't changed.
-
-**Request:** Let Pi own hyperlink gestures and expose a configurable opener.
-Allow a presenter to handle or decline an activation with its destination,
-origin and modifiers. Verify the target on release. Preserve native handling
-when the presenter declines. See [opening](opening.md).
+Pi calls `openUrl` before component `click`, passing only the URL. Let a
+presenter handle or decline [activation](opening.md) with the origin, modifiers
+and destination verified on release.
 
 ### Follow-up: search inside folds
 
-`TuiAltScreen.refreshSearch` indexes `scrollContentLines`. Offscreen rows count,
-but folded rows do not. Let a presenter supply searchable text for folded items
-by stable ID and reveal a match before Pi measures and highlights it. Searching
-for `ENOENT` should open only the enclosing folds. Index only what the expanded
-renderer would display, never hidden thinking or raw tool payloads.
+`TuiAltScreen.refreshSearch` indexes offscreen but not folded rows in
+`scrollContentLines`. Index only what expansion would display, by stable ID.
+Reveal just the match's enclosing folds before measurement and highlighting.

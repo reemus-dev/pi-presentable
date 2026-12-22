@@ -1,11 +1,7 @@
 # Tool activity
 
-Readers should see what the agent did without opening every group. They should
-be able to inspect a result, copy part of it and return to their draft without
-losing their place.
-
-The same rules must work in live and reopened sessions without relying on demo
-fixtures.
+Readers should be able to scan work, inspect a result and return to their draft
+without losing their place, live or reopened. Never rely on demo data.
 
 ## Grouping completed work
 
@@ -125,11 +121,11 @@ gestures.
 
 ## Notices and outcomes
 
-Keep notices in order and never count them as calls. A turn-end check can close
-the preceding activity with its own expandable row. Final checks belong at the
-settle boundary. Other notices interrupt the group and remain visible when Work
-folds. Compaction and branch summaries are milestones that prevent folding
-through them. Preserve Pi's transformations.
+Keep notices in order. Only presenters identify checks. A `turn` check joins an
+immediately preceding tool run. A `response` check stays where emitted, even
+inside Work. Never count notices as calls. Ordinary notices break groups and
+stay visible when Work folds. Never fold across compaction or branch summaries.
+Preserve Pi's transformations.
 
 Leave unrendered custom messages visible. Show provider errors once and mark
 unexecuted calls as not run. Distinguish cancellation from failure. Show the

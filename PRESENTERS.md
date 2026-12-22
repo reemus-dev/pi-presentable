@@ -29,7 +29,7 @@ current project. Existing rows update immediately. The equivalent
 }
 ```
 
-Use a JSON boolean. A project can override a global choice. Bundled presenters
+Use a JSON boolean. Project overrides require Pi’s trust. Bundled presenters
 have no environment variable override. The package name identifies the intended
 extension, not the origin of a recorded call. Leave this off if another
 extension supplies `ask_user_question`.
@@ -65,7 +65,10 @@ Presentable isn't loaded, nothing calls your listener.
 ## Describe your own data
 
 Use exact names or an array of names. Message and entry keys are independent,
-even when the `customType` matches. Only cards that Pi shows can participate.
+even when the `customType` matches. Only visible cards participate. Partial
+non-text results and unverified image layouts can bypass presenters. To replace
+a tool body without inheriting a native heading, supply both `label` and
+`target`. Otherwise unsafe native composition leaves the card with Pi.
 
 ```ts
 register("example/build", (api) => {
@@ -137,18 +140,18 @@ its own opt-in.
 
 ## Defaults and limits
 
-| Field                      | Behavior                                                                                                                                                                                                                                                                            |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `label`, `icon`, `color`   | Nonblank title, one-cell glyph (`""` hides it) and Pi foreground token.                                                                                                                                                                                                             |
-| `target`, `expandedTarget` | Plain text, `{kind: "path", text}` or `{kind: "code", text, language?}`. Omit to inherit the native target. `expandedTarget: ""` hides a repeated title when open.                                                                                                                  |
-| `detail`                   | Omit or use `native` to keep Pi's body. Use `none` for no body, or `native-result` on tools to keep only the result. Its `source` maps wrapped selections and `compact` retains warning text under folded images.                                                                   |
-| Structured detail          | Choose `text` (optional `tone: "error"`), `markdown`, `code`, `fields` or `diff`. A code `path` enables line numbers and language detection. Fields align labels with values. Diffs use `added`, `removed`, `context` and `gap` lines.                                              |
-| `note`                     | The right edge shows execution status until success, then diff counts, `note` or duration in that order.                                                                                                                                                                            |
-| `copy`                     | Omit for a safe expanded-body action when available. Display lines never imply a patch. `[]` disables explicit copies. Supply up to eight `{label, text}` sources, optionally with `kind: "command"` or `"script"`. Copy text is exact. Only offer safe sources and label excerpts. |
-| `openPath`                 | A real file or directory, independent of the displayed target. Relative paths use the session working directory. Tools need complete arguments and must not be queued, cancelled or unexecuted.                                                                                     |
-| Tool status                | Pi owns state. A presenter can explain a `failure`, refine failure to `cancelled`, report `timeoutSeconds` or supply `runningTail`. The engine limits tail height and delays it by two seconds.                                                                                     |
-| `changedFiles`, `children` | Only successful activities contribute file paths. Use stable, unique sibling keys for nested `activity` and `section` rows. Sections derive status from descendants. One section can request `resultImages`. Maximum depth: eight.                                                  |
-| Notice `outcome`, `check`  | Ordinary notices stay separate. A `turn` check closes the preceding group and a `response` check belongs to the response. Both require `passed` or `failed`. Neither counts as a tool call.                                                                                         |
+| Field                      | Behavior                                                                                                                                                                                                                                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`, `icon`, `color`   | Nonblank title, one-cell glyph (`""` hides it) and Pi foreground token.                                                                                                                                                                                                                         |
+| `target`, `expandedTarget` | Plain text, `{kind: "path", text}` or `{kind: "code", text, language?}`. Omit to inherit the native target. `expandedTarget: ""` hides a repeated title when open.                                                                                                                              |
+| `detail`                   | Omit or use `native` to keep Pi's body. Use `none` for no body, or `native-result` on tools to keep only the result. Its `source` maps wrapped selections and `compact` retains warning text under folded images.                                                                               |
+| Structured detail          | Choose `text` (optional `tone: "error"`), `markdown`, `code`, `fields` or `diff`. A code `path` enables line numbers and language detection. Fields align labels with values. Diffs use `added`, `removed`, `context` and `gap` lines.                                                          |
+| `note`                     | The right edge shows execution status until success, then diff counts, `note` or duration in that order.                                                                                                                                                                                        |
+| `copy`                     | Omit for a safe expanded-body action when available. Display lines never imply a patch. `[]` disables explicit copies. Supply up to eight `{label, text}` sources, optionally with `kind: "command"` or `"script"`. Copy text is exact. Only offer safe sources and label excerpts.             |
+| `openPath`                 | A real file or directory, independent of the displayed target. Relative paths use the session working directory. Tools need complete arguments and must not be queued, cancelled or unexecuted.                                                                                                 |
+| Tool status                | Pi owns state. Explain a `failure`, refine it to `cancelled` or report `timeoutSeconds`. After two seconds, folded running tools with an explicit `target` and no children can show up to two lines of `runningTail` outside native prompts.                                                    |
+| `changedFiles`, `children` | Only successful activities contribute file paths. Use stable, unique sibling keys for nested `activity` and `section` rows. Sections derive status from descendants. One section can request `resultImages`. Maximum depth: eight.                                                              |
+| Notice `outcome`, `check`  | Ordinary notices stay separate. A `turn` check joins an immediately preceding tool group. Emit a `response` check after the final reply to keep it visible. Earlier ones fold into Work, whose heading reports only failed checks. Both require `passed` or `failed`. Neither counts as a call. |
 
 If you omit `outcome`, Presentable infers failure only from a leading failure
 mark in an inherited notice target. Set `outcome: "neutral"` to prevent that.
@@ -164,12 +167,15 @@ show the same data.
 
 ## When a presenter fails
 
-Use a unique integration ID such as `scope/package`. Bundled IDs use
-`presentable/`. Duplicate IDs, invalid installers and late registrations don't
-install. Presentable rejects unknown fields, malformed descriptions, cycles and
-async returns. An invalid or throwing presenter yields to the next candidate for
-that item. If formatting fails on expansion, Presentable shows Pi's native card
-or marks a nested detail as unavailable.
+Use a unique ID such as `scope/package`, up to 128 characters. Reserve
+`presentable/` for built-ins and bundled presenters. Duplicate or late
+registrations fail. If an installer throws, is async or makes an invalid
+registration, none of its presenters install.
+
+Presentable rejects unknown fields, malformed descriptions, cycles and async
+returns. An invalid or throwing presenter yields to the next candidate for that
+item. If formatting fails on expansion, Presentable shows Pi's native card or
+marks a nested detail as unavailable.
 
 Presentable warns once per distinct problem per integration per session. It
 holds warnings raised during a run until the run settles so they don't split

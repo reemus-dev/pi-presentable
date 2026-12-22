@@ -21,7 +21,7 @@ description = "Check types, lint, formatting and offline tests"
 depends = ["typecheck", "lint:check", "format:check", "test"]
 
 [tasks.test]
-description = "Check selection payloads and the installed Pi contract offline"
+description = "Check selection, links, presenters and the installed Pi contract offline"
 run = '''
 for file in scripts/*.test.ts; do
   JITI_FS_CACHE=false node_modules/.bin/jiti "$file" || exit 1

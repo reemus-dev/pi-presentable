@@ -5,11 +5,9 @@ execution independent.
 
 ## Input precedence
 
-1. Give native questions, permissions, overlays and autocomplete priority.
-   Preserve the reader's place and draft.
-2. During inspection, arrows navigate the transcript. `Tab` and `C` act on the
-   selected row. Never let an inspection key or submission shortcut silently
-   submit a draft.
+1. Prioritize native prompts, overlays and autocomplete. Preserve the draft.
+2. During inspection, consume submission keys headed for the editor, even when
+   an overlay loses focus.
 3. Otherwise, leave plain arrows with the editor.
 
 ## Reference bindings
@@ -86,8 +84,6 @@ Jumping past an unseen divider keeps it available on scrollback.
 
 ## Search
 
-Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
-restore the previous folds except for the selected match's path. Never search
-raw payloads or reveal hidden thinking.
-
-`src/viewport/orientation.ts` handles search and the return divider.
+Search rendered rows only. For a nonblank query, expand activity but preserve
+request zoom. On exit, restore folds except along the match's path and keep a
+visible match in place. Never search raw payloads or hidden thinking.

@@ -44,7 +44,9 @@ change between releases.
 
 - **Inline previews** rendering images from messages and tool use.
 - **Expandable thumbnails** for larger image viewing.
-- **Click to open** links, files, folders and images in your preferred app.
+- **Click to open** links, files, folders and images in your preferred app. Set
+  `TERMINAL_OPENER` to a shell command that takes the target as `"$1"`, e.g.
+  `export TERMINAL_OPENER='open -a Firefox "$1"'`.
 
 ### Settings
 

@@ -9,14 +9,12 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
 
 ## When upgrading Pi
 
-Run both `mise run demo` and `mise run demo -- --compat`. Check that the slow
-first call stays first and the failure stays visible when folded. The unfamiliar
-policy review must open inside the four-call group with one heading and one
-disclosure. Check both its call and result, including any interactive controls.
-
-At a pending Edit prompt, check that the recorded preview appears before
-execution. Check the final diff and patch copy again after reopening. Verify a
-heading-only presenter preserves a custom renderer's controls and redactions.
+- `mise run demo`: check project overrides. Verify the final Edit diff and patch
+  copy live and after reopening.
+- `mise run demo -- --compat`: confirm Project is unavailable. Inspect the
+  policy review call and result in the four-call group, under one heading with
+  one disclosure.
+- Both: the slow first call stays first. Failures remain visible when folded.
 
 Inspect with `F4` and a draft in place. Check paging away and returning with
 `Enter`, the native prompt, `↓ Latest`, reload and return to native rendering.
@@ -97,6 +95,9 @@ Inspect with `F4` and a draft in place. Check paging away and returning with
 
 ## Checks beyond the demo
 
+- With an Edit approval prompt, verify the preview before execution.
+- With an interactive renderer that redacts data, verify that a heading-only
+  presenter preserves both controls and redactions.
 - Stream prose without provider phase metadata. A long reply should stay in
   place when it ends. If a tool call follows instead, the prose can move into
   alignment with activity.

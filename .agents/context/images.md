@@ -65,11 +65,11 @@ restores child folds. Don't repeat thumbnails on the folded heading.
 - Only visible image cells can open. Exclude gaps and clipped areas. A drag
   never opens anything. Preserve the draft, scroll anchor and selection. Keep
   graphics commands, image data and strip controls out of copied text and
-  search. Search opens activity folds but preserves request zoom.
-- Respect Pi's image visibility setting. Without graphics, use a compact text
-  indication such as `3 images`. In detail, distinguish images by order, format
-  and dimensions when available. Reuse Pi's fallback text. Use `▸` and `▾`
-  instead of zoom controls when revealing text details. Omit empty toggles.
+  search.
+- Respect Pi's image visibility setting. Without Kitty graphics, for oversized
+  sources or after individual rendering fails, show text without Open. Show a
+  count, then order, format and dimensions when available. Reuse Pi's text. Use
+  disclosures for text details and omit empty toggles.
 
 ## Safe integration with Pi 1.11.0
 

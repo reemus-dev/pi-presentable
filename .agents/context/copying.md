@@ -1,9 +1,8 @@
 # Copying
 
-A drag selects content. A click on a copy action requests a specific source.
-Keep these separate even when a drag starts in the gutter or crosses an icon.
-Give selected markers the same contrast as selected text. Respect Pi's
-copy-on-select preference.
+Drags select content, even across controls. Clicks request a specific source
+under the [shared release rules](opening.md#interaction). Give selected markers
+the same contrast as text and respect Pi's copy-on-select preference.
 
 ## Drag selection
 
@@ -17,9 +16,11 @@ copy-on-select preference.
 | Code block contents alone                     | Plain code without fences so a command can go straight into a terminal.                                                         |
 | Entire code block or quote plus other content | Include fences and the language tag or the outer `>` markers. Blank padding alone does not count.                               |
 
-Exclude folded content, hidden instructions and unrelated source. Cancel stale
-selections when reflow changes the selected cells. Prefer the visible fragment
-when mapping is uncertain. Repeated text alone cannot identify a source row.
+For partial tables, trim cells and separate them with tabs. Exclude folded
+content, hidden instructions and unrelated source. Cancel selections when reflow
+changes the selected cells. Repeated text alone cannot identify a row. When
+unsure, copy the visible fragment. Return `""` for an empty selection:
+`undefined` can make Pi copy the last reply.
 
 ## Explicit actions
 
@@ -41,13 +42,10 @@ controls from output. Label truncated output and partial reads as excerpts.
 | Codemode              | Script and output as separate actions.                           |
 | Nested Codemode call  | Recorded argument preview and error, as an excerpt.              |
 
-Offer whole-message Markdown only when every part is available and safe.
-Preserve independently safe local actions even when the whole message cannot be
-copied. Never include hidden instructions or bypass redactions.
-
-For an open extension body, copy displayed text without terminal controls. Offer
-Markdown only when the transformed source is safe and stock Pi renders it
-identically. Respect the renderer's redactions.
+Require safe Markdown for every part before offering a whole-message copy. Keep
+safe local actions independently. For open extension bodies, copy visible text.
+Offer transformed Markdown only when stock Pi shows the same content. Allow
+color differences. Never reveal concealed or redacted text.
 
 Keep link destinations with the rendered block. A file can appear or disappear
 while Pi reuses those rows. Only copy a rewritten link’s original destination
