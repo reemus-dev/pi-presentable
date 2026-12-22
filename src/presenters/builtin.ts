@@ -20,8 +20,21 @@ type BuiltinLabel = {
   changedFiles?: readonly string[];
 };
 
-function readRange(offset: unknown, limit: number | undefined) {
-  const start = typeof offset === "number" ? offset : 1;
+function numericArgument(value: unknown) {
+  const number =
+    typeof value === "string" && value.trim() ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number)
+    ? number
+    : undefined;
+}
+
+function readRange(args: Record<string, unknown>) {
+  const start = numericArgument(args.offset ?? 1);
+  const limit = numericArgument(args.limit);
+  if (start === undefined) return "";
+  if (args.limit !== undefined && args.limit !== null && limit === undefined) {
+    return "";
+  }
   if (limit !== undefined) return `:${start}-${start + limit - 1}`;
   return start > 1 ? `:${start}` : "";
 }
@@ -39,7 +52,7 @@ export function describeCall(
   const file = toolPath(name, args);
   const path = typeof file === "string" ? file : "…";
   const changedFiles = typeof file === "string" && file ? [file] : undefined;
-  const limit = typeof args.limit === "number" ? args.limit : undefined;
+  const limit = numericArgument(args.limit);
   const suffix = limit === undefined ? "" : ` (limit ${limit})`;
 
   switch (name) {
@@ -48,7 +61,7 @@ export function describeCall(
         label: "Read",
         icon: icon.lines,
         color: "mdLink",
-        target: {kind: "path", text: path + readRange(args.offset, limit)},
+        target: {kind: "path", text: path + readRange(args)},
       };
     case "write":
       return {
@@ -139,13 +152,7 @@ const Details = Compile(
 );
 
 function excerpt({name, args, result}: ToolContext) {
-  if (
-    name === "read" &&
-    (typeof args.limit === "number" ||
-      (typeof args.offset === "number" && args.offset > 1))
-  ) {
-    return true;
-  }
+  if (name === "read" && readRange(args)) return true;
   const value = result?.details;
   const details = Details.Check(value) ? value : undefined;
   return (
@@ -299,7 +306,7 @@ function edit(
 }
 
 function write(
-  {args, result, isPartial}: ToolContext,
+  {args, argsComplete, result, isPartial}: ToolContext,
   header: ToolPresentation,
 ): ToolPresentation | undefined {
   const {content} = args;
@@ -313,10 +320,25 @@ function write(
     note: writtenLines(content),
     detail: {kind: "code", path: header.openPath ?? "…", text: content},
     copy:
-      !isPartial && result && content
+      argsComplete && !isPartial && result && content
         ? [{label: "content", text: content}]
         : [],
   };
+}
+
+function outputCopy(input: ToolContext, text: string) {
+  const copy: CopySource[] = [];
+  const {command} = input.args;
+  if (
+    input.name === "bash" &&
+    input.argsComplete &&
+    typeof command === "string" &&
+    command
+  ) {
+    copy.push({kind: "command", label: "command", text: command});
+  }
+  if (text) copy.push({label: excerpt(input) ? "excerpt" : "output", text});
+  return copy;
 }
 
 function output(
@@ -324,19 +346,15 @@ function output(
   header: ToolPresentation,
   api: Presentable,
 ): ToolPresentation {
-  const {name, args, state, isPartial, result} = input;
+  const {name, state, isPartial, result} = input;
   const bash = name === "bash";
   const read = name === "read";
-  const copy: CopySource[] = [];
+  let copy: CopySource[] = [];
   let source: string | undefined;
   if (result && !isPartial) {
-    const {command} = args;
-    if (bash && typeof command === "string" && command) {
-      copy.push({kind: "command", label: "command", text: command});
-    }
     const text = api.text(result.content);
+    copy = outputCopy(input, text);
     if (text) {
-      copy.push({label: excerpt(input) ? "excerpt" : "output", text});
       // Only Read preserves leading whitespace in Pi's result renderer.
       source = read ? text.trimEnd() : text.trim();
     }

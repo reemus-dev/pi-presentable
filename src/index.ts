@@ -15,7 +15,8 @@ import {ICONS} from "./theme/icons.js";
 import {mount} from "./transcript.js";
 
 function loadSettings(ctx: ExtensionContext) {
-  return settings(ctx.cwd, (message) => ctx.ui.notify(message, "warning"));
+  const project = ctx.isProjectTrusted() ? ctx.cwd : undefined;
+  return settings(project, (message) => ctx.ui.notify(message, "warning"));
 }
 
 export default function presentable(pi: ExtensionAPI) {

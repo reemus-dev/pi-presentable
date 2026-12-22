@@ -21,6 +21,7 @@ import {buttonControls} from "./buttons.js";
 import {controlPress} from "./controls.js";
 import {actionCount, imageChoice, imageControls} from "./image-controls.js";
 import {opener} from "./opening.js";
+import {searchSession} from "./orientation.js";
 
 type Frame = {stops: Stop[]; top: number};
 type Position = {
@@ -113,6 +114,13 @@ function survivingStop(next: Stop[], stop: Stop) {
   }
 }
 
+/** A focused message can have its selected action far below the marker. */
+function actionRow(stop: Stop, choice: number) {
+  const offset =
+    stop.buttons?.copies[choice]?.offset ?? imageChoice(stop, choice)?.offset;
+  return stop.row + (offset ?? 0);
+}
+
 function within(row: number, top: number, height: number) {
   return row >= top && row < top + height;
 }
@@ -161,8 +169,9 @@ function readingPlace(view: ScrollView) {
 
   const rewrapped = () => before.width !== after.width;
 
-  function capture(stop: Stop, top: number) {
-    if (stop.kind !== "message" || stop.row >= top || top > stop.lastRow) {
+  function capture(stops: Stop[], top: number) {
+    const stop = ownerAt(stops, top);
+    if (stop?.kind !== "message" || stop.row >= top) {
       return;
     }
 
@@ -194,10 +203,10 @@ function readingPlace(view: ScrollView) {
       held = stop?.row === held.stop.row ? {...held, stop} : undefined;
     },
     /** Returns whether it placed the view, so the caller can use a row offset. */
-    restore(stops: Stop[], anchor: Stop, top: number) {
+    restore(stops: Stop[], previous: Stop[], top: number) {
       if (!rewrapped()) return false;
 
-      const place = held ?? capture(anchor, top);
+      const place = held ?? capture(previous, top);
       if (!place) return false;
       const item = locate(stops, place.stop);
       if (!item) return false;
@@ -239,7 +248,29 @@ export function currentEditor(tui: TuiAltScreen) {
 function draftEditor(tui: TuiAltScreen) {
   if (tui.mode !== "fullscreen") return;
   const editor = currentEditor(tui);
-  if (editor === tui.getFocusedComponent()) return editor;
+  const focus = tui.getFocusedComponent();
+  if (focus === editor) return editor;
+
+  // Pi redirects input from a newly invisible overlay after running listeners.
+  // Treat that key as editor-bound so Enter still acts on inspection, not the draft.
+  const stack: unknown = tui["overlayStack"];
+  if (!editor || !focus || !Array.isArray(stack)) return;
+  const redirects = stack.some(
+    (entry: unknown) =>
+      entry !== null &&
+      typeof entry === "object" &&
+      "component" in entry &&
+      entry.component === focus &&
+      "preFocus" in entry &&
+      entry.preFocus === editor,
+  );
+  if (!redirects) return;
+  if (!tui.hasOverlay()) return editor;
+
+  // Only a capturing overlay can receive the redirected key.
+  const top: unknown = tui["getTopmostVisibleOverlay"];
+  if (tui["isOverlayFocused"]() || typeof top !== "function") return;
+  if (top.call(tui) === undefined) return editor;
 }
 
 function bound(data: string, prefix = "") {
@@ -451,14 +482,10 @@ export function navigation(
   let pinned = false;
   let reveal = false;
   const place = readingPlace(view);
+  const search = searchSession(tui, state.folds, view);
 
   function readingRow(stop: Stop) {
-    const offset =
-      stop === focus
-        ? (stop.buttons?.copies[choice]?.offset ??
-          imageChoice(stop, choice)?.offset)
-        : undefined;
-    return stop.row + (offset ?? 0);
+    return stop === focus ? actionRow(stop, choice) : stop.row;
   }
 
   function visible(stop: Stop) {
@@ -596,11 +623,8 @@ export function navigation(
     const editor = draftEditor(tui);
     if (!editor) return;
 
-    // An overlay need not capture focus. Consume a submission meant for
-    // inspection, even while its stop is being replaced, so it can't send the
-    // draft.
+    // An overlay need not capture focus. Don't send the draft behind it.
     const submit = inspecting && submitsDraft(data);
-
     if (editor.isShowingAutocomplete() || tui.hasOverlay()) {
       return submit ? {consume: true} : undefined;
     }
@@ -659,11 +683,12 @@ export function navigation(
   }
 
   function restorePosition(
+    previous: Stop[],
     anchor: Stop,
     {previousRow, top, wasFollowing, focused}: Position,
   ) {
     const byRow = wasFollowing || (focused && previousRow >= top);
-    if (!byRow && place.restore(stops, anchor, top)) return;
+    if (!byRow && place.restore(stops, previous, top)) return;
 
     const item = survivingStop(stops, anchor);
     if (!item) return;
@@ -706,14 +731,17 @@ export function navigation(
       const change = state.changed;
       state.changed = undefined;
       const target = change ? locate(stops, change) : undefined;
+      const match = search.restoredTop(stops, top);
 
       if (target) {
         show(target, height, top, true);
       } else if (focus && reveal) {
         show(focus, height, top, false);
+      } else if (match !== undefined) {
+        view.scrollTo(match, {disableFollow: !wasFollowing});
       } else if (anchor && hold) {
         const position = {previousRow, top, wasFollowing, focused};
-        restorePosition(anchor, position);
+        restorePosition(previous, anchor, position);
       } else if (wasFollowing && view.scrollTop > top) {
         const header = growingHeader(
           {stops: previous, top},
@@ -750,6 +778,7 @@ export function navigation(
     input,
     edit,
     layout,
+    search: () => search.expand(stops),
     jumpTo,
     available: () => available(tui) && !state.prompt,
     submitted() {

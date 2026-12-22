@@ -232,8 +232,22 @@ type FoldedRow = {
   };
 };
 
+export type CachedActivity = {
+  preferences: Preferences;
+  calls: readonly Call[];
+  base: number;
+  flat?: boolean;
+  open: boolean;
+  width: number;
+  colors: Theme["colors"];
+  component: Component;
+  meta: ActivityLayout;
+};
+
 export class ActivityState {
   readonly previews: ImagePreviews;
+  // Cached mouse handlers close over this view. Pi keeps cards after unmount.
+  readonly activitiesByCard = new WeakMap<Component, CachedActivity>();
   readonly foldedRows = new WeakMap<Component, FoldedRow>();
   hover: Header | {kind: "guide"; target: Header} | undefined;
   prompt = false;

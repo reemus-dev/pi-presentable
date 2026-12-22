@@ -61,9 +61,18 @@ function effects(
   theme: Theme,
   state: Call["state"],
   cwd: string,
-  images?: ResultImages,
+  originalImages?: ResultImages,
 ) {
   const {detail, children} = description;
+  // Replacing Pi's body also removes its text fallback for result images.
+  const images = originalImages && {
+    ...originalImages,
+    nativeFallback:
+      detail?.kind === "native-result"
+        ? originalImages.nativeFallback || detail.compact === true
+        : (!detail || detail.kind === "native") &&
+          originalImages.nativeFallback,
+  };
   const nested = children && descendants(card, children, theme, images);
   const direct = state === "done" ? description.changedFiles : undefined;
   const files = nested ? [...(direct ?? []), ...nested.files] : direct;
@@ -72,7 +81,7 @@ function effects(
       ? (width, owned) => nativeResult(card, width, owned, false, images)
       : undefined;
   return {
-    images: compact && images ? {...images, nativeFallback: true} : images,
+    images,
     compact,
     children: nested?.children,
     imagesInChildren: nested?.placed,
@@ -93,6 +102,7 @@ export function presentedCall(
 ): Call | undefined {
   const {detail, target, copy} = description;
   const compose = !detail || detail.kind === "native";
+  const showNative = compose || detail.kind === "native-result";
   const state =
     input.state === "failed" && description.cancelled
       ? "cancelled"
@@ -139,7 +149,6 @@ export function presentedCall(
     target,
     headerOnly: detail?.kind === "none",
     view(open, owned) {
-      const showNative = compose || detail.kind === "native-result";
       const body = native.view(showNative && open, owned);
       if (body) return decorateBody(body, description, render);
     },

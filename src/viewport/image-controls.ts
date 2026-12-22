@@ -65,6 +65,30 @@ type Hit = {
 
 type Point = Pick<TuiMouseEvent, "screenX" | "screenY">;
 
+function imageAction({source, index}: Strip["tiles"][number]) {
+  return {image: {...source.image}, index};
+}
+
+export type ImageAction = ReturnType<typeof imageAction>;
+
+/**
+ * Resolve the pressed document cell even when its strip has scrolled out of
+ * view.
+ */
+export function imageActionAt(stop: Stop, row: number, column: number) {
+  const area = stop.images;
+  if (!area) return;
+  const x = column - area.left;
+  for (const strip of area.strips) {
+    const y = row - stop.row - area.offset - strip.offset;
+    if (y < 0 || y >= strip.rows) continue;
+    const tile = strip.tiles.find(
+      (item) => y < item.rows && x >= item.left && x < item.left + item.columns,
+    );
+    if (tile) return imageAction(tile);
+  }
+}
+
 /**
  * Draws image previews and their controls over the viewport, after guides and
  * search but before Pi's overlays and selection.
@@ -227,7 +251,7 @@ export function imageControls(
     imageAt(point: Point) {
       const target = hit(point);
       if (!target || target.action === "toggle") return;
-      return {image: target.action.source.image};
+      return {stop: target.stop, action: imageAction(target.action)};
     },
     mouse(event: TuiMouseEvent, all: boolean) {
       const target = hit(event);

@@ -191,7 +191,7 @@ export function codemode(api: Presentable) {
 
     const children: Child[] = [];
     const script =
-      code && !isPartial
+      code && input.argsComplete && !isPartial
         ? [{kind: "script", label: "script", text: code} as const]
         : [];
     if (code) {

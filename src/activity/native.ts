@@ -132,6 +132,12 @@ function emptyFallback(card: ToolExecutionComponent) {
 
 export function restoreExpansion(card: Component) {
   if (
+    card instanceof ToolExecutionComponent &&
+    card["contentText"] instanceof Text
+  ) {
+    fallbacks.delete(card["contentText"]);
+  }
+  if (
     card instanceof ToolExecutionComponent ||
     card instanceof CustomMessageComponent ||
     Entry.Check(card)
@@ -249,6 +255,26 @@ export function validImages({card, blocks}: ResultImages) {
   if (valid) return {showImages, imageWidthCells};
 }
 
+function fallbackParts(card: ToolExecutionComponent, shell?: Component) {
+  const fallback: unknown = card["contentText"];
+  if (
+    card["toolDefinition"] !== undefined ||
+    !(shell instanceof MouseRegion) ||
+    shell.constructor !== MouseRegion ||
+    shell.render !== MouseRegion.prototype.render ||
+    shell.handleMouse !== MouseRegion.prototype.handleMouse ||
+    "handleInput" in shell ||
+    shell["child"] !== fallback ||
+    !plainText(fallback)
+  ) {
+    return;
+  }
+  const text: unknown = fallback["text"];
+  if (typeof text === "string") {
+    return {parts: [fallback], fallback, text, resultAt: undefined};
+  }
+}
+
 /**
  * Unwraps a card, bypassing only Pi's outer click-to-toggle regions.
  *
@@ -259,11 +285,7 @@ function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
 
   const shell = card.children[1];
   if (shell === card["contentTextRegion"]) {
-    const fallback: unknown = card["contentText"];
-    if (!(fallback instanceof Text)) return;
-    const text: unknown = fallback["text"];
-    if (typeof text === "string") return {parts: [new Text(text, 0, 0)]};
-    return;
+    return fallbackParts(card, shell);
   }
 
   if (
@@ -297,15 +319,18 @@ function toolParts(card: ToolExecutionComponent, images?: ResultImages) {
 
 // ─── Titles and text ───
 
+function plainText(component: unknown): component is Text {
+  return (
+    component instanceof Text &&
+    component.constructor === Text &&
+    component.render === Text.prototype.render &&
+    !("handleMouse" in component) &&
+    !("handleInput" in component)
+  );
+}
+
 function heading(component: Component | undefined) {
-  if (
-    !(component instanceof Text) ||
-    component.constructor !== Text ||
-    component.render !== Text.prototype.render ||
-    "handleMouse" in component ||
-    "handleInput" in component ||
-    component["customBgFn"] !== undefined
-  ) {
+  if (!plainText(component) || component["customBgFn"] !== undefined) {
     return;
   }
 
@@ -410,17 +435,18 @@ type NativeBody = Omit<Body, "target"> & {target: string};
 function compose(
   {
     parts,
-    resultAt = 0,
+    resultAt = parts.length,
     editBox,
   }: {parts: Component[]; resultAt?: number; editBox?: boolean},
   names: string[],
   open: boolean,
   state?: Call["state"],
 ): NativeBody {
+  const call = parts.slice(0, resultAt);
   let start = 0;
-  while (start < parts.length && heading(parts[start]) === "") start++;
+  while (heading(call[start]) === "") start++;
 
-  const text = heading(parts[start]);
+  const text = heading(call[start]);
   // Keep extension links actionable in the open body. Stock Edit already
   // has its own path heading and Open action.
   const title = text ? splitTitle(text, names, open && !editBox) : undefined;
@@ -428,8 +454,8 @@ function compose(
     start++;
     // The native title's own rule is redundant under the highlighted header.
     if (!title.rest) {
-      if (separator(parts[start], DynamicBorder)) start++;
-      while (separator(parts[start], Spacer)) start++;
+      if (separator(call[start], DynamicBorder)) start++;
+      while (separator(call[start], Spacer)) start++;
     }
   }
 
@@ -460,6 +486,46 @@ function compose(
   };
 
   return body;
+}
+
+/**
+ * Pi reuses its combined fallback Text across updates. Keep only its latest
+ * displayed string and one width, never the card's result or expansion owner.
+ */
+const fallbacks = new WeakMap<
+  Text,
+  {text: string; names: string[]; state: Call["state"]; body: NativeBody}
+>();
+
+function fallbackBody(
+  {fallback: component, text}: {fallback: Text; text: string},
+  names: string[],
+  state: Call["state"],
+) {
+  const prior = fallbacks.get(component);
+  if (
+    prior?.text === text &&
+    prior.state === state &&
+    names.every((name, i) => name === prior.names[i])
+  ) {
+    return {...prior.body};
+  }
+
+  const body = compose({parts: [new Text(text, 0, 0)]}, names, true, state);
+  if (body.detail) body.detail = staticDetail(body.detail);
+  fallbacks.set(component, {text, names, state, body});
+  return {...body};
+}
+
+// Keep this closure outside the lookup scope so it cannot retain prior bodies.
+function staticDetail(render: NonNullable<Body["detail"]>): Body["detail"] {
+  let cached: {width: number; detail: ReturnType<typeof render>} | undefined;
+  return (width, owned) => {
+    if (cached?.width !== width) {
+      cached = {width, detail: render(width, owned)};
+    }
+    return cached.detail;
+  };
 }
 
 // ─── Notices ───
@@ -717,6 +783,7 @@ export function nativeCall(
     layout: NonNullable<ReturnType<typeof currentParts>>,
     open: boolean,
   ) {
+    if ("fallback" in layout && open) return fallbackBody(layout, names, state);
     return compose(layout, names, open, state);
   }
 
@@ -747,6 +814,7 @@ export function nativeCall(
         }
         expand(card, expandedHere);
       } else {
+        if ("fallback" in compact) fallbacks.delete(compact.fallback);
         compactOnly.delete(card);
         if (expandedHere.delete(card) && card["expanded"] === true) {
           card.setExpanded(false);

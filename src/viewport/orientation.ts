@@ -31,9 +31,16 @@ const Match = Compile(
  * When search ends, only the path to the selected result opens, in addition to
  * earlier folds.
  */
-export function searchSession(tui: TuiAltScreen, folds: Folds) {
+export function searchSession(
+  tui: TuiAltScreen,
+  folds: Folds,
+  view: ScrollView,
+) {
   let active: unknown;
-  return (stops: Stop[]) => {
+  let anchor: Stop | undefined;
+
+  function expand(stops: Stop[]) {
+    anchor = undefined;
     const search: unknown = tui["activeSearch"];
     const searching =
       search !== null &&
@@ -48,15 +55,44 @@ export function searchSession(tui: TuiAltScreen, folds: Folds) {
     if (search === undefined && Search.Check(previous)) {
       const match = previous.matches[previous.selectedIndex];
       const row = Match.Check(match) ? match.segments[0]?.row : undefined;
-      if (row !== undefined) revealMatch(stops, folds, row);
+      if (row !== undefined) {
+        const stop = revealMatch(stops, folds, row);
+        if (
+          row >= view.scrollTop &&
+          row < view.scrollTop + view.viewportHeight
+        ) {
+          anchor = stop;
+        }
+      }
     }
 
     return searching;
-  };
+  }
+
+  function restoredTop(stops: Stop[], top: number) {
+    if (!anchor) return;
+    const next = locate(stops, anchor);
+    if (next) return top + next.row - anchor.row;
+  }
+
+  return {expand, restoredTop};
+}
+
+/** Native rows inside Work need not have their own navigation stop. */
+function enclosingWork(stops: Stop[], row: number) {
+  const work = stops.findLast((stop) => stop.kind === "work" && stop.row < row);
+  if (work?.guideRows === undefined) return;
+  const offset = row - work.row;
+  if (offset > work.guideRows) return;
+  if (work.guideGaps?.some(({start, end}) => offset >= start && offset < end)) {
+    return;
+  }
+  return work;
 }
 
 function revealMatch(stops: Stop[], folds: Folds, row: number) {
-  const owner = ownerAt(stops, row);
+  const direct = ownerAt(stops, row);
+  const owner = direct ?? enclosingWork(stops, row);
   if (!owner) return;
 
   // A call header is visible without its result. Its parents still need to open.
@@ -67,6 +103,10 @@ function revealMatch(stops: Stop[], folds: Folds, row: number) {
   for (let parent = owner.parent; parent; parent = parent.parent) {
     if (parent.kind !== "message") folds.reveal(parent);
   }
+
+  // Visible thinking moves with the following stop, not the preceding call:
+  // closing that call removes its result above the match.
+  return direct ?? stops.find((stop) => stop.row > row);
 }
 
 function dividerRow(item: Stop) {
@@ -134,6 +174,9 @@ export function bookmark(
 
       for (const stop of frame.stops) {
         if (stop.row < at) {
+          if (stop.guideRows !== undefined && stop.row + stop.guideRows >= at) {
+            stop.guideRows++;
+          }
           for (const gap of stop.guideGaps ?? []) {
             if (stop.row + gap.start >= at) {
               gap.start++;

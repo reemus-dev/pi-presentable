@@ -65,7 +65,52 @@ export function blockLinks(theme: {
     return copyableLink(href, target, cwd);
   }
 
-  return {resolveLink, linkUrl, suffix, safe};
+  /** Keep block syntax on drag, but only the printed labels and URL suffixes. */
+  function labelled(
+    markdown: string,
+    labels: (Link & {type: string; raw: string})[],
+  ) {
+    let result = "";
+    let offset = 0;
+    for (const label of labels) {
+      const {raw, text} = label;
+      if (!text || raw.includes("\n") || raw === markdown) return;
+      // A linked image's outer label is Markdown, not the printed alt text.
+      if (label.type === "link" && text.includes("![")) return;
+      // A literal occurrence in e.g. code makes the position ambiguous.
+      const start = markdown.indexOf(raw, offset);
+      if (start < 0 || markdown.lastIndexOf(raw) !== start) return;
+      result += markdown.slice(offset, start) + text;
+      if (label.type === "link") result += suffix(label);
+      offset = start + raw.length;
+    }
+    return result + markdown.slice(offset);
+  }
+
+  function urls(links: Link[], linked: string[] | undefined) {
+    const seen = new Set<string>();
+    for (const {href, text} of links) {
+      if (
+        !href ||
+        !text ||
+        seen.has(href) ||
+        /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(href)
+      ) {
+        continue;
+      }
+      const target = resolveLink(href);
+      if (
+        target === undefined ||
+        !linked?.some((row) => row.includes(`\u001B]8;;${target}\u001B\\`))
+      ) {
+        continue;
+      }
+      seen.add(href);
+    }
+    return seen;
+  }
+
+  return {resolveLink, linkUrl, labelled, safe, urls};
 }
 
 /**

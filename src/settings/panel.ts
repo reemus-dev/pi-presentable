@@ -131,7 +131,7 @@ type FooterActions = {
   move: (delta: number) => void;
   adjust: (delta: number) => void;
   edit: () => void;
-  switchScope: () => void;
+  switchScope?: () => void;
   reset: () => void;
   close: () => void;
 };
@@ -220,11 +220,14 @@ function settingsFooter(theme: Theme, actions: FooterActions) {
       left.push(button(enter, "Edit", actions.edit));
     }
     const reset = scope === "global" ? "Reset" : "Inherit";
-    return layout(y, width, left, [
-      button("Tab", compact ? "" : "Scope", actions.switchScope),
+    const right = [
       button("R", compact ? "" : reset, actions.reset),
       button("Esc", wide ? "Close" : "", actions.close),
-    ]);
+    ];
+    if (actions.switchScope) {
+      right.unshift(button("Tab", compact ? "" : "Scope", actions.switchScope));
+    }
+    return layout(y, width, left, right);
   }
 
   return {
@@ -267,7 +270,7 @@ export function settingsPanel(
     move,
     adjust,
     edit,
-    switchScope,
+    switchScope: current.projectTrusted ? switchScope : undefined,
     reset: () => save(),
     close,
   });
@@ -351,6 +354,7 @@ export function settingsPanel(
   }
 
   function switchScope() {
+    if (!current.projectTrusted) return;
     scope = scope === "global" ? "project" : "global";
     select(selected);
   }
@@ -399,10 +403,11 @@ export function settingsPanel(
   const accent = (text: string) => theme.fg("accent", theme.bold(text));
 
   function header(columns: number) {
+    const project = current.projectTrusted ? "Project" : "Project (untrusted)";
     const tabs =
       (scope === "global" ? accent("Global") : muted("Global")) +
       divider(" │ ") +
-      (scope === "project" ? accent("Project") : muted("Project"));
+      (scope === "project" ? accent(project) : muted(project));
     const start = Math.max(0, width - visibleWidth(tabs));
     targets.set(0, (x) => {
       const offset = x - start;

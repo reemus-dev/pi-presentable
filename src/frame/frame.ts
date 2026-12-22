@@ -6,7 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   type Component,
-  type Container,
+  Container,
   type ScrollView,
   Spacer,
 } from "@earendil-works/pi-tui";
@@ -28,6 +28,7 @@ import {
   activity,
   type ActivityLayout,
   type ActivityState,
+  type CachedActivity,
 } from "./presentation.js";
 import type {Stop} from "./stops.js";
 
@@ -43,16 +44,30 @@ function rowCount(entry: unknown) {
   }
 }
 
-/**
- * Returns the height of each child from the container's last render, which Pi
- * keeps in `childLines`.
- */
-function childHeights(container: Container) {
+function renderedEntries(container: Container): unknown {
   const layout: unknown = container["childLines"];
   if (typeof layout !== "object" || layout === null) return;
+  return "parts" in layout ? layout.parts : Reflect.get(layout, "entries");
+}
 
-  const entries: unknown =
-    "parts" in layout ? layout.parts : Reflect.get(layout, "entries");
+/**
+ * Pi can render the native chat even while detached, e.g. for an external
+ * editor. Its last layout keeps removed cards and image data through
+ * compaction. Drop only the plain container's cache, never the children or
+ * their own state.
+ */
+export function releaseNativeLayout(chat: Container) {
+  if (
+    chat.render === Container.prototype.render &&
+    Array.isArray(renderedEntries(chat)) &&
+    Object.getOwnPropertyDescriptor(chat, "childLines")?.writable
+  ) {
+    chat["childLines"] = undefined;
+  }
+}
+
+function childHeights(container: Container) {
+  const entries = renderedEntries(container);
   if (!Array.isArray(entries) || entries.length !== container.children.length) {
     return;
   }
@@ -194,34 +209,12 @@ export function nativeAnchor(
 
 // ─── Activity ───
 
-type CachedActivity = {
-  state: ActivityState;
-  preferences: ActivityState["preferences"];
-  calls: readonly Call[];
-  base: number;
-  flat?: boolean;
-  open: boolean;
-  width: number;
-  colors: Theme["colors"];
-  component: Component;
-  meta: ActivityLayout;
-};
-
-/**
- * Rendered activity, keyed by the card that owns its heading.
- *
- * Running calls, native views, images, and open or focused rows aren't stored.
- * They can change while every value that `groupView` compares stays the same.
- */
-const activitiesByCard = new WeakMap<Component, CachedActivity>();
-
 function sameBatch(
   previous: CachedActivity,
   group: Extract<Group, {calls: Call[]}>,
   state: ActivityState,
 ) {
   return (
-    previous.state === state &&
     previous.preferences === state.preferences &&
     previous.flat === group.flat &&
     group.calls.length === previous.calls.length &&
@@ -243,6 +236,8 @@ function groupView(
   if (!key) throw new Error("An activity needs an owning card");
 
   const selected = focus?.kind === "message" ? undefined : focus;
+  // Running calls, native views, images and open or focused rows can change
+  // independently of the batch and its layout inputs.
   const reusable =
     !all &&
     selected?.card !== key &&
@@ -259,7 +254,7 @@ function groupView(
   const open = state.folds.isOpen({kind: work ? "work" : "group", card: key});
 
   if (reusable) {
-    const previous = activitiesByCard.get(key);
+    const previous = state.activitiesByCard.get(key);
     if (
       previous &&
       previous.width === width &&
@@ -289,8 +284,7 @@ function groupView(
     // Keep the component. Its mouse handler still matches the stored rows.
     const rows = component.render(width);
     component.render = () => rows;
-    activitiesByCard.set(key, {
-      state,
+    state.activitiesByCard.set(key, {
       preferences: state.preferences,
       component,
       meta,
@@ -360,10 +354,18 @@ function trackWork(
   top: number,
   height: number,
 ) {
-  if (!work || group.parent) return work;
+  if (!work) return;
+  const start = top - work.row;
+  if (group.parent) {
+    // Pi-visible thinking belongs to Work but has no navigation stop from
+    // which to extend the guide or recover a selected search match.
+    if ("component" in group && group.component instanceof ThinkingBox) {
+      work.guideRows = start + height - 1;
+    }
+    return work;
+  }
   if ("prose" in group) return;
 
-  const start = top - work.row;
   (work.guideGaps ??= []).push({start, end: start + height});
   return work;
 }

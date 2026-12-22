@@ -13,7 +13,7 @@ import {exchanges} from "./activity/history.js";
 import {restoreExpansion} from "./activity/native.js";
 import {invalidateProjection, project} from "./activity/projection.js";
 import type {Registry} from "./activity/registry.js";
-import {nativeAnchor, renderChat} from "./frame/frame.js";
+import {nativeAnchor, releaseNativeLayout, renderChat} from "./frame/frame.js";
 import {ActivityState, paintHover} from "./frame/presentation.js";
 import {ImagePreviews, type ImageSettings} from "./images/images.js";
 import type {RequestImages} from "./images/records.js";
@@ -23,7 +23,7 @@ import type {Preferences} from "./settings/settings.js";
 import {foldGuides, measureGuides} from "./viewport/guides.js";
 import {conversationMarkers} from "./viewport/markers.js";
 import {currentEditor, navigation} from "./viewport/navigation.js";
-import {bookmark, searchSession} from "./viewport/orientation.js";
+import {bookmark} from "./viewport/orientation.js";
 import {decorate, installHooks, selectedMarkers} from "./viewport/screen.js";
 
 // ─── Host ───
@@ -140,7 +140,6 @@ function conversation(
       !!markdown && "showLinkUrls" in markdown && markdown.showLinkUrls === true
     );
   });
-  const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
   const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
   const away = bookmark(
@@ -242,7 +241,7 @@ function conversation(
 
     settings = undefined;
     const explicit = expandAll();
-    all = search(nav.stops) || explicit;
+    all = nav.search() || explicit;
     if (all) state.hover = undefined;
 
     const groups = exchanges(
@@ -266,6 +265,7 @@ function conversation(
     away.place(frame);
     measureGuides(frame.stops);
     releaseFocus(frame.spans);
+    if (renderedBy !== chat) releaseNativeLayout(chat);
     current = content;
     return frame.rows;
   }

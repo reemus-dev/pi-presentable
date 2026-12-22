@@ -4,6 +4,7 @@ import {
   stripTerminalSequences,
   visibleWidth,
 } from "@earendil-works/pi-tui";
+import {plain, withoutLinks} from "./copy.js";
 
 /**
  * Where a logical block sits in the rendered rows.
@@ -90,6 +91,21 @@ export function moved(
 }
 
 // ─── Matching source ───
+
+/** Allow ordinary color differences but not redactions or concealed text. */
+export function sameContent(rows: string[], stock: string[]) {
+  return (
+    rows.length === stock.length &&
+    rows.every((row, i) => {
+      const expected = stock[i];
+      if (row === expected) return true;
+      return (
+        expected !== undefined &&
+        plain(withoutLinks(row)) === stripTerminalSequences(expected)
+      );
+    })
+  );
+}
 
 type Columns = {start: number; end: number};
 type Row = {

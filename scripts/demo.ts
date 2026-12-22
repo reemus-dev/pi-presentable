@@ -504,7 +504,8 @@ function run(...prompt: string[]) {
       "--no-context-files",
       "--no-prompt-templates",
       ...(theme ? ["--theme", resolve(theme)] : ["--no-themes"]),
-      "--no-approve",
+      // Exercise both project settings in the isolated demo and Pi's trust refusal.
+      compat ? "--no-approve" : "--approve",
       "--tools",
       // Modifiers keep historical renderers registered; an allowlist removes them.
       compat ? "read,review_policy" : "-bash,-codemode,-ask_user_question",

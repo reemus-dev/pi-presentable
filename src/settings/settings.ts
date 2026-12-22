@@ -113,7 +113,10 @@ function read(path: string): Record<string, unknown> {
   return {...value};
 }
 
-export function settings(cwd: string, report: (message: string) => void) {
+export function settings(
+  trustedProject: string | undefined,
+  report: (message: string) => void,
+) {
   const warnings = new Set<string>();
   function warn(message: string, id = message) {
     if (warnings.has(id)) return;
@@ -123,7 +126,7 @@ export function settings(cwd: string, report: (message: string) => void) {
 
   const paths = {
     global: join(getAgentDir(), FILE),
-    project: join(cwd, ".pi", FILE),
+    project: trustedProject && join(trustedProject, ".pi", FILE),
   };
 
   function load(path: string, editing: boolean) {
@@ -181,6 +184,10 @@ export function settings(cwd: string, report: (message: string) => void) {
   }) {
     function file(scope: Scope, parent: Preferences) {
       const path = paths[scope];
+      if (!path) {
+        if (change?.scope === scope) throw new Error("Project not trusted");
+        return {};
+      }
       const target = load(path, change?.scope === scope);
       const active = layer(parent, target, path);
       if (change?.scope !== scope) return active;
@@ -251,6 +258,7 @@ export function settings(cwd: string, report: (message: string) => void) {
   }
 
   const state = {
+    projectTrusted: !!paths.project,
     ...resolve(),
     save(scope: Scope, key: Key, value: string | boolean | undefined) {
       Object.assign(state, resolve({scope, key, value}));

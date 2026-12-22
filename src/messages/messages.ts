@@ -17,9 +17,9 @@ import type {Preferences} from "../settings/settings.js";
 import type {Icons} from "../theme/icons.js";
 import {fill, surfaces} from "../theme/surfaces.js";
 import type {Role} from "./conversation.js";
-import type {CopyAction} from "./copy.js";
+import {type CopyAction, plain} from "./copy.js";
 import {blockLinks, copyableLink, type LinkTarget} from "./links.js";
-import {quoteContents, type Span} from "./selection.js";
+import {quoteContents, sameContent, type Span} from "./selection.js";
 
 export type Prose = {
   owner: Component;
@@ -187,6 +187,7 @@ function renderedBlocks(
 
 type RenderedBlock = {
   rows: string[];
+  codeMatches?: boolean;
   source?: string;
   gutters?: number[];
   underline?: boolean;
@@ -263,10 +264,14 @@ function renderBlock(
     // renderToken adds two fences and the theme indent, so remove both before
     // wrapping.
     const indent = renderer.theme.codeBlockIndent ?? "  ";
-    const code = renderer
-      .renderToken(token, wide)
-      .slice(1, -1)
-      .flatMap((row) => wrapTextWithAnsi(row.slice(indent.length), wide - 2));
+    const body = renderer.renderToken(token, wide).slice(1, -1);
+    const text = token.text?.split("\n");
+    const codeMatches =
+      text?.length === body.length &&
+      body.every((row, i) => plain(row) === indent + text[i]);
+    const code = body.flatMap((row) =>
+      wrapTextWithAnsi(row.slice(indent.length), wide - 2),
+    );
 
     const size = code.reduce(
       (max, row) => Math.max(max, visibleWidth(row) + 2),
@@ -274,7 +279,7 @@ function renderBlock(
     );
     const padding = fill(theme, "", size, codeBg);
     const rows = code.map((row) => fill(theme, " " + row, size, codeBg));
-    return {rows: [padding, ...rows, padding]};
+    return {rows: [padding, ...rows, padding], codeMatches};
   }
 
   if (token.type === "table") {
@@ -508,12 +513,13 @@ function restoreCode(text: string, lines: string[], first: number) {
   return result.join("\n");
 }
 
+type Source = {markdown?: string; code?: string; nested?: Block[]};
+
 function sources(
   block: Prose,
   parsed: ReturnType<typeof Parsed.Parse>,
   meta: MessageLayout,
 ) {
-  type Source = {markdown?: string; code?: string; nested?: Block[]};
   const blocks = new Map<Block, Source>();
   if (block.streaming) return blocks;
 
@@ -621,8 +627,8 @@ function nestedCode(
   if (!tokens || tokens.length === 0) return [];
 
   const result: NonNullable<Span["nested"]> = [];
-  const plain = rows.map((row) => stripTerminalSequences(row).trimEnd());
-  const fences = plain.flatMap((row, i) =>
+  const visible = rows.map((row) => stripTerminalSequences(row).trimEnd());
+  const fences = visible.flatMap((row, i) =>
     /^[ │]*(?:(?:[-+*]|\d+[.)]) (?:\[[ xX]\] )?[ │]*)?```/u.test(row)
       ? [i]
       : [],
@@ -634,8 +640,8 @@ function nestedCode(
     const close = fences[2 * i + 1];
     if (open === undefined || close === undefined) return [];
 
-    const border = plain[close];
-    const start = plain[open];
+    const border = visible[close];
+    const start = visible[open];
     if (
       !border ||
       !start ||
@@ -651,7 +657,7 @@ function nestedCode(
 
     const columns = codeColumns(
       source,
-      plain.slice(open + 1, close),
+      visible.slice(open + 1, close),
       border.slice(0, -3),
       indent,
       left,
@@ -667,6 +673,8 @@ function nestedCode(
 
 function visitTokens(token: Block, visit: (child: Block) => void) {
   visit(token);
+  // Pi prints image alt text literally, without rendering its child tokens.
+  if (token.type === "image") return;
   if (token.type === "table" && Table.Check(token)) {
     for (const cell of [...token.header, ...token.rows.flat()]) {
       for (const child of cell.tokens) visitTokens(child, visit);
@@ -799,33 +807,6 @@ function inlineCode(
 // ─── Copy actions ───
 
 /**
- * Replaces each link with its label, so a fully selected list or table keeps
- * its structure.
- *
- * If a link also occurs literally, for example in code, this returns nothing
- * and the visible cells are copied.
- */
-function labelledBlock(
-  markdown: string,
-  links: Block[],
-  block: ReturnType<typeof blockLinks>,
-) {
-  let result = "";
-  let offset = 0;
-
-  for (const link of links) {
-    const {raw, text} = link;
-    if (!text || raw.includes("\n") || raw === markdown) return;
-    const start = markdown.indexOf(raw, offset);
-    if (start < 0 || markdown.lastIndexOf(raw) !== start) return;
-    result += markdown.slice(offset, start) + text + block.suffix(link);
-    offset = start + raw.length;
-  }
-
-  return result + markdown.slice(offset);
-}
-
-/**
  * Places a block's copy button.
  *
  * The first part's copy offsets are relative to its first content row.
@@ -843,8 +824,8 @@ function placement(
 
 function proseCopy(
   token: Block,
-  markdown: string | undefined,
-  rows: string[],
+  part: Source | undefined,
+  linked: string[] | undefined,
   source: string | undefined,
   render: (token: Block) => {source?: string},
   block: ReturnType<typeof blockLinks> | undefined,
@@ -852,53 +833,42 @@ function proseCopy(
   position: ReturnType<typeof placement>,
   cwd?: string,
 ): Pick<Span, "markdown" | "inline"> {
-  if (!markdown || token.type === "code") return {markdown};
+  if (!part) return {};
+  const {markdown} = part;
+  if (token.type === "code") return {markdown};
 
   const {local} = meta;
-  const inline = inlineCode(token, source, render);
+  const inline = markdown ? inlineCode(token, source, render) : undefined;
   if (!block && token.type !== "blockquote") return {markdown, inline};
-  const links: Block[] = [];
+  const labels: Block[] = [];
   if (block) {
     visitTokens(token, (child) => {
-      if (child.type === "link" && child.raw !== child.href) links.push(child);
+      if (
+        child.type === "image" ||
+        (child.type === "link" && child.raw !== child.href)
+      ) {
+        labels.push(child);
+      }
     });
   }
+  const links = labels.filter((child) => child.type === "link");
   const safe = links.filter((link) => block?.safe(link, cwd));
   const complete = safe.length === links.length;
   if (!complete) meta.markdown = undefined;
 
-  if (complete && token.type === "blockquote") {
+  if (complete && markdown && token.type === "blockquote") {
     const text = quoteContents(markdown);
     if (text.trim()) local.push({label: "quote contents", text, ...position});
   }
 
   if (!block) return {markdown, inline};
-  const urls = new Set<string>();
-  for (const {href: url, text} of safe) {
-    if (
-      !url ||
-      !text ||
-      urls.has(url) ||
-      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(url)
-    ) {
-      continue;
-    }
-
-    const target = block.resolveLink(url);
-    if (
-      target === undefined ||
-      (getCapabilities().hyperlinks &&
-        !rows.some((row) => row.includes(`\u001B]8;;${target}\u001B\\`)))
-    ) {
-      continue;
-    }
-
-    urls.add(url);
+  for (const url of block.urls(safe, linked)) {
     local.push({kind: "url", label: "URL", text: url, ...position});
   }
 
   return {
-    markdown: complete ? labelledBlock(markdown, links, block) : undefined,
+    markdown:
+      complete && markdown ? block.labelled(markdown, labels) : undefined,
     inline,
   };
 }
@@ -949,6 +919,10 @@ function blockRenderer(
     linkUrl: {value: linkUrl},
     resolveLink: {value: renderer.theme.resolveLink && resolveLink},
   });
+  return withTheme(renderer, theme);
+}
+
+function withTheme(renderer: Type.Static<typeof Renderer>, theme: unknown) {
   const local: unknown = Object.create(renderer, {theme: {value: theme}});
   if (!Native.Check(local)) throw new TypeError("Unknown Markdown renderer");
   return local;
@@ -986,6 +960,12 @@ function layout(
   });
 
   const blocks = sources(block, parsed, meta);
+  const stock = {
+    ...getMarkdownTheme(),
+    highlightCode: undefined,
+    codeBlockIndent: renderer.theme.codeBlockIndent,
+    showLinkUrls: renderer.theme.showLinkUrls,
+  };
 
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
@@ -1011,8 +991,8 @@ function layout(
     const links =
       prior?.links ?? (mayLink(token) ? blockLinks(renderer.theme) : undefined);
     const local = links ? blockRenderer(renderer, links) : renderer;
-    const render = (child: Block) =>
-      renderBlock(local, child, theme, codeBg, prose, width - 4 - inset, icons);
+    const render = (child: Block, style = local) =>
+      renderBlock(style, child, theme, codeBg, prose, width - 4 - inset, icons);
     const rendered = prior?.rendered ?? render(token);
     if (!prior && block.streaming && nativeBlock) {
       streamingBlocks.set(nativeBlock, {
@@ -1028,9 +1008,36 @@ function layout(
     return {rendered, links, render};
   };
 
+  // Compare finished blocks independently. Reuse parsed tokens and link
+  // resolutions without rerunning transformers or syntax highlighting.
+  const copySource = (
+    token: Block,
+    {rendered, links, render}: ReturnType<typeof prepare>,
+  ) => {
+    const part = blocks.get(token);
+    if (!part || (!part.markdown && !part.code)) return part;
+    if (
+      rendered.codeMatches ||
+      (token.type === "paragraph" && rendered.source === part.markdown)
+    ) {
+      return part;
+    }
+    if (token.type !== "code") {
+      const resolveLink = renderer.theme.resolveLink && links?.resolveLink;
+      const reference = withTheme(renderer, {...stock, resolveLink});
+      if (sameContent(rendered.rows, render(token, reference).rows)) {
+        return part;
+      }
+    }
+    meta.markdown = undefined;
+    return {...part, markdown: undefined, code: undefined};
+  };
+
   for (const token of parsed.tokens) {
     if (token.type === "space") continue;
-    const {rendered, links, render} = prepare(token);
+    const prepared = prepare(token);
+    const part = copySource(token, prepared);
+    const {rendered, links, render} = prepared;
     const {rows, source, gutters, underline} = rendered;
     if (rows.length === 0) {
       continue;
@@ -1052,7 +1059,7 @@ function layout(
 
     const padding = Number(token.type === "code");
     const at = lines.length + padding;
-    const {code, markdown, nested} = blocks.get(token) ?? {};
+    const {code, nested} = part ?? {};
     const position = placement(block, at, meta.spans, left + size);
     if (code) meta.local.push({label: "code", text: code, ...position});
 
@@ -1072,6 +1079,9 @@ function layout(
       });
     }
 
+    // Use the same verified link positions for opening and copying. A theme
+    // can drop the entire link after it styled the URL.
+    const linked = linkRows(token, rows, render, links?.resolveLink);
     const span: Span = {
       nested: commands,
       at,
@@ -1083,8 +1093,8 @@ function layout(
       source: code ?? source,
       ...proseCopy(
         token,
-        markdown,
-        rows,
+        part,
+        linked,
         source,
         render,
         links,
@@ -1096,12 +1106,7 @@ function layout(
     headingLabel(token, span, block, theme, icons);
     meta.spans.push(span);
 
-    recordLinks(
-      meta,
-      linkRows(token, rows, render, links?.resolveLink),
-      lines.length + Number(first),
-      left,
-    );
+    recordLinks(meta, linked, lines.length + Number(first), left);
 
     const gutter = " ".repeat(left - 2);
     for (const row of rows) {

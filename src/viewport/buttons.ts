@@ -287,7 +287,12 @@ export function buttonControls(
 
       const hit = hitAt(point);
       if (!hit) return;
-      if (hit.action.kind !== "open") return {copy: hit.action.text};
+      const {stop, action} = hit;
+      if (action.kind !== "open") {
+        const index = stop.buttons?.copies.indexOf(action);
+        if (index === undefined || index < 0) return;
+        return {stop, action: {copy: {...action}, index}};
+      }
 
       // Pi paints its notifications after the buttons, so check that this button
       // isn't covered.
@@ -297,7 +302,7 @@ export function buttonControls(
         stripTerminalSequences(sliceByColumn(line, hit.x, hit.width)) ===
           button(hit.action, state.icons)
       ) {
-        return {path: hit.action.text};
+        return {stop, action: {path: action.text}};
       }
     },
     paint(
