@@ -51,7 +51,7 @@ type Host = {
   cwd: string;
   preferences?: Preferences;
   requestImages: RequestImages;
-  imageSettings: () => ImageSettings | undefined;
+  getSettings: () => {terminal?: ImageSettings; markdown?: object} | undefined;
   registry: Registry;
   builtins: () => ReadonlySet<string>;
   expandAll: () => boolean;
@@ -111,7 +111,7 @@ function conversation(
     cwd,
     preferences,
     requestImages,
-    imageSettings,
+    getSettings,
     registry,
     builtins,
     expandAll,
@@ -119,13 +119,27 @@ function conversation(
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
   dock: ReturnType<typeof decorate>,
 ) {
-  const previews = new ImagePreviews((reflow) => {
-    if (tui.mode !== "fullscreen") return;
-    if (reflow) tui.requestRender();
-    else tui["requestViewRender"]();
-  }, imageSettings);
+  // Pi clones its settings. Read once per frame, and only for images or Markdown details.
+  let settings: ReturnType<Host["getSettings"]>;
+  function currentSettings() {
+    settings ??= getSettings() ?? {};
+    return settings;
+  }
+  const previews = new ImagePreviews(
+    (reflow) => {
+      if (tui.mode !== "fullscreen") return;
+      if (reflow) tui.requestRender();
+      else tui["requestViewRender"]();
+    },
+    () => currentSettings().terminal,
+  );
 
-  const state = new ActivityState(previews, preferences);
+  const state = new ActivityState(previews, preferences, () => {
+    const {markdown} = currentSettings();
+    return (
+      !!markdown && "showLinkUrls" in markdown && markdown.showLinkUrls === true
+    );
+  });
   const search = searchSession(tui, state.folds);
   const guides = foldGuides(viewport, state);
   const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
@@ -226,7 +240,7 @@ function conversation(
       return rows;
     }
 
-    previews.beginFrame();
+    settings = undefined;
     const explicit = expandAll();
     all = search(nav.stops) || explicit;
     if (all) state.hover = undefined;

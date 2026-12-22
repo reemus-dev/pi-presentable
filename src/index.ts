@@ -61,7 +61,7 @@ export default function presentable(pi: ExtensionAPI) {
             preferences,
             registry,
             requestImages: images.request,
-            imageSettings: () => pi.getSettings?.().terminal,
+            getSettings: () => pi.getSettings?.(),
             builtins: () =>
               new Set(
                 pi

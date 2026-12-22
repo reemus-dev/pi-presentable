@@ -434,6 +434,7 @@ function assistantItems(
       if (previous) previous.last = first;
       previous = {
         owner: assistant,
+        cwd: tools.cwd,
         part: index,
         markdown,
         role,
@@ -651,6 +652,7 @@ export function project(
       items.push({
         prose: {
           owner: child,
+          cwd: tools.cwd,
           part: 0,
           markdown: child.children[0],
           role: "user",
@@ -662,7 +664,8 @@ export function project(
       });
     } else {
       const entry =
-        timelineEvent(child) ?? notice(child, tools.registry, theme, tools.cwd);
+        timelineEvent(child, tools.cwd) ??
+        notice(child, tools.registry, theme, tools.cwd);
       items.push(entry ? {notice: entry} : {component: child});
     }
   }

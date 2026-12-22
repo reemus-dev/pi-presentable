@@ -1,7 +1,7 @@
 import {CustomEditor, type Theme} from "@earendil-works/pi-coding-agent";
+import * as piTui from "@earendil-works/pi-tui";
 import {
   Container,
-  decodePrintableKey,
   getKeybindings,
   isKeyRelease,
   isKeyRepeat,
@@ -20,7 +20,7 @@ import {keyHint} from "./hints.js";
 import {actionCount, imageChoice, imageControls} from "./image-controls.js";
 import {opener} from "./opening.js";
 import type {ActivityState} from "./presentation.js";
-import {isTurn, locate, type Stop, type Turn} from "./stops.js";
+import {isTurn, locate, ownerAt, type Stop, type Turn} from "./stops.js";
 
 type Frame = {stops: Stop[]; top: number};
 type Position = {
@@ -155,9 +155,28 @@ function textLength(row: string) {
 function readingPlace(view: ScrollView) {
   let before = {rows: [] as readonly string[], width: 0, room: 0, prefix: 0};
   let after = before;
-  let held: {stop: Stop; text: number; top: number} | undefined;
+  let held:
+    | {stop: Stop; text: number; emptyRows: number; top: number}
+    | undefined;
 
   const rewrapped = () => before.width !== after.width;
+
+  function capture(stop: Stop, top: number) {
+    if (stop.kind !== "message" || stop.row >= top || top > stop.lastRow) {
+      return;
+    }
+
+    const {rows, prefix} = before;
+    let text = 0;
+    let emptyRows = 0;
+    for (const row of rows.slice(stop.row - prefix, top - prefix)) {
+      const length = textLength(row);
+      text += length;
+      // Blank and graphical rows share the same text offset.
+      emptyRows = length === 0 ? emptyRows + 1 : 0;
+    }
+    return {stop, text, emptyRows, top};
+  }
 
   return {
     resized: () => rewrapped() || before.room !== after.room,
@@ -178,29 +197,24 @@ function readingPlace(view: ScrollView) {
     restore(stops: Stop[], anchor: Stop, top: number) {
       if (!rewrapped()) return false;
 
-      const stop = held?.stop ?? anchor;
-      let text = held?.text ?? 0;
-      if (!held) {
-        if (stop.kind !== "message" || stop.row >= top) return false;
-        const {rows, prefix} = before;
-        for (const row of rows.slice(stop.row - prefix, top - prefix)) {
-          text += textLength(row);
-        }
-      }
-
-      const item = locate(stops, stop);
+      const place = held ?? capture(anchor, top);
+      if (!place) return false;
+      const item = locate(stops, place.stop);
       if (!item) return false;
 
       let row = item.row;
-      let count = textLength(after.rows[row - after.prefix] ?? "");
-      while (count <= text && row < item.lastRow) {
+      let {text, emptyRows} = place;
+      while (row < item.lastRow && (text > 0 || emptyRows > 0)) {
+        const length = textLength(after.rows[row - after.prefix] ?? "");
+        if (length > text) break;
+        if (text === 0) emptyRows--;
+        text -= length;
         row++;
-        count += textLength(after.rows[row - after.prefix] ?? "");
       }
 
       // The end can come into view before the row reaches the top.
       view.scrollTo(row, {disableFollow: true});
-      held = {stop: item, text, top: view.scrollTop};
+      held = {...place, stop: item, top: view.scrollTop};
       return true;
     },
   };
@@ -245,6 +259,24 @@ function submitsDraft(data: string) {
   );
 }
 
+/**
+ * Before Pi 1.8 only the Kitty decoder was public. xterm encodes the same
+ * modifier and character in the opposite order.
+ */
+function printable(data: string) {
+  if (
+    "decodePrintableKey" in piTui &&
+    typeof piTui.decodePrintableKey === "function"
+  ) {
+    return piTui.decodePrintableKey(data) !== undefined;
+  }
+  const xterm = data.startsWith("\u001B[27;")
+    ? /^(\d+);(\d+)~$/u.exec(data.slice(5))
+    : undefined;
+  const kitty = xterm ? `\u001B[${xterm[2]};${xterm[1]}u` : data;
+  return piTui.decodeKittyPrintable(kitty) !== undefined;
+}
+
 function editsDraft(data: string) {
   const keys = getKeybindings();
 
@@ -259,7 +291,7 @@ function editsDraft(data: string) {
   return (
     (data.codePointAt(0) ?? 0) >= 32 ||
     data.startsWith("\u001B[200~") ||
-    decodePrintableKey(data) !== undefined ||
+    printable(data) ||
     keys.matches(data, "tui.input.newLine") ||
     keys.matches(data, "app.clipboard.pasteImage") ||
     bound(data, "tui.editor.")
@@ -620,6 +652,7 @@ export function navigation(
 
     return (
       openResult(stops, top, height, state) ??
+      ownerAt(stops, top) ??
       stops.find(onScreen) ??
       stops.findLast((stop) => stop.row <= top)
     );

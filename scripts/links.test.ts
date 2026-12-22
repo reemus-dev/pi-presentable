@@ -75,6 +75,7 @@ void test("a resolved file link copies its original target", (t) => {
   message(
     {
       owner: new Container(),
+      cwd: "/demo",
       part: 0,
       markdown,
       role: "reply",
@@ -107,7 +108,7 @@ void test("a compaction summary with file links keeps its Markdown copy", () => 
     },
     markdownTheme,
   );
-  const event = timelineEvent(summary);
+  const event = timelineEvent(summary, "/demo");
   assert.ok(event && "detail" in event);
   const detail = event.detail?.(80, new WeakSet());
   assert.equal(detail?.action?.text, LINKS);

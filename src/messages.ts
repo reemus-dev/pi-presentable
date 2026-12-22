@@ -16,12 +16,14 @@ import {
 import type {Role} from "./conversation.js";
 import type {CopyAction} from "./copy.js";
 import type {Icons} from "./icons.js";
+import {blockLinks, copyableLink, type LinkTarget} from "./links.js";
 import {quoteContents, type Span} from "./selection.js";
 import type {Preferences} from "./settings.js";
 import {fill, surfaces} from "./surfaces.js";
 
 export type Prose = {
   owner: Component;
+  cwd?: string;
   part: number;
   markdown: Markdown;
   role: Role;
@@ -76,6 +78,8 @@ const TextStyle = Type.Function([Type.String()], Type.String());
 const Renderer = Type.Object({
   theme: Type.Object({
     codeBlockIndent: Type.Optional(Type.String()),
+    showLinkUrls: Type.Optional(Type.Boolean()),
+    linkUrl: TextStyle,
     quoteBorder: Type.Function([Type.String()], Type.String()),
     resolveLink: Type.Optional(
       Type.Function(
@@ -95,9 +99,6 @@ const Renderer = Type.Object({
   ),
 });
 const Native = Compile(Renderer);
-
-/** Returns the URL Pi opens for a link, or nothing when it leads nowhere. */
-type LinkTarget = (href: string) => string | undefined;
 
 function cachedTokens(markdown: Markdown): unknown {
   const ref: unknown = markdown["cachedTokens"];
@@ -171,7 +172,8 @@ const streamingBlocks = new WeakMap<
     width: number;
     prose: number;
     codeBg: Color;
-    rendered: ReturnType<typeof renderBlock>;
+    rendered: RenderedBlock;
+    links?: ReturnType<typeof blockLinks>;
   }
 >();
 
@@ -427,6 +429,7 @@ export function markdownAction(
   rows: readonly string[],
   width: number,
   links?: LinkTheme,
+  cwd?: string,
 ): CopyAction | undefined {
   if (
     !(component instanceof Markdown) ||
@@ -451,13 +454,24 @@ export function markdownAction(
     return;
   }
 
+  let safe = true;
+  const resolveLink = links?.resolveLink;
   const theme = {
     ...getMarkdownTheme(),
-    resolveLink: links?.resolveLink,
+    resolveLink:
+      resolveLink &&
+      ((href: string) => {
+        const target = resolveLink.call(links, href);
+        if (target !== undefined && !copyableLink(href, target, cwd)) {
+          safe = false;
+        }
+        return target;
+      }),
     showLinkUrls: links?.showLinkUrls,
   };
   const stock = new Markdown(source, 0, 0, theme).render(width);
   if (
+    !safe ||
     stock.length !== rows.length ||
     !stock.every((line, i) => line === rows[i])
   ) {
@@ -669,6 +683,10 @@ function visitTokens(token: Block, visit: (child: Block) => void) {
   }
 }
 
+function mayLink(token: Block) {
+  return token.type !== "code" && /[[:<@]|www\./iu.test(token.raw);
+}
+
 /**
  * Adds hyperlinks to rendered rows.
  *
@@ -679,11 +697,11 @@ function linkRows(
   token: Block,
   rows: string[],
   render: (block: Block) => {rows: string[]},
-  linkTarget: LinkTarget,
+  linkTarget?: LinkTarget,
 ) {
   if (token.type === "code" || token.raw.includes("\u001B")) return;
   if (getCapabilities().hyperlinks) return rows;
-  if (!/[[:<@]/u.test(token.raw)) return;
+  if (!linkTarget) return;
 
   const copy = structuredClone(token);
   let marked = false;
@@ -787,15 +805,20 @@ function inlineCode(
  * If a link also occurs literally, for example in code, this returns nothing
  * and the visible cells are copied.
  */
-function labelledBlock(markdown: string, links: Block[]) {
+function labelledBlock(
+  markdown: string,
+  links: Block[],
+  block: ReturnType<typeof blockLinks>,
+) {
   let result = "";
   let offset = 0;
 
-  for (const {raw, text} of links) {
+  for (const link of links) {
+    const {raw, text} = link;
     if (!text || raw.includes("\n") || raw === markdown) return;
     const start = markdown.indexOf(raw, offset);
     if (start < 0 || markdown.lastIndexOf(raw) !== start) return;
-    result += markdown.slice(offset, start) + text;
+    result += markdown.slice(offset, start) + text + block.suffix(link);
     offset = start + raw.length;
   }
 
@@ -824,26 +847,34 @@ function proseCopy(
   rows: string[],
   source: string | undefined,
   render: (token: Block) => {source?: string},
-  linkTarget: LinkTarget,
-  {local}: MessageLayout,
+  block: ReturnType<typeof blockLinks> | undefined,
+  meta: MessageLayout,
   position: ReturnType<typeof placement>,
+  cwd?: string,
 ): Pick<Span, "markdown" | "inline"> {
   if (!markdown || token.type === "code") return {markdown};
 
-  if (token.type === "blockquote") {
-    const text = quoteContents(markdown);
-    if (text.trim()) local.push({label: "quote contents", text, ...position});
-  }
-
+  const {local} = meta;
+  const inline = inlineCode(token, source, render);
+  if (!block && token.type !== "blockquote") return {markdown, inline};
   const links: Block[] = [];
-  if (markdown.includes("[") || markdown.includes("<")) {
+  if (block) {
     visitTokens(token, (child) => {
       if (child.type === "link" && child.raw !== child.href) links.push(child);
     });
   }
+  const safe = links.filter((link) => block?.safe(link, cwd));
+  const complete = safe.length === links.length;
+  if (!complete) meta.markdown = undefined;
 
+  if (complete && token.type === "blockquote") {
+    const text = quoteContents(markdown);
+    if (text.trim()) local.push({label: "quote contents", text, ...position});
+  }
+
+  if (!block) return {markdown, inline};
   const urls = new Set<string>();
-  for (const {href: url, text} of links) {
+  for (const {href: url, text} of safe) {
     if (
       !url ||
       !text ||
@@ -853,7 +884,7 @@ function proseCopy(
       continue;
     }
 
-    const target = linkTarget(url);
+    const target = block.resolveLink(url);
     if (
       target === undefined ||
       (getCapabilities().hyperlinks &&
@@ -867,8 +898,8 @@ function proseCopy(
   }
 
   return {
-    markdown: labelledBlock(markdown, links),
-    inline: inlineCode(token, source, render),
+    markdown: complete ? labelledBlock(markdown, links, block) : undefined,
+    inline,
   };
 }
 
@@ -906,6 +937,23 @@ function headingLabel(
   };
 }
 
+/**
+ * Share a resolution between the visible and marked renders without modifying
+ * Pi's theme.
+ */
+function blockRenderer(
+  renderer: Type.Static<typeof Renderer>,
+  {resolveLink, linkUrl}: ReturnType<typeof blockLinks>,
+) {
+  const theme: unknown = Object.create(renderer.theme, {
+    linkUrl: {value: linkUrl},
+    resolveLink: {value: renderer.theme.resolveLink && resolveLink},
+  });
+  const local: unknown = Object.create(renderer, {theme: {value: theme}});
+  if (!Native.Check(local)) throw new TypeError("Unknown Markdown renderer");
+  return local;
+}
+
 function layout(
   block: Prose,
   theme: Theme,
@@ -937,17 +985,13 @@ function layout(
     inverse: focused,
   });
 
-  const {resolveLink} = renderer.theme;
-  const linkTarget: LinkTarget = (href) =>
-    resolveLink ? resolveLink(href) : href;
-
   const blocks = sources(block, parsed, meta);
 
   const panel = (line: string) => (bg ? fill(theme, line, width, bg) : line);
   const lines: string[] = [];
   const nativeBlocks = renderedBlocks(block.markdown);
 
-  const render = (token: Block) => {
+  const prepare = (token: Block) => {
     const key = nativeBlocks?.get(token.raw);
     const nativeBlock =
       typeof key === "object" && key !== null ? key : undefined;
@@ -956,27 +1000,21 @@ function layout(
     // `codeBg` identifies both the resolved theme and the role's inset.
     // Placement and copy metadata are rebuilt on every frame, including the
     // last.
-    if (
+    const prior =
       cached?.token === token &&
       cached.icons === icons &&
       cached.width === width &&
       cached.prose === prose &&
       cached.codeBg === codeBg
-    ) {
-      return cached.rendered;
-    }
-
-    const rendered = renderBlock(
-      renderer,
-      token,
-      theme,
-      codeBg,
-      prose,
-      width - 4 - inset,
-      icons,
-    );
-
-    if (block.streaming && nativeBlock) {
+        ? cached
+        : undefined;
+    const links =
+      prior?.links ?? (mayLink(token) ? blockLinks(renderer.theme) : undefined);
+    const local = links ? blockRenderer(renderer, links) : renderer;
+    const render = (child: Block) =>
+      renderBlock(local, child, theme, codeBg, prose, width - 4 - inset, icons);
+    const rendered = prior?.rendered ?? render(token);
+    if (!prior && block.streaming && nativeBlock) {
       streamingBlocks.set(nativeBlock, {
         token,
         icons,
@@ -984,14 +1022,16 @@ function layout(
         prose,
         codeBg,
         rendered,
+        links,
       });
     }
-    return rendered;
+    return {rendered, links, render};
   };
 
   for (const token of parsed.tokens) {
     if (token.type === "space") continue;
-    const {rows, source, gutters, underline} = render(token);
+    const {rendered, links, render} = prepare(token);
+    const {rows, source, gutters, underline} = rendered;
     if (rows.length === 0) {
       continue;
     }
@@ -1047,9 +1087,10 @@ function layout(
         rows,
         source,
         render,
-        linkTarget,
+        links,
         meta,
         position,
+        block.cwd,
       ),
     };
     headingLabel(token, span, block, theme, icons);
@@ -1057,7 +1098,7 @@ function layout(
 
     recordLinks(
       meta,
-      linkRows(token, rows, render, linkTarget),
+      linkRows(token, rows, render, links?.resolveLink),
       lines.length + Number(first),
       left,
     );

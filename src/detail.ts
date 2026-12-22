@@ -85,6 +85,7 @@ function format(
   width: number,
   theme: Theme,
   inherit: boolean,
+  showLinkUrls: boolean,
 ): Detail {
   if (detail.kind === "fields") return fields(detail, width, theme, inherit);
   if (detail.kind === "diff") {
@@ -93,13 +94,14 @@ function format(
   }
   const source = outputText(detail.text);
   if (detail.kind === "markdown") {
-    const markdown = new Markdown(source, 0, 0, getMarkdownTheme());
+    const style = {...getMarkdownTheme(), showLinkUrls};
+    const markdown = new Markdown(source, 0, 0, style);
     const rows = markdown.render(width);
     return {
       rows,
       gutter: 0,
       action: inherit
-        ? (markdownAction(markdown, rows, width) ?? bodyText(rows))
+        ? (markdownAction(markdown, rows, width, style) ?? bodyText(rows))
         : undefined,
     };
   }
@@ -134,7 +136,7 @@ function format(
 
 const formatted = new WeakMap<
   StructuredDetail,
-  {width: number; inherit: boolean; body?: Detail}
+  {width: number; inherit: boolean; showLinkUrls: boolean; body?: Detail}
 >();
 
 /** Formatting, including highlighting and Markdown parsing, waits for expansion. */
@@ -143,20 +145,25 @@ export function structuredDetail(
   theme: Theme,
   inherit: boolean,
 ): Render {
-  return (width) => {
+  return (width, _owned, showUrls) => {
+    const showLinkUrls = detail.kind === "markdown" && showUrls?.() === true;
     // Resolution supplies a fresh snapshot on a theme change. Siblings can
     // share a detail but choose different copy policies.
     const cached = formatted.get(detail);
-    if (cached?.width === width && cached.inherit === inherit) {
+    if (
+      cached?.width === width &&
+      cached.inherit === inherit &&
+      cached.showLinkUrls === showLinkUrls
+    ) {
       return cached.body;
     }
     let body;
     try {
-      body = format(detail, width, theme, inherit);
+      body = format(detail, width, theme, inherit, showLinkUrls);
     } catch {
       reportDetailFailure(detail);
     }
-    formatted.set(detail, {width, body, inherit});
+    formatted.set(detail, {width, body, inherit, showLinkUrls});
     return body;
   };
 }

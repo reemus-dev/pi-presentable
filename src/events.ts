@@ -53,7 +53,10 @@ function isMarkdownTheme(value: unknown): value is MarkdownTheme {
   );
 }
 
-export function timelineEvent(component: Component): Call | undefined {
+export function timelineEvent(
+  component: Component,
+  cwd: string,
+): Call | undefined {
   if (
     !(
       component instanceof CompactionSummaryMessageComponent ||
@@ -144,7 +147,7 @@ export function timelineEvent(component: Component): Call | undefined {
       return {
         rows,
         gutter: 0,
-        action: markdownAction(markdown, rows, width, theme),
+        action: markdownAction(markdown, rows, width, theme, cwd),
       };
     },
   };

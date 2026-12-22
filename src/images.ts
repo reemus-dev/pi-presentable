@@ -201,7 +201,6 @@ export class ImagePreviews {
   private readonly pending = new Map<string, Strip>();
   private busy = false;
   private disposed = false;
-  private settings?: ImageSettings;
 
   private readonly redraw: (reflow: boolean) => void;
   private readonly readSettings: () => ImageSettings | undefined;
@@ -212,12 +211,6 @@ export class ImagePreviews {
   ) {
     this.redraw = redraw;
     this.readSettings = readSettings;
-  }
-
-  beginFrame() {
-    // pi.getSettings() clones the entire settings tree, so read it at most once
-    // per frame, and only on frames that lay out a preview.
-    this.settings = undefined;
   }
 
   private source(image: ImageContent): Source {
@@ -257,9 +250,9 @@ export class ImagePreviews {
   }
 
   private widthLimit(settings?: ImageSettings) {
-    this.settings ??= this.readSettings() ?? {};
+    const terminal = this.readSettings();
     if (
-      this.settings.showImages === false ||
+      terminal?.showImages === false ||
       settings?.showImages === false ||
       getCapabilities().images !== "kitty"
     ) {
@@ -268,9 +261,7 @@ export class ImagePreviews {
 
     return Math.max(
       1,
-      Math.floor(
-        settings?.imageWidthCells ?? this.settings.imageWidthCells ?? 60,
-      ),
+      Math.floor(settings?.imageWidthCells ?? terminal?.imageWidthCells ?? 60),
     );
   }
 

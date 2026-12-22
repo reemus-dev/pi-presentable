@@ -49,6 +49,11 @@ For an open extension body, copy displayed text without terminal controls. Offer
 Markdown only when the transformed source is safe and stock Pi renders it
 identically. Respect the renderer's redactions.
 
+Keep link destinations with the rendered block. A file can appear or disappear
+while Pi reuses those rows. Only copy a rewritten link’s original destination
+when it resolves to that exact file URL under Pi’s path and line-number rules.
+Replaying a custom resolver alone cannot verify a redacted URL.
+
 ## Controls
 
 Reveal copy actions in unused cells on hover or inspection. Make hit areas

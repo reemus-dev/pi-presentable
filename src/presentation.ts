@@ -251,6 +251,7 @@ export class ActivityState {
   constructor(
     previews: ImagePreviews,
     public preferences: Preferences = DEFAULTS,
+    readonly showLinkUrls?: () => boolean,
   ) {
     this.previews = previews;
   }
@@ -510,7 +511,7 @@ function prepare(
   call: Call,
   open: boolean,
   room: number,
-  owned: WeakSet<Component>,
+  {expandedHere: owned, showLinkUrls}: ActivityState,
 ) {
   const body = "view" in call ? call.view(open, owned) : call;
   if (!body) {
@@ -518,7 +519,7 @@ function prepare(
     return;
   }
   const render = open ? body.detail : call.compact;
-  const detail = render?.(room, owned);
+  const detail = render?.(room, owned, showLinkUrls);
   if (!render || detail) return {body, detail};
   // The whole card, including its expansion control, returns to Pi.
   owned.delete(call.card);
@@ -828,7 +829,7 @@ export function activity(
 
     const requested = expandAll || state.folds.isOpen({kind: "call", card});
     const room = Math.max(1, width - indent - 4);
-    const prepared = prepare(call, requested, room, state.expandedHere);
+    const prepared = prepare(call, requested, room, state);
 
     if (!prepared) {
       // Expansion changed the renderer's structure. Show the whole native card

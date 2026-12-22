@@ -4,7 +4,10 @@
 
 Develop and test against the pinned Pi version. Document the tested versions in
 the README without restricting which versions users can run. When upgrading,
-keep the previously pinned version working and check it as well.
+keep Pi 1.10.0 (the original baseline) and the previously pinned version
+working. Check each in a scratch copy with matching Pi packages.
+`mise run check` in the checkout covers only the pinned version. Keep older
+releases working where the same code or a small capability check suffices.
 
 - Check for required functionality rather than specific Pi versions.
 - Skip optional operations when an API is unavailable and doing so is

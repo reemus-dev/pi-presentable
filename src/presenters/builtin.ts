@@ -1,3 +1,4 @@
+import {parsePatch} from "diff";
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import type {ThemeColor} from "@earendil-works/pi-coding-agent";
@@ -194,10 +195,85 @@ function parseEdit(diff: string) {
   return lines;
 }
 
+// Pi 1.11 tries these spellings of the argument, never of the working directory.
+function editSpellings(path: string) {
+  const plain = path.replaceAll(
+    /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu,
+    " ",
+  );
+  return [path, plain].flatMap((name) => {
+    const nfd = name.normalize("NFD");
+    return [
+      name,
+      name.replaceAll(/ (AM|PM)\./giu, "\u202F$1."),
+      nfd,
+      name.replaceAll("'", "’"),
+      nfd.replaceAll("'", "’"),
+    ];
+  });
+}
+
+function matchesEditSpelling(path: string, shown: string) {
+  if (!path.startsWith("file://")) return editSpellings(path).includes(shown);
+
+  // Pi varies decoded URL components together, preserving the host and suffix.
+  try {
+    const url = new URL(path);
+    const names = url.pathname.split("/").map(decodeURIComponent);
+    if (names.some((name) => name.includes("/"))) return false;
+    const decoded = names.join("/");
+    return editSpellings(decoded).some((variant) => {
+      if (variant === decoded) return false;
+      url.pathname = variant
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")
+        .replaceAll("%3A", ":");
+      return url.href === shown;
+    });
+  } catch {
+    return false;
+  }
+}
+
+// The stock success message and both patch headers must agree. Pi 1.10
+// records the argument itself, leaving its usual path resolution intact.
+function editFallback(
+  {result, argsComplete, isPartial}: ToolContext,
+  path: string | undefined,
+  patch: string | undefined,
+) {
+  if (
+    !path ||
+    !patch ||
+    !argsComplete ||
+    isPartial ||
+    result?.content.length !== 1
+  ) {
+    return;
+  }
+  const message = result.content[0]?.text ?? "";
+  const shown =
+    /^Successfully replaced [1-9]\d* block\(s\) in ([^\r\n\t\0]+)\.$/u.exec(
+      message,
+    )?.[1];
+  if (!shown || shown === path) return;
+  if (!patch.startsWith(`--- ${shown}\n+++ ${shown}\n@@ -`)) return;
+  if (!matchesEditSpelling(path, shown)) return;
+  // Inside a hunk, removing `--` and adding `++` also looks like a file header.
+  try {
+    if (parsePatch(patch).length !== 1) return;
+  } catch {
+    return;
+  }
+  return shown;
+}
+
 function edit(
-  {state, result, native, isPartial}: ToolContext,
+  input: ToolContext,
   header: ToolPresentation,
 ): ToolPresentation | undefined {
+  const {state, result, native, isPartial} = input;
   const details = EditDetails.Check(result?.details)
     ? result.details
     : undefined;
@@ -209,6 +285,12 @@ function edit(
   const lines = parseEdit(diff);
   if (!lines) return;
   const patch = state === "done" ? details?.patch : undefined;
+  const fallback = editFallback(input, header.openPath, patch);
+  if (fallback) {
+    header.target = {kind: "path", text: fallback};
+    header.changedFiles = [fallback];
+    header.openPath = fallback;
+  }
   return {
     ...header,
     detail: {kind: "diff", path: header.openPath ?? "", lines},

@@ -28,6 +28,7 @@ export type Body = {
   detail?: (
     width: number,
     expandedHere: WeakSet<Component>,
+    showLinkUrls?: () => boolean,
   ) => Detail | undefined;
 };
 

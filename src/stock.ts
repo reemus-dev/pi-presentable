@@ -174,6 +174,10 @@ export function resolveToolPath(raw: string, cwd: string) {
         .replace(/^@/u, "")
         .replaceAll(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/gu, " ")
     : raw;
+  return resolvePath(path, cwd);
+}
+
+export function resolvePath(path: string, cwd: string) {
   if (!path || path.includes("\0")) return;
 
   if (path.startsWith("file://")) {

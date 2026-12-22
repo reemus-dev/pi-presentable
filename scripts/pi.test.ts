@@ -67,7 +67,7 @@ function fullscreen(t: TestContext, install?: (api: Presentable) => void) {
     theme,
     cwd: ".",
     requestImages: request,
-    imageSettings: () => ({}),
+    getSettings: () => ({}),
     registry: createRegistry((register) => {
       register("presentable/builtin", builtin);
       if (install) register("test", install);
