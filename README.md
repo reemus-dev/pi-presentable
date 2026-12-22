@@ -41,7 +41,8 @@ features depend on Pi internals that can change between releases.
 
 ### Images, files and links
 
-- **Expandable thumbnails** for attachments and tool images where supported.
+- **Inline previews** rendering images from messages and tool use.
+- **Expandable thumbnails** for larger image viewing.
 - **Click to open** links, files, folders and images in your preferred app.
 
 ### Settings
