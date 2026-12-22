@@ -82,10 +82,10 @@ an agent tool or change system associations.
 - **Files and directories:** Resolve relative paths against the conversation's
   working directory. Leave symlink resolution and existence checks to the
   opener. Pi 1.10 drops a leading `@` and replaces Unicode spaces in tool paths,
-  while Pi 1.11 keeps them. `identifyPaths` in `src/stock.ts` asks Pi which rule
-  applies. If Edit found a different spelling, use it for the heading, Open and
-  file count only when the recorded success message and patch agree on a valid
-  variant. Never search the filesystem for a plausible alternative.
+  while Pi 1.11 keeps them. `identifyPaths` in `src/pi/paths.ts` asks Pi which
+  rule applies. If Edit found a different spelling, use it for the heading, Open
+  and file count only when the recorded success message and patch agree on a
+  valid variant. Never search the filesystem for a plausible alternative.
 - **URLs:** Preserve the scheme, query and fragment, including for `file:` URLs.
   The opener decides which schemes to allow, confirm or refuse. Pi 1.11 resolves
   file links itself and shows a link that leads nowhere as plain text. Open what
@@ -111,7 +111,7 @@ activation or report failure rather than guess.
 
 Pi compares document cells on release. Following live output can turn a button
 click into a selection and trigger copy-on-select. Handle stationary releases on
-controls in `src/controls.ts` before Pi makes that comparison.
+controls in `src/viewport/controls.ts` before Pi makes that comparison.
 
 Don't replace `openUrl` globally. It also handles links outside the transcript,
 including in sign-in dialogs. Pi's launcher starts in `/` and doesn't report

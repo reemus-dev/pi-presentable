@@ -29,10 +29,10 @@ import {
 } from "@earendil-works/pi-tui";
 import {createChatViewport} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/chat-viewport.js";
 import {theme} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
+import {createRegistry} from "../src/activity/registry.js";
 import type {Presentable} from "../src/api.js";
-import {imageRecords} from "../src/image-records.js";
+import {imageRecords} from "../src/images/records.js";
 import {builtin} from "../src/presenters/builtin.js";
-import {createRegistry} from "../src/registry.js";
 import {mount} from "../src/transcript.js";
 
 function fullscreen(t: TestContext, install?: (api: Presentable) => void) {

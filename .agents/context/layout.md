@@ -44,14 +44,14 @@ themes and darker in light themes. Give code one more step from its parent,
 keeping the same hue. Keep saturation low. Use the active Pi theme for tints,
 not text or link colors as backgrounds.
 
-`src/messages.ts` lays out Pi's parsed Markdown blocks. `src/surfaces.ts`
-derives panel colors from Pi's terminal report and theme. See
-[tool activity](activity.md) for tool colors and guides.
+`src/messages/messages.ts` lays out Pi's parsed Markdown blocks.
+`src/theme/surfaces.ts` derives panel colors from Pi's terminal report and
+theme. See [tool activity](activity.md) for tool colors and guides.
 
 ## Skills
 
-In `src/skill.ts`, show a skill as `❯ ▸ [skill] /name` in the request panel.
-Center the expanded Markdown in the reading column. Preserve Pi's
+In `src/messages/skill.ts`, show a skill as `❯ ▸ [skill] /name` in the request
+panel. Center the expanded Markdown in the reading column. Preserve Pi's
 transformations and expansion controls. With arguments, keep the separate user
 message as the request.
 

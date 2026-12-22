@@ -30,10 +30,10 @@ when Work also contains progress or thinking.
 
 Keep folds in memory only. Reopening Work restores its child folds.
 
-`src/activity.ts` models a call. `src/history.ts` groups calls and exchanges.
-`src/folds.ts` owns fold choices. Keep tool names, payload parsing and special
-handling in presenters, not in these consumers. Prefer presenters in the
-extensions that own the data. Use
+`src/activity/activity.ts` models a call. `src/activity/history.ts` groups calls
+and exchanges. `src/activity/folds.ts` owns fold choices. Keep tool names,
+payload parsing and special handling in presenters, not in these consumers.
+Prefer presenters in the extensions that own the data. Use
 [bundled presenters](../../PRESENTERS.md#contribute-a-bundled-presenter) for
 third-party tools that need explicit opt-in.
 
@@ -86,8 +86,8 @@ Avoid duplicate titles. Lift matching plain titles into the header with their
 useful context. Drop only the title's own separator. Keep the body and its
 controls together.
 
-Use `src/native.ts` to compose Pi's call, result and notice components. See
-[Pi integration](pi.md) for card matching and [copying](copying.md) for safe
+Use `src/activity/native.ts` to compose Pi's call, result and notice components.
+See [Pi integration](pi.md) for card matching and [copying](copying.md) for safe
 sources.
 
 ## Headers and expanded results
@@ -118,9 +118,10 @@ Work itself, groups and nested tools. Alternate solid and dashed lines by depth.
 On hover, make just that guide bright and solid. Skip standalone cards,
 including their padding. Keep guides out of selection and search.
 
-Use `src/presentation.ts` for groups and `src/guides.ts` for guides. Only the
-visible guide cells collapse that level. A wider hit area would make adjacent
-text behave like a button. See [interaction](interaction.md) for gestures.
+Use `src/frame/presentation.ts` for groups and `src/viewport/guides.ts` for
+guides. Only the visible guide cells collapse that level. A wider hit area would
+make adjacent text behave like a button. See [interaction](interaction.md) for
+gestures.
 
 ## Notices and outcomes
 
@@ -143,9 +144,9 @@ resolved.
 
 ## Edits and writes
 
-In `src/changes.ts`, preserve diff syntax, old and new line numbers and wrapped
-continuations. Use a stronger shade of the line background for individual
-changed tokens. Keep just the line tint for broad rewrites.
+In `src/activity/changes.ts`, preserve diff syntax, old and new line numbers and
+wrapped continuations. Use a stronger shade of the line background for
+individual changed tokens. Keep just the line tint for broad rewrites.
 
 Pi records `details.diff` for display and `details.patch` for copying an Edit. A
 Write does not record the previous file. Preserve available live previews. Stock

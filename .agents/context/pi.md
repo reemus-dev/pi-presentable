@@ -43,16 +43,16 @@ Preserve unrelated keys and refuse to overwrite unreadable files.
 Name keys `feature.property` or `feature.component.property`. Use camelCase
 within a segment. [Bundled presenters](../../PRESENTERS.md#choose-a-presenter)
 are the exception: preserve literal package and tool names, and skip the
-environment layer. Keep defaults and validation in `src/settings.ts`. In
-`src/settings-ui.ts`, preview real content or illustrate the property itself.
-Never maintain a second imitation of a transcript renderer. Keep the panel
-height stable while navigating. Drop illustrations before controls.
+environment layer. Keep defaults and validation in `src/settings/settings.ts`.
+In `src/settings/panel.ts`, preview real content or illustrate the property
+itself. Never maintain a second imitation of a transcript renderer. Keep the
+panel height stable while navigating. Drop illustrations before controls.
 
 Default to Unicode unless `PI_NERD_FONTS=1`. Treat this shared terminal
 preference as a fallback for `icons.style` only, below every explicit
 Presentable setting. Preview both styles because terminal and font names cannot
-establish glyph coverage or spacing. Keep the catalog in `src/icons.ts` and
-spacing in the renderer. Keep request and reply markers simple in the
+establish glyph coverage or spacing. Keep the catalog in `src/theme/icons.ts`
+and spacing in the renderer. Keep request and reply markers simple in the
 transcript. Reserve participant pictograms for the scrollbar and its previews,
 where readers lack the surrounding conversation. Keep inline heading markers,
 dense tool labels and continuous guides in Unicode. Measure heading decorations
@@ -100,8 +100,9 @@ fullscreen returns.
 
 ## Projecting the transcript
 
-Pi already matches results by ID. `src/projection.ts` verifies adjacent cards. A
-slow first call must stay first even when a later call finishes earlier.
+Pi already matches results by ID. `src/activity/projection.ts` verifies adjacent
+cards. A slow first call must stay first even when a later call finishes
+earlier.
 
 Pi's tool renderer handles one call at a time. A visible card adds spacing. Use
 a single group component for adjacent rows. Use Pi's ordered assistant content
@@ -110,7 +111,7 @@ event history or fixture metadata. Pi can insert a status while streaming, for
 example when restoring queued input. Leave it visible between groups and verify
 the next card as usual.
 
-`src/stock.ts` verifies stock renderers and reads Pi's pending Edit preview.
+`src/pi/stock.ts` verifies stock renderers and reads Pi's pending Edit preview.
 Keep host fields out of [presenters](../../PRESENTERS.md). `src/index.ts`
 collects a fresh registry before mounting each TUI session. When a bundled
 presenter changes, invalidate cached descriptions and settled groups without
@@ -118,7 +119,7 @@ repeating external registration. See [tool activity](activity.md) for
 composition and fallback.
 
 Cache descriptions by registry, theme and the input snapshots Pi replaces.
-`src/frame.ts` can reuse settled rows with fixed headings. Keep in-flight
+`src/frame/frame.ts` can reuse settled rows with fixed headings. Keep in-flight
 results, images and native views out of that cache. Their visible content can
 change independently of the recorded result.
 
@@ -133,10 +134,10 @@ native behavior when the extension declines a change or unloads.
 
 **Pi 1.11.0:** `registerToolRenderer` handles one tool at a time. A widget can
 access the TUI, but `src/transcript.ts` has to locate the chat by child index.
-`src/projection.ts` reads `lastMessage` and `toolCallId` to recover call order.
-`src/frame.ts` reads the row counts of each child from `childLines`.
-`src/native.ts` unwraps mouse regions to preserve custom controls without a
-second fold toggle.
+`src/activity/projection.ts` reads `lastMessage` and `toolCallId` to recover
+call order. `src/frame/frame.ts` reads the row counts of each child from
+`childLines`. `src/activity/native.ts` unwraps mouse regions to preserve custom
+controls without a second fold toggle.
 
 **Request:** Offer a presenter the ordered, read-only display items for both
 live and restored sessions. Include stable identities, change revisions, message
@@ -152,10 +153,11 @@ second finishes first.
 **Pi 1.11.0:** `ScrollView` exposes scrolling, but we intercept `updateLayout`
 to anchor rows after reflow. Pi keeps the top text in place on resize, but
 counts it from the start of a child. Our transcript is one child whose shortened
-headings change with the width, so that position drifts. `src/screen.ts`
-replaces `compositeScrollToEndIndicator` to paint controls outside searchable
-text. Pi handles scrollbar presses before component input. We intercept
-`handleViewportInput` to distinguish a marker click from a native drag.
+headings change with the width, so that position drifts.
+`src/viewport/screen.ts` replaces `compositeScrollToEndIndicator` to paint
+controls outside searchable text. Pi handles scrollbar presses before component
+input. We intercept `handleViewportInput` to distinguish a marker click from a
+native drag.
 
 **Request:** Provide measured item rows and a scroll correction callback after
 layout. After search highlighting and before overlays and selection, accept cell
@@ -166,7 +168,8 @@ bounds. Let track decorations handle clicks without taking over dragging.
 ### 3. Expose Markdown blocks
 
 **Pi 1.11.0:** `registerMarkdownTransformer` runs before parsing. For wide
-tables and code, `src/messages.ts` reads `cachedTokens` and `blocks` afterward.
+tables and code, `src/messages/messages.ts` reads `cachedTokens` and `blocks`
+afterward.
 
 **Request:** Expose read-only top-level blocks for the current width, with kind,
 transformed source ranges and rendered lines. Let callers render a block at a
@@ -175,8 +178,8 @@ different width without repeating the transform.
 ### 4. Expose the reported background
 
 **Pi 1.11.0:** `Theme.colors` resolves defaults and guesses missing colors.
-`src/surfaces.ts` reads `resolvedColors.terminal.background` to distinguish an
-actual report from a guess.
+`src/theme/surfaces.ts` reads `resolvedColors.terminal.background` to
+distinguish an actual report from a guess.
 
 **Request:** Add an optional read-only RGB background to `Theme`, updated with
 `colors`. Return `undefined` without a report. Avoid a second terminal query.

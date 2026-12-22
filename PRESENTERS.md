@@ -130,9 +130,10 @@ public presenter APIs and existing dependencies. Return a `ToolPresenter` from
 its factory. Decline unfamiliar calls, including tools with the same name but
 incompatible arguments. Verify the result live and after reopening a session.
 
-Add one declaration to [src/bundled.ts](src/bundled.ts) with the package name,
-tool name, label, description and factory. Presentable derives the switch and
-its `presenters.<package>.<tool>` key. Each tool needs its own opt-in.
+Add one declaration to [src/presenters/bundled.ts](src/presenters/bundled.ts)
+with the package name, tool name, label, description and factory. Presentable
+derives the switch and its `presenters.<package>.<tool>` key. Each tool needs
+its own opt-in.
 
 ## Defaults and limits
 

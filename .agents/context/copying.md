@@ -63,6 +63,7 @@ separate row even mid-reply. Name the action on the editor border. Keep controls
 out of selection and search. Never shift text to show them or require special
 fonts or mouse motion.
 
-`src/copy.ts` supplies actions. Paint buttons in the viewport pass in
-`src/screen.ts`, outside the document rows Pi searches and `src/selection.ts`
-maps to text. Otherwise the controls can change what the reader copies.
+`src/messages/copy.ts` supplies actions. `src/viewport/buttons.ts` paints their
+buttons in the viewport pass in `src/viewport/screen.ts`, outside the document
+rows Pi searches and `src/messages/selection.ts` maps to text. Otherwise the
+controls can change what the reader copies.

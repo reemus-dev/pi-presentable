@@ -9,22 +9,22 @@ import {
   type TuiMouseEvent,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import {BUNDLED} from "./bundled.js";
-import {nativeAnchor, renderChat} from "./frame.js";
-import {foldGuides, measureGuides} from "./guides.js";
-import {exchanges} from "./history.js";
-import type {RequestImages} from "./image-records.js";
-import {ImagePreviews, type ImageSettings} from "./images.js";
-import {conversationMarkers} from "./markers.js";
-import {restoreExpansion} from "./native.js";
-import {currentEditor, navigation} from "./navigation.js";
-import {bookmark, searchSession} from "./orientation.js";
-import {ActivityState, paintHover} from "./presentation.js";
-import {invalidateProjection, project} from "./projection.js";
-import type {Registry} from "./registry.js";
-import {decorate, installHooks, selectedMarkers} from "./screen.js";
-import type {SelectionFrame} from "./selection.js";
-import type {Preferences} from "./settings.js";
+import {exchanges} from "./activity/history.js";
+import {restoreExpansion} from "./activity/native.js";
+import {invalidateProjection, project} from "./activity/projection.js";
+import type {Registry} from "./activity/registry.js";
+import {nativeAnchor, renderChat} from "./frame/frame.js";
+import {ActivityState, paintHover} from "./frame/presentation.js";
+import {ImagePreviews, type ImageSettings} from "./images/images.js";
+import type {RequestImages} from "./images/records.js";
+import type {SelectionFrame} from "./messages/selection.js";
+import {BUNDLED} from "./presenters/bundled.js";
+import type {Preferences} from "./settings/settings.js";
+import {foldGuides, measureGuides} from "./viewport/guides.js";
+import {conversationMarkers} from "./viewport/markers.js";
+import {currentEditor, navigation} from "./viewport/navigation.js";
+import {bookmark, searchSession} from "./viewport/orientation.js";
+import {decorate, installHooks, selectedMarkers} from "./viewport/screen.js";
 
 // ─── Host ───
 

@@ -2,15 +2,16 @@ import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import {registerBundled} from "./bundled.js";
-import {ICONS} from "./icons.js";
-import {imageRecords} from "./image-records.js";
+import {createRegistry, type Registry} from "./activity/registry.js";
+import {imageRecords} from "./images/records.js";
+import {identifyPaths} from "./pi/paths.js";
+import {identifyCodemode} from "./pi/stock.js";
 import {builtin} from "./presenters/builtin.js";
+import {registerBundled} from "./presenters/bundled.js";
 import {codemode} from "./presenters/codemode.js";
-import {createRegistry, type Registry} from "./registry.js";
-import {settingsPanel} from "./settings-ui.js";
-import {DEFAULTS, settings} from "./settings.js";
-import {identifyCodemode, identifyPaths} from "./stock.js";
+import {settingsPanel} from "./settings/panel.js";
+import {DEFAULTS, settings} from "./settings/settings.js";
+import {ICONS} from "./theme/icons.js";
 import {mount} from "./transcript.js";
 
 function loadSettings(ctx: ExtensionContext) {

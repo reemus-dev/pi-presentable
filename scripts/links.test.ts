@@ -15,10 +15,14 @@ import {
   TuiAltScreen,
 } from "@earendil-works/pi-tui";
 import {theme} from "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
-import {timelineEvent} from "../src/events.js";
-import {ICONS} from "../src/icons.js";
-import {markdownAction, message, type MessageLayout} from "../src/messages.js";
-import {identifyPaths, resolveToolPath} from "../src/stock.js";
+import {timelineEvent} from "../src/activity/events.js";
+import {
+  markdownAction,
+  message,
+  type MessageLayout,
+} from "../src/messages/messages.js";
+import {identifyPaths, resolveToolPath} from "../src/pi/paths.js";
+import {ICONS} from "../src/theme/icons.js";
 
 initTheme("dark");
 setCapabilities({...getCapabilities(), hyperlinks: true});

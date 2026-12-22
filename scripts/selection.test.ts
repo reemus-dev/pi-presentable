@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {Container} from "@earendil-works/pi-tui";
-import {selectedText, type SelectionFrame} from "../src/selection.js";
+import {selectedText, type SelectionFrame} from "../src/messages/selection.js";
 
 const owner = new Container();
 const frame: SelectionFrame = {

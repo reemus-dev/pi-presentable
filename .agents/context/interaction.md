@@ -51,17 +51,18 @@ and its screen position across reflow. Inside a long message, keep the text at
 the top in place when the width changes. New output must not pull a reader away
 from older work. Submitting a prompt resumes following.
 
-`src/navigation.ts` anchors the reader to rows measured by `src/frame.ts`. Apply
-scroll corrections after Pi updates its viewport bounds. Use `src/stops.ts` for
-row ownership and ancestry. Native rows can belong to no stop.
+`src/viewport/navigation.ts` anchors the reader to rows measured by
+`src/frame/frame.ts`. Apply scroll corrections after Pi updates its viewport
+bounds. Use `src/frame/stops.ts` for row ownership and ancestry. Native rows can
+belong to no stop.
 
 ## Scrollbar markers
 
-In `src/markers.ts`, mark requests and final replies with dim dots (`•`) on the
-scrollbar. Hover anywhere on the scrollbar to distinguish requests (`❯`), final
-replies (`●`) and shared positions (`◇`). Highlight only the active marker.
-Leave the thumb clear. Use positions in the rendered transcript so folding
-changes the map and compacted history has no unreachable targets.
+In `src/viewport/markers.ts`, mark requests and final replies with dim dots
+(`•`) on the scrollbar. Hover anywhere on the scrollbar to distinguish requests
+(`❯`), final replies (`●`) and shared positions (`◇`). Highlight only the active
+marker. Leave the thumb clear. Use positions in the rendered transcript so
+folding changes the map and compacted history has no unreachable targets.
 
 Hover a marker to preview the rendered text. Click to jump as with
 `Ctrl+Alt+↑/↓`. When several messages share a cell, show them in order. Click a
@@ -88,4 +89,4 @@ Pi searches rendered rows. Temporarily open folds for a nonempty search. On exit
 restore the previous folds except for the selected match's path. Never search
 raw payloads or reveal hidden thinking.
 
-`src/orientation.ts` handles search and the return divider.
+`src/viewport/orientation.ts` handles search and the return divider.

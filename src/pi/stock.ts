@@ -1,0 +1,133 @@
+import {Type} from "typebox";
+import {Compile} from "typebox/compile";
+import {
+  createBashToolDefinition,
+  createCodemodeExtension,
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  type ExtensionAPI,
+  ToolExecutionComponent,
+} from "@earendil-works/pi-coding-agent";
+import {Container, Text} from "@earendil-works/pi-tui";
+import type {CardFields} from "./card.js";
+
+/** Pi's own Codemode renderers. */
+let stock: CardFields["toolDefinition"];
+
+/**
+ * Runs Pi's Codemode extension factory to capture its renderers, which Pi
+ * doesn't export.
+ *
+ * Nothing is registered in the live session, neither the tool nor a listener.
+ */
+export function identifyCodemode(pi: ExtensionAPI) {
+  if (stock || typeof createCodemodeExtension !== "function") return;
+  void createCodemodeExtension()({
+    ...pi,
+    registerTool(definition) {
+      if (definition.name === "codemode") {
+        stock = {
+          renderCall: definition.renderCall,
+          renderResult: definition.renderResult,
+        };
+      }
+    },
+    on: () => () => {},
+  });
+}
+
+// ─── Stock renderers ───
+
+/**
+ * Pi creates new render functions for each Bash definition, so `stockRenderer`
+ * compares their source text.
+ */
+const BASH = createBashToolDefinition(".");
+
+/**
+ * Pi shares these render functions across definitions, so identity shows
+ * whether an extension overrides one.
+ *
+ * No tool runs here.
+ */
+const EDIT = createEditToolDefinition(".");
+const RENDERERS = [
+  createReadToolDefinition("."),
+  EDIT,
+  createWriteToolDefinition("."),
+  createGrepToolDefinition("."),
+  createFindToolDefinition("."),
+  createLsToolDefinition("."),
+];
+
+export function stockRenderer(
+  card: ToolExecutionComponent,
+  fields: CardFields,
+) {
+  const {toolName: name, toolDefinition: definition} = fields;
+  if (!definition) return false;
+  if (name === "codemode") {
+    return (
+      !definition.renderShell &&
+      typeof definition.renderCall === "function" &&
+      typeof definition.renderResult === "function" &&
+      stock?.renderCall === definition.renderCall &&
+      stock.renderResult === definition.renderResult
+    );
+  }
+
+  // Both implementations come from the same host build. An override can return
+  // stock-looking Text and Container while it redacts arguments or output,
+  // which we must not offer to copy.
+  if (name === "bash") {
+    const result: unknown = card["resultRendererComponent"];
+    return (
+      definition.name === name &&
+      !definition.renderShell &&
+      typeof definition.renderCall === "function" &&
+      typeof definition.renderResult === "function" &&
+      Function.prototype.toString.call(definition.renderCall) ===
+        String(BASH.renderCall) &&
+      Function.prototype.toString.call(definition.renderResult) ===
+        String(BASH.renderResult) &&
+      card["callRendererComponent"] instanceof Text &&
+      (result === undefined || result instanceof Container)
+    );
+  }
+
+  const original = RENDERERS.find((tool) => tool.name === name);
+  return (
+    original !== undefined &&
+    original.renderCall === definition.renderCall &&
+    original.renderResult === definition.renderResult &&
+    original.renderShell === definition.renderShell
+  );
+}
+
+// Pi puts both the title and any preview error inside the Edit call box.
+export function isEditCallBox(card: ToolExecutionComponent, child: unknown) {
+  const definition: unknown = card["toolDefinition"];
+  return (
+    typeof definition === "object" &&
+    definition !== null &&
+    "renderCall" in definition &&
+    typeof definition.renderCall === "function" &&
+    definition.renderCall === EDIT.renderCall &&
+    card["callRendererComponent"] === child
+  );
+}
+
+const Preview = Compile(
+  Type.Object({preview: Type.Object({diff: Type.String()})}),
+);
+
+// [UNTIL] Pi exposes the pending Edit diff on a public render context.
+export function liveDiff(card: ToolExecutionComponent, fields: CardFields) {
+  if (fields.toolName !== "edit" || !fields.isPartial) return;
+  const call: unknown = card["callRendererComponent"];
+  if (Preview.Check(call)) return call.preview.diff;
+}

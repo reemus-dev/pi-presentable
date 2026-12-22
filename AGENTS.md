@@ -23,27 +23,46 @@ Before proposing, changing or reviewing behavior, read each relevant guide.
 Include refactors and optimizations that could affect the experience.
 
 - [Layout](.agents/context/layout.md): reading width, Markdown, spacing, themes,
-  and skills. Start with `src/messages.ts` and `src/surfaces.ts`.
+  and skills. Start with `src/messages/messages.ts` and `src/theme/surfaces.ts`.
 - [Images](.agents/context/images.md): attachments, tool images, thumbnail
-  layout, expansion and opening targets. Start with `src/image-records.ts` and
-  `src/images.ts`.
+  layout, expansion and opening targets. Start with `src/images/records.ts` and
+  `src/images/images.ts`.
 - [Tool activity](.agents/context/activity.md): Work, folds, groups, tool and
-  notice rendering, diffs and nested calls. Start with `src/history.ts` and
-  `src/presentation.ts`.
+  notice rendering, diffs and nested calls. Start with `src/activity/history.ts`
+  and `src/frame/presentation.ts`.
 - [Presenters](PRESENTERS.md): the public API for bundled and external tools,
   custom messages and session entries. Start with `src/api.ts`.
 - [Interaction](.agents/context/interaction.md): inspection, input, navigation,
   scrolling, scrollbar markers, search and returning to a session. Start with
-  `src/navigation.ts`.
+  `src/viewport/navigation.ts`.
 - [Copying](.agents/context/copying.md): selection, source fidelity and copy
-  controls. Start with `src/selection.ts` and `src/copy.ts`.
+  controls. Start with `src/messages/selection.ts` and `src/messages/copy.ts`.
 - [Opening](.agents/context/opening.md): transcript links, file and image
-  actions, terminal gestures and external openers. Start with `src/opening.ts`.
+  actions, terminal gestures and external openers. Start with
+  `src/viewport/opening.ts`.
 - [Pi integration](.agents/context/pi.md): `/presentable`, mounting, projection,
   renderer compatibility, lifecycle, Pi upgrades and proposed Pi hooks. Start
   with `src/index.ts` and `src/transcript.ts`.
 - [Review](.agents/context/review.md): use the cross-feature scenarios when
   changing the demo, evaluating the experience or supporting a new Pi version.
+
+## Source layout
+
+Each folder in `src/` is one stage. Import only from the folders listed below
+it, including types, so that no two folders depend on each other.
+
+- `viewport/`: input, and painting over the visible screen.
+- `frame/`: rendered rows and the stops that own them.
+- `activity/`: Pi's cards projected into calls, groups and notices.
+- `messages/`: prose, links, copy sources and selected text.
+- `images/`: records, thumbnails and previews.
+- `settings/`: preferences and their panel.
+- `presenters/`: tool presenters that use only the public API.
+- `pi/`: Pi's private card fields, stock renderers and path rules.
+- `theme/`: icons, surface colors and key hints.
+
+At the root, `index.ts` registers the extension, `transcript.ts` mounts the view
+and `api.ts` holds the public types, which any folder can import.
 
 ## Development
 
