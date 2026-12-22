@@ -38,9 +38,10 @@ left side for inspection and copy hints. When the border is unavailable, keep
 Pi's floating indicator. Reserve no extra row. Indicate the direction back to
 offscreen focus.
 
-Guard input by the current editor's identity, not the focus at startup. Pi can
-mount the widget while a reload dialog has focus. See [copying](copying.md) for
-the actions available during inspection.
+A reload dialog can own startup focus. Check the current editor's identity.
+`Tab` cycles [copy actions](copying.md) and thumbnails. `C` needs a copy action.
+Request strips have their own stop. When a request shows no text, jumps and
+scrollbar markers target its strip.
 
 ## Scroll position
 

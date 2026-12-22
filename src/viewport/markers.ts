@@ -11,7 +11,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import {isTurn, type Stop, type Turn} from "../frame/stops.js";
+import {isTurn, locate, type Stop, type Turn} from "../frame/stops.js";
 import {outputText} from "../messages/copy.js";
 import type {Icons} from "../theme/icons.js";
 import {fill, surfaces} from "../theme/surfaces.js";
@@ -355,10 +355,10 @@ export function conversationMarkers(
       const turn = target(event)?.turn;
       if (
         turn &&
+        start.turn &&
         x === start.event.x &&
         y === start.event.y &&
-        turn.card === start.turn?.card &&
-        turn.part === start.turn.part
+        locate([turn], start.turn)
       ) {
         dismiss();
         jump(turn);

@@ -20,6 +20,8 @@ export type Stop = Target & {
   lastRow: number;
   parent?: Stop;
   marker?: number;
+  /** Also set on the images of a request that shows no text. */
+  role?: Role;
   /** The guide extends through descendants without taking ownership of them. */
   guideRows?: number;
   guideGaps?: {start: number; end: number}[];
@@ -29,12 +31,10 @@ export type Stop = Target & {
   links?: Map<number, string>;
 };
 
-export type Turn = Extract<Stop, {kind: "message"}> & {role: "user" | "reply"};
+export type Turn = Stop & {role: "user" | "reply"};
 
 export function isTurn(stop: Stop): stop is Turn {
-  return (
-    stop.kind === "message" && (stop.role === "user" || stop.role === "reply")
-  );
+  return stop.role === "user" || stop.role === "reply";
 }
 
 /**

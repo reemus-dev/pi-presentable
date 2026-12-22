@@ -542,6 +542,7 @@ export function renderChat(
     if (card && images) {
       stops.push({
         kind: "images",
+        role: textHeight > 1 ? undefined : "user",
         card,
         images,
         expandable: images.resizable,
