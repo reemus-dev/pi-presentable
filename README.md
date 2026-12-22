@@ -1,6 +1,15 @@
-**Compatibility:** Tested with Pi 1.6.1, 1.7.0, 1.8.0, 1.9.0, 1.10.0 and 1.11.0.
-Other versions may work, but some features depend on Pi internals that can
-change between releases.
+![Pi Presentable and its main features](./assets/presentable.png)
+
+**A conversation view for Pi, thoughtfully designed down to the smallest
+details.**
+
+From the way a table adapts to your terminal width to the way a diff highlights
+a single changed word, Presentable makes every interaction with Pi more pleasant
+from the smallest detail to the conversation as a whole.
+
+**Compatibility:** Designed for Pi v1.10.0+, likely to still work on older
+versions, but some features depend on Pi internals that can change between
+releases.
 
 ## Features
 

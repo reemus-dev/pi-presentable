@@ -68,6 +68,8 @@ and `api.ts` holds the public types, which any folder can import.
 
 - Setup: `mise install`, then `mise run install`.
 - Verify: `mise run check`. Apply lint and formatting fixes with `mise run fix`.
+- Update the README image: `mise run screenshot`. It replays the scenes in
+  `scripts/screenshot/scenes.ts` in real Pi, so run it after a visible change.
 - Tool versions and tasks: `.mise.toml`. Dependency policy: `.npmrc`.
 
 Pi loads the TypeScript directly. Keep its runtime modules as host-provided

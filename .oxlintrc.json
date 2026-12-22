@@ -112,7 +112,11 @@
     },
     {
       // Pi loads extensions from their default export.
-      "files": ["src/index.ts", "scripts/scenario.ts"],
+      "files": [
+        "src/index.ts",
+        "scripts/scenario.ts",
+        "scripts/screenshot/extension.ts"
+      ],
       "rules": {"import/no-default-export": "off"}
     }
   ]

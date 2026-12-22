@@ -2,6 +2,9 @@
   "name": "pi-presentable",
   "version": "0.0.0",
   "description": "A conversation view for fullscreen Pi. Fold tool activity, inspect diffs and search results without leaving your draft.",
+  "keywords": [
+    "pi-package"
+  ],
   "homepage": "https://github.com/reemus-dev/pi-presentable#readme",
   "bugs": "https://github.com/reemus-dev/pi-presentable/issues",
   "license": "MIT",
@@ -49,6 +52,7 @@
     "protobufjs": false
   },
   "pi": {
+    "image": "https://raw.githubusercontent.com/reemus-dev/pi-presentable/main/assets/presentable.png",
     "extensions": [
       "./src/index.ts"
     ]
