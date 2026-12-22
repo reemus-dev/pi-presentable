@@ -89,8 +89,8 @@ const POINTS = [
   [ICONS.nerd.open, "Open files and links", "In the apps you already use"],
   ["\uF13D", "Keep your place", "Read freely as new output arrives"],
   ["\uF11C", "Mouse or keyboard", "Browse, fold and copy with either"],
-  ["\uF1DA", "Revisit past sessions", "They open in the same view"],
-  ["\uF023", "Your session stays untouched", "Only the presentation changes"],
+  ["\uF12E", "Fits your Pi setup", "No changes to your extensions"],
+  ["\uF1DA", "Revisit past sessions", "Your history stays untouched"],
 ] as const;
 
 function rowOf({screen}: Capture, text: string) {
