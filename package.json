@@ -1,6 +1,6 @@
 {
   "name": "pi-presentable",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A conversation view for fullscreen Pi. Fold tool activity, inspect diffs and search results without leaving your draft.",
   "keywords": [
     "pi-package"
