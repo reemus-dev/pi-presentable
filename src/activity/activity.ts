@@ -56,7 +56,6 @@ export type Call = {
   durationMs?: number;
   timeout?: number;
   startedAt?: number;
-  tail?: string[];
   milestone?: boolean;
   checks?: "turn" | "response";
   nested?: boolean;

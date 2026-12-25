@@ -126,8 +126,6 @@ export type ToolPresentation = Heading &
     openPath?: string;
     /** Refine a failed result to a cancellation. */
     cancelled?: boolean;
-    /** Recent output for the delayed preview of a folded running tool. */
-    runningTail?: string;
     /** Omit to retain Pi's native content and controls. */
     detail?: ToolDetail;
     children?: readonly Child[];

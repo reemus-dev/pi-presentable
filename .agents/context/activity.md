@@ -130,8 +130,9 @@ Preserve Pi's transformations.
 Leave unrendered custom messages visible. Show provider errors once and mark
 unexecuted calls as not run. Distinguish cancellation from failure. Show the
 reason for a stock failure when space permits. Show elapsed time on running
-calls and a short tail for slow stock Bash output. Reveal a pending stock target
-in full during a native prompt without taking input from Pi.
+calls. Keep live output inside the fold so readers decide when to follow it.
+Reveal a pending stock target in full during a native prompt without taking
+input from Pi.
 
 Distinguish tool failures, failed checks and nested failures. Show recorded
 check outcomes in folded tool groups. Neither a successful command nor a

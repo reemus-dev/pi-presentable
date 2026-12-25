@@ -367,10 +367,6 @@ function output(
     }
   }
 
-  if (bash && state === "running") {
-    const last = result?.content.at(-1);
-    if (last?.text) header.runningTail = api.text([last]);
-  }
   const compact =
     read && result?.content.some((block) => block.type === "image");
   return {...header, copy, detail: {kind: "native-result", source, compact}};

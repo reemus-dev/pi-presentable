@@ -3,7 +3,7 @@ import type {
   ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import type {ToolContext, ToolDetail, ToolPresentation} from "../api.js";
-import {bodyText, outputText} from "../messages/copy.js";
+import {bodyText} from "../messages/copy.js";
 import type {CardFields} from "../pi/card.js";
 import {resolveToolPath} from "../pi/paths.js";
 import {ICONS} from "../theme/icons.js";
@@ -45,14 +45,6 @@ function destination(input: ToolContext, state: Call["state"], path?: string) {
     return;
   }
   return resolveToolPath(path, input.cwd);
-}
-
-function tail(output?: string) {
-  if (!output) return;
-  const text = outputText(output).trimEnd();
-  if (!text) return;
-  const previous = text.lastIndexOf("\n", text.lastIndexOf("\n") - 1);
-  return text.slice(previous + 1).split("\n");
 }
 
 function effects(
@@ -118,7 +110,6 @@ export function presentedCall(
     note: description.note,
     expandedTarget: description.expandedTarget,
     timeout: description.timeoutSeconds,
-    tail: tail(description.runningTail),
     openPath: destination(input, state, description.openPath),
     durationMs: input.result?.durationMs,
   };

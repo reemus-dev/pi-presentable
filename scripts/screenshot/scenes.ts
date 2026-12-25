@@ -172,7 +172,7 @@ export const SCENES = {
 
       // The terminal reports losing focus, then regaining it.
       pi.type("\u001B[O");
-      await pi.waitFor("firefox ›");
+      await pi.waitFor("--browser=all");
       pi.type("\u001B[I");
       await pi.waitFor("New since you left");
 

@@ -489,36 +489,10 @@ function failurePreview(call: Call, expanded: boolean) {
   return plain(call.failure);
 }
 
-function foldedPreview(
-  call: Call,
-  full: string | undefined,
-  prompt: boolean,
-  theme: Theme,
-  width: number,
-): {input?: string; detail?: Detail} {
-  if (call.nested || call.target === undefined || call.children) return {};
-  if (!pending(call)) return {};
-  if (prompt) return {input: full};
-
-  const {tail, startedAt} = call;
-  if (
-    call.state !== "running" ||
-    startedAt === undefined ||
-    Date.now() - startedAt < 2000 ||
-    !tail ||
-    tail.length === 0
-  ) {
-    return {};
-  }
-
-  return {
-    detail: {
-      rows: tail.map((line) =>
-        theme.fg("muted", truncateToWidth(line, Math.min(88, width), "…")),
-      ),
-      gutter: 0,
-    },
-  };
+function revealForPrompt(call: Call) {
+  return (
+    pending(call) && !call.nested && !call.children && call.target !== undefined
+  );
 }
 
 /** Verify the entire visible body before replacing any of Pi's card. */
@@ -902,16 +876,13 @@ export function activity(
     );
 
     const actions = [...body.actions];
-    const visible = expanded
-      ? {input: full, detail}
-      : foldedPreview(call, full, state.prompt, theme, room);
-    if (visible.detail || visible.input) {
+    if (expanded || (state.prompt && full && revealForPrompt(call))) {
       const extra = appendResult(
         lines,
         call,
-        visible.detail,
+        expanded ? detail : undefined,
         indent,
-        visible.input,
+        full,
         shownTarget(call, body, expanded && hasDetail(call)),
       );
       if (extra) actions.push(extra);

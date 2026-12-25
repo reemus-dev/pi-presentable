@@ -163,7 +163,6 @@ const Description = Type.Object(
     ...effects,
     children,
     cancelled: Type.Optional(Type.Boolean()),
-    runningTail: Type.Optional(text),
     detail: Type.Optional(Detail),
   },
   strict,
