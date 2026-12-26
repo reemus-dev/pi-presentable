@@ -12,6 +12,7 @@ import {
   AssistantMessageComponent,
   createReadToolDefinition,
   CustomMessageComponent,
+  DynamicBorder,
   initTheme,
   SessionManager,
   SkillInvocationMessageComponent,
@@ -23,6 +24,7 @@ import {
 import {
   Container,
   ProcessTerminal,
+  Spacer,
   stripTerminalSequences,
   Text,
   TuiAltScreen,
@@ -168,6 +170,47 @@ void test(`Pi ${VERSION}: fullscreen transcript contract`, (t) => {
     "ordered assistant calls and tool results",
   );
   assert.match(text, /● +Both match/u, "assistant and parsed Markdown");
+});
+
+void test("native notices split tool groups without losing the surrounding calls", (t) => {
+  const {chat, addCalls, render} = fullscreen(t);
+  const calls = ["one.ts", "two.ts", "three.ts", "four.ts"].map((path) =>
+    fauxToolCall("read", {path}),
+  );
+  for (const card of addCalls(calls, createReadToolDefinition("."))) {
+    card.updateResult({content: [fauxText("file contents")], isError: false});
+  }
+
+  // Pi can append notices after the assistant starts, before or between cards.
+  chat.children.splice(
+    3,
+    0,
+    new Text('Extension "example" error: failed', 1, 0),
+  );
+  chat.children.splice(
+    1,
+    0,
+    new Spacer(1),
+    new DynamicBorder(),
+    new Text("Package Updates Available", 1, 0),
+    new DynamicBorder(),
+  );
+
+  assert.deepEqual(
+    render().match(
+      /Package Updates Available|\d+ calls|\w+\.ts|Extension "example" error: failed/gu,
+    ),
+    [
+      "Package Updates Available",
+      "2 calls",
+      "one.ts",
+      "two.ts",
+      'Extension "example" error: failed',
+      "2 calls",
+      "three.ts",
+      "four.ts",
+    ],
+  );
 });
 
 void test("search expands only native bodies it needs and releases them on close", (t) => {

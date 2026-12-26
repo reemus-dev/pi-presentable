@@ -90,16 +90,19 @@ fullscreen returns.
 
 ## Projecting the transcript
 
-Pi already matches results by ID. `src/activity/projection.ts` verifies adjacent
-cards. A slow first call must stay first even when a later call finishes
-earlier.
+Pi already matches results by ID. `src/activity/projection.ts` verifies tool
+cards in assistant content order. A slow first call must stay first even when a
+later call finishes earlier.
 
 Pi's tool renderer handles one call at a time. A visible card adds spacing. Use
 a single group component for adjacent rows. Use Pi's ordered assistant content
 and matching cards for live and reopened sessions, never paint order, a parallel
-event history or fixture metadata. Pi can insert a status while streaming, for
-example when restoring queued input. Leave it visible between groups and verify
-the next card as usual.
+event history or fixture metadata.
+
+Pi can insert notices before or between tool cards while streaming. Preserve
+intervening components as native group boundaries regardless of their layout.
+Verify the first tool card by ID and name. Never skip a card or cross an
+assistant message, user message or skill invocation.
 
 `src/pi/stock.ts` verifies stock renderers and reads Pi's pending Edit preview.
 Keep host fields out of [presenters](../../PRESENTERS.md). `src/index.ts`

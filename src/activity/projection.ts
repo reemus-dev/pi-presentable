@@ -229,15 +229,11 @@ function toolItem(
 
 function callItem(
   part: ToolPart,
-  sibling: Component | undefined,
+  sibling: ToolExecutionComponent,
   stop: StopReason,
   tools: Tools,
   theme: Theme,
 ): Item | undefined {
-  if (!(sibling instanceof ToolExecutionComponent)) {
-    return;
-  }
-
   const fields: unknown = sibling;
   if (!Card.Check(fields)) {
     return;
@@ -334,17 +330,23 @@ function assistantItems(
   function appendTool(part: ToolPart) {
     if (ids.has(part.id)) return false;
 
-    // Restoring queued input can insert a status before the next card. Keep the
-    // pair as a native group boundary, whatever it says, and check only the
-    // card right after it.
-    const spacer = siblings[next];
-    const text = siblings[next + 1];
-    if (spacer instanceof Spacer && text instanceof Text) {
-      items.push({component: spacer}, {component: text});
-      next += 2;
+    // Pi can append notices while streaming. Keep them as native group
+    // boundaries and verify the first tool card before the next message.
+    let sibling = siblings[next++];
+    while (!(sibling instanceof ToolExecutionComponent)) {
+      if (
+        !sibling ||
+        sibling instanceof AssistantMessageComponent ||
+        sibling instanceof UserMessageComponent ||
+        sibling instanceof SkillInvocationMessageComponent
+      ) {
+        return false;
+      }
+      items.push({component: sibling});
+      sibling = siblings[next++];
     }
 
-    const item = callItem(part, siblings[next++], stopReason, tools, theme);
+    const item = callItem(part, sibling, stopReason, tools, theme);
     if (!item) return false;
 
     ids.add(part.id);
