@@ -31,12 +31,12 @@ plus uppercase words separated by underscores, e.g.
 Preserve unrelated keys and refuse to overwrite unreadable files.
 
 Name keys `feature.property` or `feature.component.property`. Use camelCase
-within a segment. [Bundled presenters](../../PRESENTERS.md#choose-a-presenter)
-are the exception: preserve literal package and tool names, and skip the
-environment layer. Keep defaults and validation in `src/settings/settings.ts`.
-In `src/settings/panel.ts`, preview real content or illustrate the property
-itself. Never maintain a second imitation of a transcript renderer. Keep the
-panel height stable while navigating. Drop illustrations before controls.
+within a segment. [Bundled presenters](../../README.md#bundled-presenters) are
+the exception: preserve literal package and tool names, and skip the environment
+layer. Keep defaults and validation in `src/settings/settings.ts`. In
+`src/settings/panel.ts`, preview real content or illustrate the property itself.
+Never maintain a second imitation of a transcript renderer. Keep the panel
+height stable while navigating. Drop illustrations before controls.
 
 Default to Unicode unless `PI_NERD_FONTS=1`. Treat this shared terminal
 preference as a fallback for `icons.style` only, below every explicit

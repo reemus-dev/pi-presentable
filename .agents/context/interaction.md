@@ -13,9 +13,9 @@ execution independent.
 ## Reference bindings
 
 Presentable shortcuts for
-[actions shared with Pi](../../README.md#shortcuts-shared-with-pi) invoke Pi's
-own controls. Keep both sets independent. `[]` disables only the named binding.
-Give Pi priority so a shared key acts once.
+[actions shared with Pi](../../README.md#customize-shortcuts) invoke Pi's own
+controls. Keep both sets independent. `[]` disables only the named binding. Give
+Pi priority so a shared key acts once.
 
 | Input                                           | Behavior                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
