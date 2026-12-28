@@ -2,8 +2,8 @@
 
 # Pi Presentable
 
-**A conversation view for [Pi](https://pi.dev) that keeps your requests and Pi’s
-replies in focus.**
+**A [Pi](https://pi.dev) extension that keeps your requests and Pi’s replies in
+focus.**
 
 Follow tool calls as they run. Once Pi replies, you can fold the turn’s work
 into one line that still shows failures. Search folded results or inspect a diff
@@ -18,112 +18,89 @@ and what the model receives stay the same.
 
 ## Install
 
-Presentable requires **fullscreen** mode, Pi’s default under `/settings` → **TUI
-mode**. It’s designed for Pi 1.10.0 and later and tested with **1.11.0**. Some
-features depend on Pi internals that can change between releases.
+**Requirements**
 
-**Try it once** on your most recent session in the current directory, without
-adding Presentable to your Pi settings:
+- **Pi:** Designed for 1.10.0+ and tested with 1.11.0. Some features depend on
+  Pi internals that can change between releases.
+- **TUI mode:** Fullscreen (has been Pi's default for a while now).
+- **Optional terminal features:**
+  - Inline previews require Kitty graphics and **Show images** in `/settings`.
+  - **New since you left** requires a terminal that reports focus changes.
 
-```sh
-pi -e npm:pi-presentable --continue
-```
-
-Find a completed turn with tool calls and click **Work** to fold them. Run
-`/presentable` to compare **Conversation** with Pi’s **Native** view in the same
-session.
-
-**Install for all sessions:**
+Install with:
 
 ```sh
 pi install npm:pi-presentable
 ```
 
-Start Pi or run `/reload` in an existing session to load **Conversation** view.
+Try without installing:
 
-**To uninstall**, run `pi remove npm:pi-presentable`. Your Presentable settings
-files stay in place.
+```sh
+pi -e npm:pi-presentable
+```
 
 ## Features
 
-### Fold the work between messages
+- **Works with the tools you already use.**
+  - Group, fold and navigate built-in, custom and MCP tool calls.
+  - Most extensions keep their own formatting and controls out of the box.
+  - [Customize how a tool looks](#presenters) without changing its code.
 
-After Pi replies, **Work** groups the turn’s calls and progress updates. Here Pi
-ran a test, edited a file and ran the test again. Even with **Work** folded, you
-can see both the first failure and the final outcome:
+- **Fold a turn’s work into one line.**
+  - See how many calls ran and how many files changed.
+  - Spot failures even after a successful retry.
+  - Expand individual results or entire groups of calls.
+  - Reopen **Work** with the results you left expanded.
 
-```text
-❯ Fix the failing gateway test.
+- **Follow Pi without losing your place.**
+  - Scroll back without new output pulling you to the bottom.
+  - Track running, failed and cancelled calls even in folded groups.
+  - Catch up from the **New since you left** marker.
 
- ▸ Work · 3 calls · 1 file               × 1 failed
+- **Find what you need without leaving your draft.**
+  - Preview messages from the scrollbar and jump straight to them.
+  - Search inside folded results.
+  - Close search to keep the match visible and restore the other folds.
+  - Navigate, fold and copy [by keyboard](#keyboard-shortcuts).
 
-● The gateway test passes now.
-```
+- **Inspect results inline.**
+  - Spot changed words in syntax-highlighted diffs.
+  - Compare old and new line numbers side by side.
+  - Follow live Bash output and elapsed time.
+  - Inspect nested Codemode calls for timing, cost and errors when available.
+  - Close long results from anywhere along the vertical guide.
 
-Click a heading to open or close just that level:
+- **Copy text without cleaning it up.**
+  - Keep indentation and real line breaks, even when code wraps.
+  - Leave out padding, guides, table borders and diff line numbers.
+  - Select a whole list to keep its Markdown formatting.
+  - Select just the code to copy it without fences.
+  - Copy messages, quotes, links, code blocks and patches in one click.
+  - Copy a Bash command separately from its output.
 
-| Heading                         | Default                               | What stays visible when folded                              |
-| ------------------------------- | ------------------------------------- | ----------------------------------------------------------- |
-| **Work**                        | Open                                  | Counts of calls, distinct files changed and failures        |
-| **Tool group** (adjacent calls) | Open ([configurable](#configuration)) | Total, active, failed and cancelled call counts             |
-| **Individual call**             | Folded                                | Details such as the target, status, diff counts or duration |
+- **Read Markdown and preview images.**
+  - Read in a centered column with extra room for code and tables.
+  - Follow long tables with alternating row colors.
+  - Dividers separate rows when cells wrap.
+  - Enlarge images right beside requests and tool results.
+  - Keep your Pi theme across messages, code and diffs.
 
-Reopening **Work** or a group restores the results you left open. Click the
-vertical guide beside a long result to close it without scrolling back to its
-heading.
-
-### Follow live work and inspect results
-
-- **Running commands** show elapsed time. Expand a Bash call to follow its live
-  output.
-- **Word-level diffs** highlight changes within a line and show old and new line
-  numbers. Shell commands and code changes get syntax highlighting.
-- **Codemode** separates the script, nested calls and output. Inspect a nested
-  call for timing, cost and errors when Pi records them.
-
-### Keep your place
-
-- **Read while Pi works.** Scroll up and your view stays put as output arrives.
-  Choose **Latest** or press `Ctrl+End` to follow along again.
-- **New since you left** marks the first new activity when you return to a
-  terminal that reports focus changes.
-- **Jump between messages.** Hover over a scrollbar marker to preview a request
-  or final reply, then click to jump to it.
-- **Search inside folded results.** Close search to keep the selected match in
-  view and restore the other folds.
-- **Inspect by keyboard.** Press `Alt+I` to navigate, fold and copy without
-  disturbing your draft. Press `Esc` to return to the editor.
-
-### Read Markdown and preview images
-
-- **Reading width** adapts to the content. Requests and replies share a centered
-  column. Code blocks and tables can use more space. Tool activity uses the full
-  width.
-- **Long tables** use alternating row colors. Wrapped rows get dividers.
-- **Pi themes** carry through to messages, code and diffs. Nerd Font icons are
-  optional.
-- **Image previews** sit alongside requests and tool results. Use `⊕` on a
-  request or expand a tool call to enlarge its images in place. Click a
-  thumbnail to open the image Pi recorded. Previews require Kitty graphics and
-  **Show images** enabled in Pi’s `/settings`.
-
-### Copy and open
-
-- **Drag to select** text without soft wraps, table borders or diff line
-  numbers. Select a whole list to keep its Markdown formatting, or just the code
-  inside a block to copy it without fences.
-- **Copy buttons** appear on hover for whole messages as Markdown, quotes, link
-  destinations, code blocks and patches. Bash commands and their output have
-  separate buttons.
-- **Open files and directories** with `↗` on a tool heading. This opens the
-  current path on disk, even in a reopened session. You can
-  [choose the opener](#opening-files-and-links) for files, images and links.
+- **Open files and links in your preferred apps.**
+  - Jump from a tool call to the file or directory on disk.
+  - Open recorded images even if the originals have changed.
+  - [Customize the opener](#opening-files-and-links) without changing system
+    defaults.
 
 ## Presenters
 
-Most extension and MCP tools get grouping, folding and navigation automatically.
-Presentable’s **generic presenter** keeps the tool’s own formatting and
-controls.
+**Presenters are at the heart of Presentable.** They let you shape how Pi
+displays tool calls, messages and session entries, even for extensions you
+didn’t write. You get the same [public API](./PRESENTERS.md) that Presentable
+uses for Pi’s built-in tools.
+
+Out of the box, the **generic presenter** adds grouping, folding and navigation,
+supporting the majority of extensions and custom tools while keeping their own
+formatting and controls.
 
 A **dedicated presenter** can customize the heading, format the result or add
 actions. For example, the built-in Edit presenter highlights changed words and
@@ -142,27 +119,21 @@ Custom session entry ─▶ EntryPresenter ───╯
 (not in model context)
 ```
 
-Presenters can show visible custom messages and session entries as **notices**.
-Notices don’t count as tool calls.
-
 ### How presenters are selected
 
-Presentable includes **built-in** presenters for Pi’s tools and optional
-**[bundled presenters](#bundled-presenters)** for third-party tools such as Ask
-User Question. Other extensions can register **custom** presenters.
+Presentable uses the first valid presentation in this order:
 
-```text
-Custom → Enabled bundled → Built-in → Generic
-```
-
-If a presenter declines an entry, Presentable tries the next one. The first
-valid presentation wins. If Presentable can’t preserve the content and controls,
-Pi shows the original card even when a presenter matches.
+1. **Custom presenters** registered by other Pi extensions.
+2. **[Bundled presenters](#bundled-presenters)** you’ve enabled for third-party
+   tools such as Ask User Question.
+3. **Built-in presenters** for Pi’s own tools.
+4. **Generic presenter** when no dedicated presenter applies.
+5. **Native fallback** shows Pi’s original rendering if Presentable can’t
+   preserve the content and controls, even when a presenter matches.
 
 ### Create a presenter
 
-The [presenter guide](./PRESENTERS.md) covers the public API behind the built-in
-and bundled presenters. The API may change before 1.0.
+The [presenter guide](./PRESENTERS.md) covers the API.
 
 - [Customize a tool you use](./PRESENTERS.md#in-a-standalone-extension) without
   modifying its extension.
@@ -173,23 +144,14 @@ and bundled presenters. The API may change before 1.0.
 
 ## Commands
 
-| Command                     | Action                                        |
-| --------------------------- | --------------------------------------------- |
-| `/presentable`              | Choose a view and see which one is active     |
-| `/presentable native`       | Switch to Pi’s own transcript                 |
-| `/presentable conversation` | Switch back to Presentable                    |
-| `/presentable-settings`     | Preview and change [settings](#configuration) |
-
-The view choice is temporary. Presentable starts in **Conversation** again when
-you run `/reload`, switch sessions or restart Pi.
+| Command                 | Action                                                             |
+| ----------------------- | ------------------------------------------------------------------ |
+| `/presentable`          | Enable Presentable or disable it to restore Pi’s native transcript |
+| `/presentable-settings` | Preview and change [settings](#configuration)                      |
 
 ## Keyboard shortcuts
 
-**Using Presentable 0.1.0?** `Alt+I` and `F4` both toggle inspection. Use
-`Enter` and `Shift+Enter` to step through search matches. Arrow keys in search
-require a newer version.
-
-| Conversation                                 | Action                                             |
+| General                                      | Action                                             |
 | -------------------------------------------- | -------------------------------------------------- |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓`                  | Jump between requests and final replies            |
 | `Ctrl+Shift+F` (`Ctrl+F` on Windows and WSL) | Search the conversation, including folded results  |
@@ -215,8 +177,7 @@ require a newer version.
 
 ### Customize shortcuts
 
-`presentable.*` bindings require a version newer than 0.1.0. Edit
-`~/.pi/agent/keybindings.json`, then run `/reload`. A key or list of keys
+Edit `~/.pi/agent/keybindings.json`, then run `/reload`. A key or list of keys
 replaces the default for that binding. Use `[]` to disable it.
 
 ```json
@@ -233,7 +194,7 @@ search **in addition to** Pi’s search shortcut, while `j` and `k` **replace**
 the inspection arrows. If both bindings use the same key, Pi handles it once.
 
 <details>
-<summary>All Presentable bindings, defaults and Pi equivalents</summary>
+<summary><strong>Show all keybindings</strong> — defaults and Pi equivalents</summary>
 
 | Presentable binding                 | Default         | Equivalent Pi binding          |
 | ----------------------------------- | --------------- | ------------------------------ |
@@ -262,10 +223,8 @@ the inspection arrows. If both bindings use the same key, Pi handles it once.
 
 ## Configuration
 
-Open `/presentable-settings` to preview settings. Changes apply as soon as you
-confirm them. The panel starts in **Global**. In a trusted project, press `Tab`
-to switch to **Project**. Press `R` to remove the selected override and inherit
-the value from the next source.
+Use `/presentable-settings` to preview and modify settings. Changes apply
+immediately. You can configure settings either in the Global or Project scope.
 
 ### Settings files and environment variables
 
@@ -278,9 +237,8 @@ Highest   Environment       PI_PRESENTABLE_*
 Lowest    Defaults          Built into Presentable
 ```
 
-Pi’s working directory determines the project path. The global file lives in
-Pi’s agent directory, normally `~/.pi/agent`. After editing either file, reopen
-`/presentable-settings` to apply the changes.
+The global settings file lives in Pi's agent directory, normally `~/.pi/agent`.
+After editing either file, reopen `/presentable-settings` to apply the changes.
 
 Use literal dotted keys in JSON. For example, to widen the reading column and
 start tool groups folded:
@@ -305,8 +263,9 @@ sessions. Presentable doesn’t save individual folds in your session history.
 | `icons.style`                                        | `"unicode"`  | `"unicode"`, `"nerd"`              | `PI_PRESENTABLE_ICONS_STYLE`                |
 | [`presenters.<package>.<tool>`](#bundled-presenters) | `false`      | `true`, `false`                    | —                                           |
 
-`PI_NERD_FONTS=1` changes the default icon style to `"nerd"`. Any explicit
-`icons.style` setting takes precedence.
+> [!TIP]
+> Set `PI_NERD_FONTS=1` to use Nerd Font icons by default. An explicit
+> `icons.style` setting takes precedence.
 
 ### Bundled presenters
 
@@ -333,8 +292,10 @@ recorded calls by tool name.
 
 ### Opening files and links
 
-Hover over a Read, Edit, Write or List heading to reveal `↗`. Click the arrow to
-open the path, or click the heading itself to toggle the result.
+Open files, directories, images and links directly from the conversation. A
+single custom opener can send source files to your editor, directories to your
+file manager and web links to a specific browser without changing your system
+defaults.
 
 ```text
 Click                What opens
@@ -350,13 +311,14 @@ Markdown link    ──▶ Link destination     ──┤
         (when set)              (otherwise)
 ```
 
-When you click a thumbnail, Presentable writes the recorded image to a private
-temporary file. You can open it even if the original file has changed.
+- **Files and directories:** Hover over a Read, Edit, Write or List heading to
+  reveal `↗`. Click it to open the path without toggling the result.
+- **Images:** Clicking a thumbnail opens the image Pi recorded, even if the
+  original has changed. Presentable saves it to a private temporary file.
 
-By default, Presentable uses Pi’s link handling or your system’s default
-application. To choose one opener for all four targets, set `TERMINAL_OPENER`
-before starting Pi. Use a trusted POSIX shell command and quote `"$1"` to pass
-the URL or absolute path as one argument.
+By default, Presentable uses Pi’s link handling or your system’s default app. To
+override both, set env `TERMINAL_OPENER`. Use a trusted POSIX shell command and
+quote `"$1"` to pass the URL or absolute path as one argument.
 
 For example, on macOS, open the default app without taking focus from Pi:
 
@@ -364,11 +326,25 @@ For example, on macOS, open the default app without taking focus from Pi:
 export TERMINAL_OPENER='open -g "$1"'
 ```
 
+You can get creative with this. Consider for example, if you use
+[Rex](https://www.superlogical.com/rex/docs/what-is-rex) with a tool like
+[Leaf](https://github.com/DeepanshuMishraa/leaf). This allows you to open
+matching content in a terminal split while everything else still opens in its
+default app:
+
+```sh
+export TERMINAL_OPENER='case "$1" in
+  /*.md|/*.pdf|/*.png|/*.jpg|/*.jpeg|/*.webp)
+    rex split -b "$REX_BLOCK" -- leaf open "$1" ;;
+  *) open -g "$1" ;;
+esac'
+```
+
 ## Troubleshooting
 
-- **No Work heading?** Check that `/settings` → **TUI mode** is **Fullscreen**
-  and `/presentable` shows **Conversation**. Look for a completed reply with
-  tool calls. Interrupted turns and some native warnings prevent folding.
+- **No Work heading?** Check that Presentable is enabled and Pi is in fullscreen
+  mode. **Work** appears only after a completed reply with tool calls.
+  Interrupted turns and some native warnings prevent folding.
 - **No image previews?** Check that your terminal supports Kitty graphics and
   that **Show images** is on in `/settings`. If you see only a count until you
   expand the images, check that `images.compact.rows` is greater than `0`.
@@ -376,8 +352,8 @@ export TERMINAL_OPENER='open -g "$1"'
   when it can’t preserve the content and controls. See
   [how presenters are selected](#how-presenters-are-selected).
 - **“Another extension may interfere with Presentable”** means another extension
-  may also control the transcript or input. Presentable stays active. If the
-  display or controls misbehave, compare with `/presentable native`.
+  may also control the transcript or input. If the display or controls
+  misbehave, disable Presentable with `/presentable`.
 - **“Presentable disabled”** means Presentable couldn’t display the conversation
   safely and restored Pi’s transcript.
 
