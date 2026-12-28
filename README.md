@@ -76,7 +76,7 @@ pi install npm:pi-presentable
 
 | Shortcut                                     | Action                                                 |
 | -------------------------------------------- | ------------------------------------------------------ |
-| `F4` or `Alt+I`                              | Inspect the conversation without disturbing your draft |
+| `Alt+I`                                      | Inspect the conversation without disturbing your draft |
 | `Ctrl+Alt+↑` / `Ctrl+Alt+↓`                  | Jump between requests and final replies                |
 | `Ctrl+Shift+F` (`Ctrl+F` on Windows and WSL) | Search the transcript, including folded results        |
 | `Ctrl+O`                                     | Expand all or restore your folds                       |
@@ -90,7 +90,75 @@ pi install npm:pi-presentable
 | `Enter`           | Toggle a heading or jump to the start of a message |
 | `Tab`             | Cycle through available actions                    |
 | `C`               | Copy the item named on the editor border           |
-| `Esc` or `F4`     | Return to your draft                               |
+| `Esc` or `Alt+I`  | Return to your draft                               |
+
+While searching, press `↓` or `Enter` for the next match and `↑` or
+`Shift+Enter` for the previous one. Press `Esc` to close search and keep the
+match in view.
+
+### Customize shortcuts
+
+Edit `~/.pi/agent/keybindings.json`, then run `/reload`. Use a single key, a
+list of keys or `[]` to disable a shortcut. For example, to add `F4` as an
+alternative and use `J` and `K` during inspection:
+
+```json
+{
+  "presentable.search.toggle": "alt+s",
+  "presentable.inspection.toggle": ["alt+i", "f4"],
+  "presentable.inspection.next": "j",
+  "presentable.inspection.previous": "k"
+}
+```
+
+<details>
+<summary>All Presentable shortcuts and their defaults</summary>
+
+```json
+{
+  "presentable.previousTurn": "ctrl+alt+up",
+  "presentable.nextTurn": "ctrl+alt+down",
+  "presentable.expandAll": [],
+  "presentable.latest": [],
+  "presentable.inspection.toggle": "alt+i",
+  "presentable.inspection.exit": "escape",
+  "presentable.inspection.previous": "up",
+  "presentable.inspection.next": "down",
+  "presentable.inspection.collapse": "left",
+  "presentable.inspection.expand": "right",
+  "presentable.inspection.activate": "enter",
+  "presentable.inspection.nextAction": "tab",
+  "presentable.inspection.copy": ["c", "shift+c"],
+  "presentable.search.toggle": [],
+  "presentable.search.exit": [],
+  "presentable.search.previous": "up",
+  "presentable.search.next": "down"
+}
+```
+
+`presentable.inspection.toggle` enters or leaves inspection. The other
+`presentable.inspection.*` shortcuts work only during inspection. Pi’s shortcuts
+take priority over the toggle and turn jumps.
+
+</details>
+
+#### Shortcuts shared with Pi
+
+Presentable adds shortcuts without replacing Pi’s. For example, the `Alt+S`
+binding above opens and closes Pi’s search alongside `Ctrl+Shift+F` (`Ctrl+F` on
+Windows and WSL). Use `[]` to disable only the additional shortcut.
+
+| Action                      | Pi binding                     | Additional Presentable binding |
+| --------------------------- | ------------------------------ | ------------------------------ |
+| Open or close search        | `tui.altScreen.search`         | `presentable.search.toggle`    |
+| Close search                | `tui.altScreen.searchClose`    | `presentable.search.exit`      |
+| Previous match              | `tui.altScreen.searchPrevious` | `presentable.search.previous`  |
+| Next match                  | `tui.altScreen.searchNext`     | `presentable.search.next`      |
+| Expand all or restore folds | `app.tools.expand`             | `presentable.expandAll`        |
+| Return to latest            | `tui.altScreen.bottom`         | `presentable.latest`           |
+
+Pi handles its shortcuts first. If you assign the same key to both bindings, the
+action runs once.
 
 ## Settings
 

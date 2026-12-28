@@ -22,7 +22,11 @@ import {BUNDLED} from "./presenters/bundled.js";
 import type {Preferences} from "./settings/settings.js";
 import {foldGuides, measureGuides} from "./viewport/guides.js";
 import {conversationMarkers} from "./viewport/markers.js";
-import {currentEditor, navigation} from "./viewport/navigation.js";
+import {
+  currentEditor,
+  navigation,
+  type ToolExpansion,
+} from "./viewport/navigation.js";
 import {bookmark} from "./viewport/orientation.js";
 import {decorate, installHooks, selectedMarkers} from "./viewport/screen.js";
 
@@ -54,7 +58,7 @@ type Host = {
   getSettings: () => {terminal?: ImageSettings; markdown?: object} | undefined;
   registry: Registry;
   builtins: () => ReadonlySet<string>;
-  expandAll: () => boolean;
+  ui: ToolExpansion;
   failed: (reason: string) => void;
   conflict: () => void;
 };
@@ -114,7 +118,7 @@ function conversation(
     getSettings,
     registry,
     builtins,
-    expandAll,
+    ui,
   }: Host,
   {tui, document, chat, viewport}: NonNullable<ReturnType<typeof inspectHost>>,
   dock: ReturnType<typeof decorate>,
@@ -141,7 +145,7 @@ function conversation(
     );
   });
   const guides = foldGuides(viewport, state);
-  const nav = navigation(tui, viewport, state, expandAll, dock, cwd);
+  const nav = navigation(tui, viewport, state, ui, dock, cwd);
   const away = bookmark(
     viewport,
     () => nav.stops,
@@ -173,7 +177,7 @@ function conversation(
   function releaseCards(visible?: ReturnType<typeof renderChat>) {
     const owned = state.expandedHere;
     if (owned.size === 0) return;
-    if (expandAll()) {
+    if (ui.getToolsExpanded()) {
       // Pi applies its global preference to every card itself.
       owned.clear();
       return;
@@ -240,7 +244,7 @@ function conversation(
     }
 
     settings = undefined;
-    const explicit = expandAll();
+    const explicit = ui.getToolsExpanded();
     all = nav.search() || explicit;
     if (all) state.hover = undefined;
 
@@ -628,9 +632,9 @@ export function mount(options: Host) {
         fail(error);
       }
     },
-    input(data: string, alternate?: string) {
+    input(data: string, inspectKey?: string) {
       try {
-        if (attached()) return view.input(data, alternate);
+        if (attached()) return view.input(data, inspectKey);
       } catch (error) {
         // Do not let a failed inspection keystroke submit the user's draft.
         fail(error);

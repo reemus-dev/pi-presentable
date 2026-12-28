@@ -12,24 +12,29 @@ execution independent.
 
 ## Reference bindings
 
-Respect Pi's shortcuts and allow for terminals that do not forward a key.
+Presentable shortcuts for
+[actions shared with Pi](../../README.md#shortcuts-shared-with-pi) invoke Pi's
+own controls. Keep both sets independent. `[]` disables only the named binding.
+Give Pi priority so a shared key acts once.
 
 | Input                                           | Behavior                                                                                                            |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Click a Work, group or call heading             | Toggle only that item without taking editor focus. Reopening a group restores child folds.                          |
 | Click a guide                                   | Collapse its level even if the heading is offscreen. A drag or click beside the guide never activates it.           |
 | `Ctrl+O` twice                                  | Expand all, then restore previous folds. New groups return to the configured default.                               |
-| `F4`, then `↑` / `↓`                            | Inspect messages, progress and visible headers in order.                                                            |
+| `Alt+I`, then `↑` / `↓`                         | Inspect messages, progress and visible headers in order.                                                            |
 | `←` / `→`, `Enter`                              | Close or open a tool, move to its parent or first child, or toggle it. On a message, `Enter` reveals its beginning. |
 | `Tab`, `C` in inspection                        | Cycle actions, then copy the indicated source.                                                                      |
-| `Esc` or `F4` in inspection                     | Return to the editor with the draft intact.                                                                         |
+| `Esc` or `Alt+I` in inspection                  | Return to the editor with the draft intact.                                                                         |
 | `Ctrl+Alt+↑/↓`                                  | Jump between requests and final replies, skipping progress. Leave Pi's prompt jumps alone.                          |
 | Wheel, Page Up / Down, `↓ Latest` or `Ctrl+End` | Scroll the transcript. Latest returns to the end and resumes following output.                                      |
 
 ## Inspection and focus
 
-`Alt+I` also enters or leaves inspection. Use `--presentable-inspect` to change
-that alternate key. Typing a draft or clicking the editor returns to editing.
+Use the [configured shortcuts](../../README.md#customize-shortcuts) for input
+and hints. Keep `--presentable-inspect` as a fallback when the reader hasn't
+configured `presentable.inspection.toggle`. Typing a draft or clicking the
+editor returns to editing.
 
 Use free space on the editor border for Latest and contextual hints. Reserve the
 left side for inspection and copy hints. When the border is unavailable, keep
@@ -83,6 +88,9 @@ Remove the divider when either:
 Jumping past an unseen divider keeps it available on scrollback.
 
 ## Search
+
+Open Pi's search from the conversation. Handle Presentable's close and match
+shortcuts only while Pi's search field has focus.
 
 Search rendered rows only. For a nonblank query, expand activity but preserve
 request zoom. On exit, restore folds except along the match's path and keep a

@@ -33,7 +33,8 @@ export default function presentable(pi: ExtensionAPI) {
 
   pi.registerFlag("presentable-inspect", {
     type: "string",
-    description: "Alternate inspection shortcut alongside F4 (default: alt+i)",
+    description:
+      "Inspection shortcut when presentable.inspection.toggle is unset (default: alt+i)",
   });
 
   function enable(ctx: ExtensionContext) {
@@ -71,7 +72,7 @@ export default function presentable(pi: ExtensionAPI) {
                   .filter((tool) => tool.sourceInfo.source === "builtin")
                   .map((tool) => tool.name),
               ),
-            expandAll: () => ctx.ui.getToolsExpanded(),
+            ui: ctx.ui,
             conflict() {
               if (conflictReported) return;
               conflictReported = true;
@@ -94,9 +95,9 @@ export default function presentable(pi: ExtensionAPI) {
           enabled = view !== undefined;
           if (view) {
             const flag = pi.getFlag("presentable-inspect");
-            const alternate = typeof flag === "string" ? flag : undefined;
+            const inspectKey = typeof flag === "string" ? flag : undefined;
             unsubscribe = ctx.ui.onTerminalInput((data) =>
-              view?.input(data, alternate),
+              view?.input(data, inspectKey),
             );
           }
         }

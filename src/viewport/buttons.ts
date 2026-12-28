@@ -18,10 +18,10 @@ import {
   type ButtonArea,
   type CopyAction,
 } from "../messages/copy.js";
-import {keyHint} from "../theme/hints.js";
 import type {Icons} from "../theme/icons.js";
 import {surfaces} from "../theme/surfaces.js";
 import type {Control} from "./controls.js";
+import {inspectionHint} from "./keys.js";
 
 function urlButton(icons: Icons, number: number) {
   return ` ${icons.copy} ${number} `;
@@ -338,9 +338,9 @@ export function buttonControls(
       }
 
       const hint = ` Click to copy ${hover.action.label}`;
-      return keyboard
-        ? `${hint}  ${keyHint(theme)("C", `Copy ${keyboard.label}`)}`
-        : hint;
+      const copy =
+        keyboard && inspectionHint(theme)("copy", `Copy ${keyboard.label}`);
+      return copy ? `${hint}  ${copy}` : hint;
     },
   };
 }

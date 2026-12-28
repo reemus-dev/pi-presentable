@@ -75,7 +75,12 @@ function fullscreen(t: TestContext, install?: (api: Presentable) => void) {
       if (install) register("test", install);
     }, failed),
     builtins: () => new Set(["read"]),
-    expandAll: () => expanded,
+    ui: {
+      getToolsExpanded: () => expanded,
+      setToolsExpanded(value) {
+        expanded = value;
+      },
+    },
     failed,
     conflict: failed,
   });

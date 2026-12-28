@@ -3,6 +3,7 @@ import {Compile} from "typebox/compile";
 import type {Theme} from "@earendil-works/pi-coding-agent";
 import {
   compositeTuiLine,
+  isKeyRepeat,
   type ScrollView,
   sliceByColumn,
   stripTerminalSequences,
@@ -13,7 +14,20 @@ import {
 import type {Folds} from "../activity/folds.js";
 import {locate, ownerAt, panelPadding, type Stop} from "../frame/stops.js";
 import type {SelectionFrame} from "../messages/selection.js";
+import {searchAction} from "./keys.js";
 
+const SearchToggle = Compile(
+  Type.Object({toggleSearch: Type.Function([], Type.Void())}),
+);
+const SearchControls = Compile(
+  Type.Object({
+    activeSearch: Type.Object({
+      overlay: Type.Object({isFocused: Type.Function([], Type.Boolean())}),
+    }),
+    closeSearch: Type.Optional(Type.Function([], Type.Void())),
+    navigateSearch: Type.Function([Type.Number()], Type.Void()),
+  }),
+);
 const Search = Compile(
   Type.Object({
     query: Type.String(),
@@ -75,7 +89,32 @@ export function searchSession(
     if (next) return top + next.row - anchor.row;
   }
 
-  return {expand, restoredTop};
+  function open(data: string) {
+    const host: unknown = tui;
+    if (!SearchToggle.Check(host)) return;
+    if (!isKeyRepeat(data)) host.toggleSearch();
+    return {consume: true};
+  }
+
+  // Pi consumes its own search shortcuts before this listener runs.
+  function input(data: string) {
+    if (tui.mode !== "fullscreen" || !tui.hasOverlay()) return false;
+    const host: unknown = tui;
+    if (!SearchControls.Check(host) || !host.activeSearch.overlay.isFocused()) {
+      return false;
+    }
+    const action = searchAction(data);
+    if (!action) return false;
+    if (action === "exit") {
+      if (!host.closeSearch) return false;
+      if (!isKeyRepeat(data)) host.closeSearch();
+    } else {
+      host.navigateSearch(action === "previous" ? -1 : 1);
+    }
+    return true;
+  }
+
+  return {expand, restoredTop, open, input};
 }
 
 /** Native rows inside Work need not have their own navigation stop. */

@@ -16,7 +16,7 @@ stock Pi first, then optional renderers. Keep a draft in the editor.
   one disclosure.
 - Both: the slow first call stays first. Failures remain visible when folded.
 
-Inspect with `F4` and a draft in place. Check paging away and returning with
+Inspect with `Alt+I` and a draft in place. Check paging away and returning with
 `Enter`, the native prompt, `↓ Latest`, reload and return to native rendering.
 
 ## Cross-feature scenarios

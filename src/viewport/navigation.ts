@@ -1,4 +1,8 @@
-import {CustomEditor, type Theme} from "@earendil-works/pi-coding-agent";
+import {
+  CustomEditor,
+  type ExtensionUIContext,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
 import * as piTui from "@earendil-works/pi-tui";
 import {
   Container,
@@ -6,7 +10,6 @@ import {
   isKeyRelease,
   isKeyRepeat,
   matchesKey,
-  parseKey,
   type ScrollView,
   stripTerminalSequences,
   truncateToWidth,
@@ -16,10 +19,10 @@ import {
 } from "@earendil-works/pi-tui";
 import type {ActivityState} from "../frame/presentation.js";
 import {isTurn, locate, ownerAt, type Stop, type Turn} from "../frame/stops.js";
-import {keyHint} from "../theme/hints.js";
 import {buttonControls} from "./buttons.js";
 import {controlPress} from "./controls.js";
 import {actionCount, imageChoice, imageControls} from "./image-controls.js";
+import {conversationAction, inspectionAction, inspectionHint} from "./keys.js";
 import {opener} from "./opening.js";
 import {searchSession} from "./orientation.js";
 
@@ -31,8 +34,6 @@ type Position = {
   focused: boolean;
 };
 type Rendered = {stops: Stop[]; rows: readonly string[]; width: number};
-
-const INSPECTION_KEYS = ["up", "down", "left", "right", "enter"] as const;
 
 // ─── Stop lookups ───
 
@@ -237,6 +238,16 @@ function adjacentTurn(stops: Stop[], row: number, down: boolean) {
   return down ? stops.find(candidate) : stops.findLast(candidate);
 }
 
+function nearestStop(
+  stops: Stop[],
+  visible: (stop: Stop) => boolean,
+  top: number,
+) {
+  return (
+    stops.find(visible) ?? stops.findLast((stop) => stop.row < top) ?? stops[0]
+  );
+}
+
 // ─── Draft editor ───
 
 export function currentEditor(tui: TuiAltScreen) {
@@ -274,8 +285,13 @@ function draftEditor(tui: TuiAltScreen) {
 }
 
 function bound(data: string, prefix = "") {
-  return Object.entries(getKeybindings().getResolvedBindings()).some(
+  const keys = getKeybindings();
+  const resolved = keys.getResolvedBindings();
+  // Extension IDs like composer.history only appear in the user's bindings.
+  const claims = prefix ? resolved : {...keys.getUserBindings(), ...resolved};
+  return Object.entries(claims).some(
     ([id, bindings]) =>
+      !id.startsWith("presentable.") &&
       id.startsWith(prefix) &&
       [bindings].flat().some((binding) => binding && matchesKey(data, binding)),
   );
@@ -420,6 +436,16 @@ function borderHint(
   };
 }
 
+function hints(...parts: string[]) {
+  return parts.filter(Boolean).join("  ");
+}
+
+function returnHint(theme: Theme, above: boolean) {
+  const arrow = above ? "↑" : "↓";
+  const hint = inspectionHint(theme);
+  return ` ${hints(hint("exit", "Edit"), `${arrow} ${hint("activate", "Return")}`)}`;
+}
+
 function actionHint(
   theme: Theme,
   focus: Stop | undefined,
@@ -427,42 +453,46 @@ function actionHint(
   room: number,
   all: boolean,
 ) {
-  const hint = keyHint(theme);
-  const edit = hint("Esc", "Edit");
-  if (!focus) return ` ${edit}`;
+  const hint = inspectionHint(theme);
+  const edit = hint("exit", "Edit");
+  if (!focus) return edit;
 
-  const next = hint("Tab", "Next");
-  const cycle = actionCount(focus) > 1 ? `  ${next}` : "";
-  const toggle = hint("Enter", "Toggle");
+  const cycle = actionCount(focus) > 1 ? hint("nextAction", "Next") : "";
   const foldable = !all && focus.expandable !== false;
+  const toggle = foldable ? hint("activate", "Toggle") : "";
   const image = imageChoice(focus, choice);
-  if (image) {
-    return ` ${image.label}${cycle}${foldable ? `  ${toggle}` : ""}  ${edit}`;
-  }
+  if (image) return hints(image.label, cycle, toggle, edit);
 
-  const move = hint("↑↓", "Move");
-  const enter = focus.kind === "message" ? hint("Enter", "Top") : toggle;
+  const move = hint("previous", "Move", "next");
+  const activate = focus.kind === "message" ? hint("activate", "Top") : toggle;
   const action = focus.buttons?.copies[choice];
   if (action) {
-    const copy = hint("C", `Copy ${action.label}`);
-    if (action.kind === "url") return ` ${copy}  ${next}  ${action.text}`;
-    const keys = ` ${copy}${cycle}  ${edit}`;
-    const prefix = ` ${move}  ${enter} `;
-    return visibleWidth(prefix + keys) <= room ? prefix + keys : keys;
+    const copy = hint("copy", `Copy ${action.label}`);
+    if (action.kind === "url") return hints(copy, cycle, action.text);
+    const keys = hints(copy, cycle, edit);
+    const full = hints(move, activate, keys);
+    return visibleWidth(full) <= room ? full : keys;
   }
 
-  const keys = ` ${edit}  ${move}`;
-  if (focus.kind === "message") return `${keys}  ${enter}`;
-  return foldable ? `${keys}  ${hint("←→", "Fold")}  ${toggle}` : keys;
+  const fold =
+    focus.kind !== "message" && foldable
+      ? hint("collapse", "Fold", "expand")
+      : "";
+  return hints(edit, move, fold, activate);
 }
 
 // ─── Navigation ───
+
+export type ToolExpansion = Pick<
+  ExtensionUIContext,
+  "getToolsExpanded" | "setToolsExpanded"
+>;
 
 export function navigation(
   tui: TuiAltScreen,
   view: ScrollView,
   state: ActivityState,
-  expandAll: () => boolean,
+  ui: ToolExpansion,
   dock: {active: () => boolean; copy: (text: string) => void},
   cwd: string,
 ) {
@@ -533,47 +563,41 @@ export function navigation(
     if (next) jumpTo(next);
   }
 
-  function act(stop: Stop, key: "left" | "right" | "enter") {
+  function act(stop: Stop, action: "collapse" | "expand" | "activate") {
     if (!reveal && !visible(stop)) {
       select(stop, choice);
       return;
     }
 
     if (stop.kind === "message") {
-      if (key === "enter") {
+      if (action === "activate") {
         select(stop);
         view.scrollTo(stop.row - 1);
       }
       return;
     }
 
-    const all = expandAll();
+    const all = ui.getToolsExpanded();
     const open = all || state.folds.isOpen(stop);
 
     if (
       stop.expandable !== false &&
       !all &&
-      (key === "enter" || open === (key === "left"))
+      (action === "activate" || open === (action === "collapse"))
     ) {
       state.toggle(stop);
       tui.resetTextSelection();
       // The next key may arrive before the scheduled paint, and it has to
       // navigate the list of visible children after the fold.
       tui.renderNow();
-    } else if (key === "left") {
+    } else if (action === "collapse") {
       select(stop.parent ?? stop);
-    } else if (key === "right") {
+    } else if (action === "expand") {
       select(stops.find((item) => item.parent === stop) ?? stop);
     }
   }
 
-  function copyKey(data: string) {
-    const cycle = matchesKey(data, "tab");
-    if (!cycle && !matchesKey(data, "c") && !matchesKey(data, "shift+c")) {
-      return false;
-    }
-    if (isKeyRepeat(data)) return true;
-
+  function copyKey(cycle: boolean) {
     const action = focus?.buttons?.copies[choice];
 
     if (focus && !reveal && !visible(focus)) {
@@ -586,58 +610,62 @@ export function navigation(
       if (controls.clear()) tui.requestRender();
       dock.copy(action.text);
     }
-    return true;
   }
 
   function inspect(data: string) {
     if (!inspecting) return false;
-    if (copyKey(data)) return true;
-
-    if (matchesKey(data, "escape")) {
+    const action = inspectionAction(data);
+    if (!action) return false;
+    if (action === "exit") {
       select();
-      return true;
+    } else if (!focus) {
+      return false;
+    } else if (action === "copy" || action === "nextAction") {
+      if (!isKeyRepeat(data)) copyKey(action === "nextAction");
+    } else if (action === "previous" || action === "next") {
+      move(action === "next");
+    } else if (action !== "activate" || !isKeyRepeat(data)) {
+      act(focus, action);
     }
-
-    const key = INSPECTION_KEYS.find((item) => matchesKey(data, item));
-    if (!focus || !key) return false;
-    if (key === "enter" && isKeyRepeat(data)) return true;
-
-    if (key === "up" || key === "down") move(key === "down");
-    else act(focus, key);
     return true;
   }
 
   function toggleInspection(data: string) {
     if (isKeyRepeat(data)) return;
-    const nearest =
-      stops.find(visible) ??
-      stops.findLast((stop) => stop.row < view.scrollTop) ??
-      stops[0];
-    select(inspecting ? undefined : nearest);
+    select(
+      inspecting ? undefined : nearestStop(stops, visible, view.scrollTop),
+    );
     // Enter inspection in place, even halfway through a tall result.
     reveal = false;
   }
 
-  function input(data: string, alternate = "alt+i") {
+  const actions = {
+    toggleInspection,
+    previousTurn: () => jump(false),
+    nextTurn: () => jump(true),
+    latest: () => tui.scrollToBottom(),
+    expandAll(data: string) {
+      if (!isKeyRepeat(data)) ui.setToolsExpanded(!ui.getToolsExpanded());
+    },
+  };
+
+  function input(data: string, inspectKey?: string) {
     if (isKeyRelease(data)) return;
+    if (search.input(data)) return {consume: true};
     const editor = draftEditor(tui);
     if (!editor) return;
 
     // An overlay need not capture focus. Don't send the draft behind it.
     const submit = inspecting && submitsDraft(data);
-    if (editor.isShowingAutocomplete() || tui.hasOverlay()) {
+    if (state.prompt || editor.isShowingAutocomplete() || tui.hasOverlay()) {
       return submit ? {consume: true} : undefined;
     }
 
-    if (!inspecting && stops.length === 0) return;
-    const key = parseKey(data);
-    if ((key === "f4" || key === alternate) && !bound(data)) {
-      toggleInspection(data);
-    } else if (
-      (key === "ctrl+alt+up" || key === "ctrl+alt+down") &&
-      !bound(data)
-    ) {
-      jump(key === "ctrl+alt+down");
+    const hasEntries = inspecting || stops.length > 0;
+    const action = conversationAction(data, hasEntries, inspectKey);
+    if (action && !bound(data)) {
+      if (action === "toggleSearch") return search.open(data);
+      actions[action](data);
     } else if (!inspect(data) && !submit) {
       if (inspecting && editsDraft(data)) select();
       return;
@@ -760,18 +788,16 @@ export function navigation(
 
   function instructions(theme: Theme, room: number) {
     const away = focus && !visible(focus) ? focus : undefined;
-    const hint =
+    const hover =
       images.hint() ?? controls.hint(theme, away ? undefined : focus, choice);
-    if (hint) return hint;
+    if (hover) return hover;
 
     if (!inspecting) return "";
-    if (away) {
-      const arrow = readingRow(away) < view.scrollTop ? "↑" : "↓";
-      const key = keyHint(theme);
-      return ` ${key("Esc", "Edit")}  ${arrow} ${key("Enter", "Return")}`;
-    }
+    if (away) return returnHint(theme, readingRow(away) < view.scrollTop);
 
-    return actionHint(theme, focus, choice, room, expandAll());
+    const all = ui.getToolsExpanded();
+    const label = actionHint(theme, focus, choice, room - 1, all);
+    return label ? ` ${label}` : "";
   }
 
   return {
