@@ -20,8 +20,8 @@ and what the model receives stay the same.
 
 **Requirements**
 
-- **Pi:** Designed for 1.10.0+ and tested with 1.11.0. Some features depend on
-  Pi internals that can change between releases.
+- **Pi:** Designed for 1.10.0+ and tested with 1.11.0 and 1.12.0. Some features
+  depend on Pi internals that can change between releases.
 - **TUI mode:** Fullscreen (has been Pi's default for a while now).
 - **Optional terminal features:**
   - Inline previews require Kitty graphics and **Show images** in `/settings`.
