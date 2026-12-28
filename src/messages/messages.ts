@@ -22,14 +22,16 @@ import {
   blockRenderer,
   cachedTokens,
   Children,
+  literalCommentMarkers,
   type MarkdownRenderer,
   Native,
   Parsed,
   renderedBlocks,
   renderNativeBlock,
+  stockRenderer,
   Table,
   tableSource,
-  withTheme,
+  visitTokens,
 } from "./markdown.js";
 import {quoteContents, sameContent, type Span} from "./selection.js";
 
@@ -312,7 +314,7 @@ function inspectBlock(token: Block, nested: Block[]): boolean {
 function safeBlock(token: Block) {
   return (
     token.type !== "def" &&
-    !token.raw.includes("<!--") &&
+    literalCommentMarkers(token.raw, [token]) &&
     stripTerminalSequences(token.raw) === token.raw &&
     completeTable(token)
   );
@@ -322,7 +324,7 @@ function canCopyMarkdown(source: string, tokens: Block[]) {
   // Definitions can be invisible even without HTML (e.g. [//]: # (note)).
   const links: unknown = Reflect.get(tokens, "links");
   return (
-    !source.includes("<!--") &&
+    literalCommentMarkers(source, tokens) &&
     stripTerminalSequences(source) === source &&
     (links === undefined ||
       (typeof links === "object" &&
@@ -593,26 +595,6 @@ function nestedCode(
 
 // ─── Links and inline code ───
 
-function visitTokens(token: Block, visit: (child: Block) => void) {
-  visit(token);
-  // Pi prints image alt text literally, without rendering its child tokens.
-  if (token.type === "image") return;
-  if (token.type === "table" && Table.Check(token)) {
-    for (const cell of [...token.header, ...token.rows.flat()]) {
-      for (const child of cell.tokens) visitTokens(child, visit);
-    }
-    return;
-  }
-
-  const children: unknown = Reflect.get(
-    token,
-    token.type === "list" ? "items" : "tokens",
-  );
-  if (Children.Check(children)) {
-    for (const child of children) visitTokens(child, visit);
-  }
-}
-
 function mayLink(token: Block) {
   return token.type !== "code" && /[[:<@]|www\./iu.test(token.raw);
 }
@@ -805,8 +787,12 @@ export function markdownSpans(
   width: number,
 ) {
   const parsed = cachedTokens(markdown);
-  const renderer: unknown = markdown;
-  if (!Parsed.Check(parsed) || !Native.Check(renderer)) return;
+  const original: unknown = markdown;
+  if (!Parsed.Check(parsed) || !Native.Check(original)) return;
+  const renderer = stockRenderer(original, {
+    ...getMarkdownTheme(),
+    showLinkUrls: original.theme.showLinkUrls,
+  });
 
   const blocks = sources({markdown, streaming: false}, parsed);
   const spans: Span[] = [];
@@ -822,10 +808,9 @@ export function markdownSpans(
     const height = lines.length;
     const visible = rows.slice(at, at + height);
     if (
-      lines.some(
-        (line, j) =>
-          stripTerminalSequences(line).trimEnd() !==
-          stripTerminalSequences(visible[j] ?? "").trimEnd(),
+      !sameContent(
+        visible.map((line) => line.trimEnd()),
+        lines.map((line) => line.trimEnd()),
       )
     ) {
       return;
@@ -991,16 +976,22 @@ function layout(
     {rendered, links, render}: ReturnType<typeof prepare>,
   ) => {
     const part = blocks.get(token);
-    if (!part || (!part.markdown && !part.code)) return part;
+    if (!part || (!meta.markdown && !part.markdown && !part.code)) return part;
     if (
       rendered.codeMatches ||
-      (token.type === "paragraph" && rendered.source === part.markdown)
+      (token.type === "paragraph" &&
+        rendered.source === part.markdown &&
+        rendered.rows.every((row) => plain(row) !== undefined))
     ) {
       return part;
     }
     if (token.type !== "code") {
       const resolveLink = renderer.theme.resolveLink && links?.resolveLink;
-      const reference = withTheme(renderer, {...stock, resolveLink});
+      const reference = stockRenderer(
+        renderer,
+        {...stock, resolveLink},
+        user ? {color: (text) => theme.fg("userMessageText", text)} : undefined,
+      );
       if (sameContent(rendered.rows, render(token, reference).rows)) {
         return part;
       }

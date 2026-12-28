@@ -1,7 +1,9 @@
 import {Type} from "typebox";
 import {Compile} from "typebox/compile";
 import {
-  type Markdown,
+  type DefaultTextStyle,
+  Markdown,
+  type MarkdownTheme,
   stripTerminalSequences,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
@@ -13,6 +15,8 @@ import type {blockLinks} from "./links.js";
 const Token = Type.Object({
   type: Type.String(),
   text: Type.Optional(Type.String()),
+  block: Type.Optional(Type.Boolean()),
+  pending: Type.Optional(Type.Boolean()),
   depth: Type.Optional(Type.Integer({minimum: 1, maximum: 6})),
   lang: Type.Optional(Type.String()),
   href: Type.Optional(Type.String()),
@@ -32,6 +36,13 @@ export const Parsed = Compile(
 
 const TextStyle = Type.Function([Type.String()], Type.String());
 const Renderer = Type.Object({
+  options: Type.Optional(
+    Type.Object({
+      preserveOrderedListMarkers: Type.Optional(Type.Boolean()),
+      preserveBackslashEscapes: Type.Optional(Type.Boolean()),
+      renderLatex: Type.Optional(Type.Boolean()),
+    }),
+  ),
   theme: Type.Object({
     codeBlockIndent: Type.Optional(Type.String()),
     showLinkUrls: Type.Optional(Type.Boolean()),
@@ -60,6 +71,76 @@ const Renderer = Type.Object({
 export type MarkdownRenderer = Type.Static<typeof Renderer>;
 export const Native = Compile(Renderer);
 
+export function visitTokens(
+  token: Block,
+  visit: (child: Block, next?: Block) => void,
+  next?: Block,
+) {
+  visit(token, next);
+  // Pi prints image alt text literally, without rendering its child tokens.
+  if (token.type === "image") return;
+  if (token.type === "table" && Table.Check(token)) {
+    for (const cell of [...token.header, ...token.rows.flat()]) {
+      for (const [i, child] of cell.tokens.entries()) {
+        visitTokens(child, visit, cell.tokens[i + 1]);
+      }
+    }
+    return;
+  }
+
+  const children: unknown = Reflect.get(
+    token,
+    token.type === "list" ? "items" : "tokens",
+  );
+  if (Children.Check(children)) {
+    for (const [i, child] of children.entries()) {
+      visitTokens(child, visit, children[i + 1]);
+    }
+  }
+}
+
+/**
+ * Pi drops standalone comments before caching tokens and hides others on
+ * render. Account for every opener in the source using only tokens Pi prints
+ * literally. Counting rendered text instead would let unrelated adjacent spans
+ * form `<!--`.
+ */
+export function literalCommentMarkers(source: string, tokens: Block[]) {
+  if (!source.includes("<!--")) return true;
+
+  let remaining = source.match(/<!--/gu)?.length ?? 0;
+  function accountForLiteral(child: Block, next?: Block) {
+    // An escaped opener splits into `\<` and the following text.
+    if (
+      child.type === "escape" &&
+      child.raw === "\\<" &&
+      next?.type === "text" &&
+      next.raw.startsWith("!--")
+    ) {
+      remaining--;
+    }
+    if (
+      child.type === "code" ||
+      child.type === "codespan" ||
+      child.type === "image" ||
+      // An unmatched `$` (e.g. a shell variable) can capture the rest of a line.
+      ((child.type === "latex" || child.type === "latexBlock") &&
+        child.pending) ||
+      (child.type === "text" && !("tokens" in child)) ||
+      (child.type === "html" &&
+        child.block === false &&
+        !child.raw.startsWith("<!--"))
+    ) {
+      remaining -= child.text?.match(/<!--/gu)?.length ?? 0;
+    }
+  }
+
+  for (const token of tokens) {
+    if (token.raw.includes("<!--")) visitTokens(token, accountForLiteral);
+  }
+  return remaining === 0;
+}
+
 /**
  * Share a resolution between the visible and marked renders without modifying
  * Pi's theme.
@@ -72,13 +153,20 @@ export function blockRenderer(
     linkUrl: {value: linkUrl},
     resolveLink: {value: renderer.theme.resolveLink && resolveLink},
   });
-  return withTheme(renderer, theme);
-}
-
-export function withTheme(renderer: MarkdownRenderer, theme: unknown) {
   const local: unknown = Object.create(renderer, {theme: {value: theme}});
   if (!Native.Check(local)) throw new TypeError("Unknown Markdown renderer");
   return local;
+}
+
+/** Render parsed blocks independently of styles that could redact text. */
+export function stockRenderer(
+  renderer: MarkdownRenderer,
+  theme: MarkdownTheme,
+  style?: DefaultTextStyle,
+) {
+  const stock: unknown = new Markdown("", 0, 0, theme, style, renderer.options);
+  if (!Native.Check(stock)) throw new TypeError("Unknown Markdown renderer");
+  return stock;
 }
 
 export function cachedTokens(markdown: Markdown): unknown {
