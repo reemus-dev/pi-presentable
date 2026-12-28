@@ -287,9 +287,10 @@ type ResultArea = {
 
 // ─── Call rows ───
 
-function marker(call: Call, symbol: string) {
-  if (!symbol && (call.checks || call.kind === "tool")) return "  ";
-  return symbol ? symbol + " " : "";
+function marker(call: Call, tools: Call[]) {
+  if (call.icon) return call.icon + " ";
+  if (call.kind === "tool" || (call.checks && tools.length > 0)) return "  ";
+  return "";
 }
 
 function pathRows(source: string, width: number) {
@@ -367,9 +368,10 @@ function callRow(
   width: number,
   indent: number,
   labelWidth: number,
+  iconSlot: string,
   requested: boolean,
 ) {
-  const {card, label, icon: symbol, color} = call;
+  const {card, label, color} = call;
   // A header-only row can reveal a clipped target, but has no body to
   // replace the heading or explain a failure, even during search.
   const hasBody = hasDetail(call);
@@ -391,11 +393,10 @@ function callRow(
     indent,
     labelWidth,
     call.failure,
-    call.checks,
     call.nested,
     hasBody,
     theme.colors,
-    symbol,
+    iconSlot,
     color,
     path,
     label,
@@ -412,7 +413,7 @@ function callRow(
 
   const end = truncateToWidth(right, Math.max(0, width - indent - 9));
   const left = Math.max(0, width - 3 - visibleWidth(end));
-  const glyph = left - indent >= 18 ? marker(call, symbol) : "";
+  const glyph = left - indent >= 18 ? iconSlot : "";
   // Mixing indexed colors would replace the user's terminal palette with RGB.
   const verbLabel = theme.fg(
     color,
@@ -853,6 +854,7 @@ export function activity(
       width,
       indent,
       labelWidth,
+      marker(call, tools),
       requested,
     );
 
@@ -931,7 +933,8 @@ export function activity(
       results.length = 0;
       layout.heading = undefined;
 
-      const lines: string[] = [""];
+      // Pi already inserts a separate spacer before compaction and branch summaries.
+      const lines: string[] = head.milestone ? [] : [""];
       if (group) {
         appendGroup(lines, group);
         if (work) {
