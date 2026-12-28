@@ -1,133 +1,166 @@
 # Presenters for Pi extensions
 
-A **presenter** handles one type of Pi entry and returns a **presentation** that
-describes what to show. Presentable handles grouping, folding, selection, Copy
-and Open.
+Presentable already groups and folds most tool calls without extra code. Write a
+**presenter** to customize the heading, body, Copy and Open actions or nested
+activity.
+
+A presenter is a function that receives data about one tool call, custom message
+or session entry and returns a **presentation**, a plain object describing what
+to show.
 
 ```text
-From Pi                Your function       Return value
-
-Tool call       ─┐
-Custom message  ─┼───▶ Presenter ────────▶ Presentation
-Session entry   ─┘
+    icon  label  target                       right edge
+     │      │      │                               │
+     ▼      ▼      ▼                               ▼
+ ╭─────────────────────────────────────────────────────╮
+ │ ▾ ◆    Build   web                             1.2s │ ◀ heading
+ │ │ Compiled 42 modules                               │ ◀ body
+ ╰─────────────────────────────────────────────────────╯
 ```
 
-- **Concepts:** [Anatomy of a tool call](#anatomy-of-a-tool-call) ·
-  [Types of presenters](#types-of-presenters)
-- **Guide:** [Create](#creating-a-presenter) ·
-  [Register](#registering-presenters) ·
-  [Extend](#extending-an-existing-presenter) ·
-  [Contribute](#contribute-a-bundled-presenter)
-- **Reference:** [Presenter API](#api-reference) ·
-  [Troubleshooting](#troubleshooting)
+Every field in a tool presentation is optional. Supply just a heading to keep
+Pi’s body and interactive controls.
 
-## Anatomy of a tool call
+Presentable handles layout, grouping, folding, navigation and selection.
+Presenters can only describe content Pi already displays. They don’t change what
+the model receives.
 
-A presentation has a **heading** and an optional **body**. Here’s how
-Presentable’s built-in presenter displays `read` with `{path: "src/index.ts"}`.
+- **Guide:** [Create a presenter](#create-a-presenter) ·
+  [Messages and entries](#present-messages-and-entries) ·
+  [Extend a presenter](#extend-an-existing-presenter)
+- **API reference:** [Registration](#registration) ·
+  [Inputs and return values](#inputs-and-return-values) · [Heading](#heading) ·
+  [Body](#body) · [Copy and Open](#copy-and-open) ·
+  [Tool activity](#tool-activity) · [Nested activity](#nested-activity) ·
+  [Notices and checks](#notices-and-checks)
+- **Help:** [Troubleshooting](#troubleshooting) ·
+  [Contribute a bundled presenter](#contribute-a-bundled-presenter)
 
-**Heading:** The file path appears as the _target_.
+## Create a presenter
 
-```text
-    icon label  target
-     │    │       │
-     ▼    ▼       ▼
-   ▸ ≡   Read   src/index.ts
-```
+### In a standalone extension
 
-**Body:** Expanding the call reveals the file contents.
+You can customize a tool without modifying the extension that provides it.
+Suppose a `build` tool takes a project name. This presenter turns
+`{project: "web"}` into the heading above and keeps the tool’s existing body.
 
-```text
-   ▾ ≡   Read   src/index.ts
-   │ import {start} from "./server.js";
-   │ start();
-```
-
-## Types of presenters
-
-Presenters can only describe items Pi already displays.
-
-| Presenter          | Describes                  | Returns              |
-| ------------------ | -------------------------- | -------------------- |
-| `ToolPresenter`    | A tool call and its result | `ToolPresentation`   |
-| `MessagePresenter` | A custom message           | `NoticePresentation` |
-| `EntryPresenter`   | A custom session entry     | `NoticePresentation` |
-
-Messages and entries both appear as **notices**:
-
-- **Messages** enter the model’s context. Use `display: true` to show them.
-- **Entries** stay out of the model’s context. Use `pi.registerEntryRenderer` to
-  provide visible content.
-
-## Creating a presenter
-
-Choose what to reuse:
-
-- **Pi’s renderer:** Supply your own heading and keep the tool’s body and
-  interactive controls.
-- **Another presenter:** [Extend it](#extending-an-existing-presenter) to change
-  just one field, such as the icon.
-
-### Tool call
-
-Read uses the file path as its target. For a `build` tool, use the project name:
+Save this as `~/.pi/agent/extensions/build-presenter.ts`. Adapt the tool name,
+argument and label to a tool you use.
 
 ```ts
-import type {ToolPresenter} from "pi-presentable/api";
+import type {RegisterIntegration, ToolPresenter} from "pi-presentable/api";
+import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
 
 const build: ToolPresenter = ({args}) => {
   if (typeof args.project !== "string") return;
 
   return {icon: "◆", label: "Build", target: args.project};
 };
+
+export default function buildPresenter(pi: ExtensionAPI) {
+  pi.events.on("presentable:register:v1", (payload) => {
+    const register = payload as RegisterIntegration;
+
+    register("example/builds", (api) => {
+      api.presentTool("build", build);
+    });
+  });
+}
 ```
 
-- **Arguments:** Return early if the shape differs. Other extensions or older
-  sessions might use the same tool name.
-- **Heading:** `{project: "web"}` becomes `▸ ◆ Build web`. Presentable adds the
-  duration when available.
-- **Body:** Omit `detail` to keep Pi’s body. To [replace it](#body), add a field
-  such as `detail: {kind: "text", text: summary}`.
+Run `/reload` in Pi. With Presentable active, check the heading on a matching
+call. Expand it to see the original body and controls.
+
+- **Check the arguments.** Presentable matches tools by name, not package.
+  Arguments can be incomplete while streaming or have a different shape in older
+  sessions. Return `undefined` to decline calls you don’t recognize.
+- **Preserve redactions.** Arguments and results can contain values the tool’s
+  renderer hides. Keep those values out of headings, bodies and actions.
+
+If the tool already has a presenter, [extend it](#extend-an-existing-presenter)
+to keep its formatting and actions.
+
+### In your own extension
+
+Add the type imports and presenter to your extension. Put the `pi.events.on`
+listener inside your existing extension factory. Choose a unique ID in place of
+`example/builds`.
+
+Keep interactive controls in your Pi renderer. It supplies the body when you
+omit `detail` and draws the whole card for readers who don’t use Presentable.
+
+Pi erases the type imports. Without Presentable, the listener stays idle. For
+editor support and type checking, run this in your extension project:
+
+```sh
+npm install --save-dev pi-presentable
+```
+
+## Present messages and entries
+
+Presentable displays custom messages and session entries as **notices**. They
+look like tool calls but don’t count as calls.
+
+|                            | Custom message       | Custom session entry       |
+| -------------------------- | -------------------- | -------------------------- |
+| Create with                | `pi.sendMessage`     | `pi.appendEntry`           |
+| Enters the model’s context | Yes                  | No                         |
+| Make visible in Pi         | `display: true`      | `pi.registerEntryRenderer` |
+| Present with               | `api.presentMessage` | `api.presentEntry`         |
+
+Presentable matches each kind of notice independently by `customType`. Add the
+`api.presentMessage` and `api.presentEntry` calls below to the `register`
+callback in the [tool example](#in-a-standalone-extension).
 
 ### Custom message
 
-After the build, the extension sends a `build-report` message:
-
-- `content` holds a Markdown report safe to display as written.
-- `details` is `true` if the checks passed and `false` if they failed.
-
-Show the outcome with the preceding tool group and the report on expansion:
+After a build, the extension sends a report. The boolean in `details` records
+whether the type checks passed.
 
 ```ts
-import type {MessagePresenter} from "pi-presentable/api";
-
-const report: MessagePresenter = ({content, details, native}) => {
-  if (!native.hasRenderer) return;
-  if (typeof content !== "string" || typeof details !== "boolean") return;
-
-  return {
-    label: "Build checks",
-    target: "Compiler",
-    check: "turn",
-    outcome: details ? "passed" : "failed",
-    detail: {kind: "markdown", text: content},
-  };
-};
+pi.sendMessage({
+  customType: "build-report",
+  content: "Found 2 type errors in `src/index.ts`.",
+  display: true,
+  details: false,
+});
 ```
 
-- **Custom renderer:** This example replaces its body with the Markdown report.
-- **No custom renderer:** The first guard declines the message. For a
-  heading-only presenter, remove that guard and omit `detail` to keep Pi’s
-  Markdown transformations.
+Show the outcome in the heading and keep Pi’s report on expansion:
+
+```ts
+api.presentMessage("build-report", ({details}) => {
+  if (typeof details !== "boolean") return;
+
+  return {
+    label: "Checks",
+    target: "types",
+    check: "turn",
+    outcome: details ? "passed" : "failed",
+  };
+});
+```
+
+```text
+   ▸ Checks  types                              × failed
+```
+
+`check: "turn"` attaches the notice to the immediately preceding tool group. See
+[Notices and checks](#notices-and-checks) for other placements.
 
 ### Custom session entry
 
-The extension records the output path in a visible `build-report` session entry:
+To show the output path without sending it to the model, register a Pi entry
+renderer for `build-artifact` and record the path with `pi.appendEntry`:
 
 ```ts
-import type {EntryPresenter} from "pi-presentable/api";
+pi.appendEntry("build-artifact", "dist/app.zip");
+```
 
-const artifact: EntryPresenter = ({data}) => {
+Show the path in the heading and offer an Open action:
+
+```ts
+api.presentEntry("build-artifact", ({data}) => {
   if (typeof data !== "string") return;
 
   return {
@@ -135,93 +168,23 @@ const artifact: EntryPresenter = ({data}) => {
     target: {kind: "path", text: data},
     openPath: data,
   };
-};
+});
 ```
 
-- `target` displays the path in the heading.
-- `openPath` lets the reader open it.
+`target` controls what readers see. `openPath` controls what they can open. You
+can shorten or annotate a displayed path without changing its destination.
 
-## Registering presenters
+## Extend an existing presenter
 
-Add this code after the three presenters above:
-
-```ts
-import type {RegisterIntegration} from "pi-presentable/api";
-import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
-
-export default function builds(pi: ExtensionAPI) {
-  pi.events.on("presentable:register:v1", (payload) => {
-    const register = payload as RegisterIntegration;
-    register("example/builds", (api) => {
-      api.presentTool("build", build);
-      api.presentMessage("build-report", report);
-      api.presentEntry("build-report", artifact);
-    });
-  });
-}
-```
-
-- **`register`** is the event payload. Pass it a unique ID and a callback.
-- **`api`** matches tools by name and notices by `customType`. Messages and
-  entries match independently, so both can use `build-report`.
-
-### In your own extension
-
-1. Add the type imports and presenters to your extension.
-2. Put the `pi.events.on` listener inside your existing extension factory.
-3. Keep interactive controls in your Pi renderers so they work in both views.
-
-- **Runtime:** Pi erases type imports. Without Presentable, the listener stays
-  idle.
-- **Editor support:** Run `npm install --save-dev pi-presentable` in your
-  project.
-
-### In a standalone extension
-
-To add a presenter for another extension’s `build` tool:
-
-1. Combine the [tool presenter](#tool-call) and
-   [registration example](#registering-presenters) in
-   `~/.pi/agent/extensions/presenters.ts`.
-2. Keep only the `api.presentTool` line inside the `register` callback.
-3. Run `/reload` in Pi. With Presentable active, look for `◆ Build web` on a
-   call with `project: "web"`.
-
-Presentable matches by tool name, not package. Check the arguments and preserve
-the original renderer’s redactions.
-
-## Extending an existing presenter
-
-Change the Bash icon without losing command highlighting or Copy actions:
+Change the Bash icon while keeping command highlighting, output formatting and
+Copy actions:
 
 ```text
 Before   ▸ > Bash  npm test
 After    ▸ $ Bash  npm test
 ```
 
-### How Presentable selects a presenter
-
-```text
-Custom presenters → Enabled bundled presenters → Built-ins
-```
-
-Within each group, the last registration runs first.
-
-| Presenter action      | Result                                     |
-| --------------------- | ------------------------------------------ |
-| Return `undefined`    | Presentable tries the next presenter       |
-| Return a presentation | Presentable uses it without merging fields |
-| Call `next()`         | You get the next match or `undefined`      |
-
-If everyone declines, Presentable groups Pi’s visible content when it can
-preserve the controls. Otherwise Pi renders the card.
-
-### Using `next()`
-
-Returning `{icon: "$"}` alone replaces Bash’s entire presentation. Instead,
-spread the result of `next()` first, then override `icon`.
-
-Save this extension as `~/.pi/agent/extensions/bash-icon.ts` and run `/reload`:
+Save this as `~/.pi/agent/extensions/bash-icon.ts`:
 
 ```ts
 import type {RegisterIntegration} from "pi-presentable/api";
@@ -230,6 +193,7 @@ import type {ExtensionAPI} from "@earendil-works/pi-coding-agent";
 export default function bashIcon(pi: ExtensionAPI) {
   pi.events.on("presentable:register:v1", (payload) => {
     const register = payload as RegisterIntegration;
+
     register("example/bash-icon", (api) => {
       api.presentTool("bash", (_call, next) => {
         const base = next();
@@ -240,176 +204,325 @@ export default function bashIcon(pi: ExtensionAPI) {
 }
 ```
 
-- **No match:** This example declines too. To supply an icon anyway, return
-  `{...next(), icon: "$"}` instead.
-- **Repeated calls:** `next()` reuses the result.
+Run `/reload` in Pi. With Presentable active, look for `$` on the next Bash
+call.
+
+### What does `next()` do?
+
+Presentable tries matching presenters in this order:
+
+```text
+Custom presenters → Enabled bundled presenters → Built-ins
+```
+
+Within each group, the last registration runs first. The first valid
+presentation wins.
+
+`next()` asks the remaining presenters for their first match. The example
+spreads that presentation into a new object and overrides just the icon. If no
+presenter accepts the call, the example declines it too.
+
+**Presentable doesn’t merge presentations.** Returning `{icon: "$"}` alone would
+skip the built-in Bash presenter and lose its specialized formatting and
+actions.
+
+| Goal                                              | What to return                                       |
+| ------------------------------------------------- | ---------------------------------------------------- |
+| Change the icon only if another presenter matches | `base && {...base, icon: "$"}` where `base = next()` |
+| Set the icon even if no other presenter matches   | `{...next(), icon: "$"}`                             |
+| Supply a heading and keep Pi’s body               | `{label: "Build", target: "web"}`                    |
+| Supply your own body                              | A presentation with a [custom body](#body)           |
+| Leave the call to another presenter               | `undefined`                                          |
+
+Repeated calls to `next()` reuse the same result.
+
+If all presenters decline, Presentable groups Pi’s visible content when it can
+preserve the controls. Otherwise, Pi shows the original card. This generic
+fallback isn’t part of `next()`.
 
 ## API reference
 
-[Public types](src/api.ts) · [Built-in examples](src/presenters/builtin.ts)
+[Public types](src/api.ts) · [Built-in presenters](src/presenters/builtin.ts) ·
+[Nested activity example](src/presenters/codemode.ts)
 
-Releases before 1.0 may break the presenter API.
+The presenter API may change between releases before 1.0.
 
 ### Registration
 
-`presentable:register:v1` fires once per TUI session before mounting. Switching
-views keeps registrations.
+`presentable:register:v1` fires once per TUI session, before Presentable mounts.
+Switching views preserves registrations.
 
-- **Listener:** Subscribe in the extension factory before `session_start`. Call
-  `register(id, install)` synchronously.
-- **`id`:** Use a unique ID of up to 128 characters. Reserve `presentable/` for
-  built-in and bundled presenters.
-- **`install(api)`:** Register all presenters before returning.
+1. Subscribe in your extension factory, before `session_start`.
+2. Call `register(id, install)` synchronously.
+3. Register all presenters before `install(api)` returns.
 
-Each method accepts one exact name or an array of names:
+Use a unique ID of up to 128 characters, such as `example/builds` or
+`@scope/package`. Presentable reserves the `presentable/` prefix for built-in
+and bundled presenters.
 
-| Method                                 | Matches                           |
-| -------------------------------------- | --------------------------------- |
-| `api.presentTool(names, presenter)`    | Tool name                         |
-| `api.presentMessage(types, presenter)` | Custom message `customType`       |
-| `api.presentEntry(types, presenter)`   | Custom session entry `customType` |
+Each registration method accepts one exact name or an array of names.
 
-- `api.icons` supplies Unicode glyphs.
+| Method                                 | Matches                    | Presenter type     |
+| -------------------------------------- | -------------------------- | ------------------ |
+| `api.presentTool(names, presenter)`    | Tool name                  | `ToolPresenter`    |
+| `api.presentMessage(types, presenter)` | Message `customType`       | `MessagePresenter` |
+| `api.presentEntry(types, presenter)`   | Session entry `customType` | `EntryPresenter`   |
+
+The API also provides two formatting helpers:
+
+- `api.icons` supplies Presentable’s Unicode tool icons.
 - `api.text(content)` extracts text blocks and strips terminal controls.
 
-### Presenter inputs
+### Inputs and return values
 
-Treat inputs as read-only snapshots. Presentable can cache the result until
-inputs change.
+Every presenter receives a read-only snapshot and a
+[`next()` function](#what-does-next-do).
 
-- **`details` and `data`:** Use plain objects and arrays. Snapshots omit
-  callbacks, accessors and class instances.
-- **Content blocks:** `type` and optional `text`, never image bytes.
-- **Return values:** Return plain data synchronously. Don’t run tools, read
-  files, mutate state or depend on the current time.
+| Presenter          | Input            | Returns              |
+| ------------------ | ---------------- | -------------------- |
+| `ToolPresenter`    | `ToolContext`    | `ToolPresentation`   |
+| `MessagePresenter` | `MessageContext` | `NoticePresentation` |
+| `EntryPresenter`   | `EntryContext`   | `NoticePresentation` |
+
+- **Tools:** `name`, `args`, `cwd`, `result` and
+  [execution state](#tool-activity).
+- **Messages:** `customType`, `content`, `details` and `native.hasRenderer`.
+- **Entries:** `customType` and `data`.
+
+Return `undefined` to decline any input.
+
+Presentable can reuse a presentation until its inputs change. Return plain data
+synchronously. Don’t run tools, read files, mutate state or depend on the
+current time.
+
+- **Content blocks** expose `type` and optional `text`. Pi retains the image
+  bytes.
+- **`details` and `data`** should contain plain data. Snapshots omit callbacks,
+  accessors and class instances.
+
+Preserve the original renderer’s redactions in headings, bodies and actions.
+Having access to a value doesn’t mean it’s safe to display or copy.
 
 ### Heading
 
-| Field            | Purpose                                             |
-| ---------------- | --------------------------------------------------- |
-| `label`          | Nonblank title                                      |
-| `icon`           | One-cell glyph or `""` to hide it                   |
-| `color`          | Pi foreground color token                           |
-| `target`         | Text beside the label. Defaults to Pi’s target      |
-| `expandedTarget` | Target when open. Use `""` to hide a repeated value |
-| `note`           | Right-aligned text on success                       |
+Tools and notices share these fields:
 
-- **Targets:** Use plain text, `{kind: "path", text}` or
-  `{kind: "code", text, language?}`.
-- **Right edge:** Status until success, then diff counts, `note` or duration, in
-  that order.
+| Field            | Purpose                                                            |
+| ---------------- | ------------------------------------------------------------------ |
+| `label`          | Nonblank title                                                     |
+| `icon`           | One-cell glyph, or `""` to hide it                                 |
+| `color`          | Pi foreground color token                                          |
+| `target`         | Text beside the label. Defaults to Pi’s target                     |
+| `expandedTarget` | Override the target while expanded. Use `""` to hide repeated text |
+| `note`           | Right-aligned text on success                                      |
+
+Choose the format of `target` and `expandedTarget` based on the content:
+
+| Example                                              | Display                                                 |
+| ---------------------------------------------------- | ------------------------------------------------------- |
+| `"web"`                                              | Plain text                                              |
+| `{kind: "path", text: "dist/web"}`                   | Shortens directories first to keep the filename visible |
+| `{kind: "code", text: "npm test", language: "bash"}` | Highlights code on expansion. The language is optional  |
+
+The right edge shows execution status until success. On success, diff counts
+take precedence over `note`, which takes precedence over duration.
 
 ### Body
 
-| `detail.kind`   | Body                                                 |
-| --------------- | ---------------------------------------------------- |
-| `native`        | Pi’s body and controls. Default if you omit `detail` |
-| `native-result` | Pi’s result without the call (tools only)            |
-| `none`          | No body                                              |
-| `text`          | Plain text with optional `tone: "error"`             |
-| `markdown`      | Formatted Markdown                                   |
-| `code`          | Add `path` for line numbers and language detection   |
-| `fields`        | Aligned labels and values                            |
-| `diff`          | `added`, `removed`, `context` and `gap` lines        |
+Omit `detail` to keep Pi’s body and controls. Set `detail.kind` to choose
+another presentation.
 
-- **Custom body:** Supply both `label` and `target` to replace a tool body
-  without relying on Pi’s heading. Preserve the renderer’s redactions.
-- **Native result:** Supply unwrapped `source` for drag selection. Set
-  `compact: true` to keep warnings under folded images.
+| `kind`          | Body                                     | Additional fields            |
+| --------------- | ---------------------------------------- | ---------------------------- |
+| `native`        | Pi’s body and controls                   | —                            |
+| `native-result` | Pi’s result without the call, tools only | `source?`, `compact?`        |
+| `none`          | No body                                  | —                            |
+| `text`          | Plain text                               | `text`, `tone?: "error"`     |
+| `markdown`      | Formatted Markdown                       | `text`                       |
+| `code`          | Code with optional syntax highlighting   | `text`, `language?`, `path?` |
+| `fields`        | Aligned labels and values                | `rows`, `footer?`            |
+| `diff`          | Numbered changes with context            | `path`, `lines`              |
+
+For example, to replace the body with a summary:
+
+```ts
+return {
+  label: "Build",
+  target: "web",
+  detail: {kind: "text", text: summary},
+};
+```
+
+- **Tools:** Supply both `label` and `target` when replacing the body. Otherwise
+  Presentable needs Pi’s heading and falls back to the original card if it can’t
+  read it safely.
+- **Messages:** `native.hasRenderer` tells you whether Pi is using a custom
+  renderer. When it’s `false`, Pi applies Markdown transformations to the
+  message. A replacement body skips those transformations.
+
+Options for individual body formats:
+
+- **`native-result`:** Supply the unwrapped visible output as `source` for drag
+  selection. Set `compact: true` to keep native warnings under folded result
+  images.
+- **`code`:** Supply `path` for line numbers and language detection.
+- **`fields`:** Each row has a `label` and `value`. Optional `title` and
+  `detail` appear above and below the value.
+- **`diff`:** Use `added`, `removed`, `context` and `gap` lines. The
+  [public types](src/api.ts) define their line-number fields.
 
 ### Copy and Open
 
-| `copy`           | Effect                                  |
-| ---------------- | --------------------------------------- |
-| Omitted          | Use safe defaults when available        |
-| `[]`             | Disable Copy actions                    |
-| Array of sources | Offer up to eight `{label, text}` pairs |
+Use `copy` to control which sources readers can copy.
 
-- **Source type:** Optionally set `kind` to `"command"` or `"script"`.
-- **Exact text:** Offer only safe sources. Label excerpts and supply patches
-  explicitly.
+| `copy`           | Effect                             |
+| ---------------- | ---------------------------------- |
+| Omitted          | Offer safe defaults when available |
+| `[]`             | Disable Copy actions               |
+| Array of sources | Offer up to eight explicit actions |
 
-**`openPath`** points to a file or directory independently of `target`:
+```ts
+return {
+  copy: [
+    {label: "command", kind: "command", text: command},
+    {label: "output", text: output},
+  ],
+};
+```
 
-- Relative paths use the session working directory.
-- Tools require complete arguments and a `running`, `done` or `failed` state.
+Each source supplies the exact clipboard text. Optionally set `kind` to
+`"command"` or `"script"`.
+
+Label partial sources as excerpts. Supply a patch explicitly if readers should
+be able to copy it. Displayed diff lines alone don’t constitute a patch.
+
+Use `openPath` to offer an Open action for a file or directory. Presentable
+resolves relative paths against the session’s working directory.
+
+For tools, Open requires complete arguments and a `running`, `done` or `failed`
+state.
 
 ### Tool activity
 
-| Input             | Meaning                                                 |
-| ----------------- | ------------------------------------------------------- |
-| `argsComplete`    | Pi has supplied all arguments                           |
-| `result`          | Tool output, if available                               |
-| `isPartial`       | Pi hasn’t finalized the result, even after interruption |
-| `state`           | Current status or final outcome                         |
-| `native.label`    | Label from the tool definition                          |
-| `native.isStock`  | Presentable verified Pi’s stock renderer                |
-| `native.liveDiff` | Pending stock Edit preview, if available                |
+A tool presenter receives the call’s `name`, `args` and working directory
+(`cwd`), along with its current execution state.
 
-| Presentation field | Purpose                                             |
-| ------------------ | --------------------------------------------------- |
-| `failure`          | Explain a failed call                               |
-| `cancelled: true`  | Mark a failed call as cancelled                     |
-| `timeoutSeconds`   | Report the configured timeout                       |
-| `changedFiles`     | List paths changed by a successful call or activity |
+| Input             | Meaning                                                              |
+| ----------------- | -------------------------------------------------------------------- |
+| `argsComplete`    | Pi has supplied all arguments                                        |
+| `result`          | Recorded output, error flag, details and duration when available     |
+| `isPartial`       | Pi hasn’t finalized the result. Interrupted calls can remain partial |
+| `state`           | `queued`, `running`, `done`, `failed`, `cancelled` or `not run`      |
+| `native.label`    | Label from the active tool definition                                |
+| `native.isStock`  | Presentable verified Pi’s stock renderer                             |
+| `native.liveDiff` | Pending stock Edit preview, when available                           |
 
-Work counts distinct paths in `changedFiles`. Presentable resolves them against
-the call’s working directory without following symlinks.
+Use these presentation fields to describe the outcome:
+
+| Field             | Purpose                                   |
+| ----------------- | ----------------------------------------- |
+| `failure`         | Explain a failure in the folded heading   |
+| `cancelled: true` | Treat a failed result as a cancellation   |
+| `timeoutSeconds`  | Show the configured timeout on expansion  |
+| `changedFiles`    | Report paths changed by a successful call |
+| `children`        | Describe activity within the call         |
+
+`failure` explains an existing failure. It doesn’t set the execution state.
+
+**Work** groups the activity between a request and its final reply. Its heading
+counts distinct paths from successful calls and nested activities. Presentable
+resolves paths against the call’s working directory without following symlinks.
 
 ### Nested activity
 
-Each item in `children` needs a `label` and a stable `key` unique among
-siblings. Use a fresh object for each child. Nest up to eight levels.
+Use `children` when a tool performs work that readers may want to inspect
+separately.
 
-- **`activity`:** Supply `state` and, if known, `durationMs` and `cost` in USD.
-  Presentable appends the cost to the note.
-- **`section`:** Descendants determine status. Omit `target` to show the
-  activity count and any positive total cost. Only one section can request
-  `resultImages`.
+```text
+   ▾ Build   web
+   │ ▾ Steps   2
+   │ │ ▸ Compile   client
+   │ │ ▸ Compile   server
+```
+
+Each child has a `kind`, a `label` and a stable `key` unique among its siblings.
+
+| `kind`     | Use for                  | Status                   |
+| ---------- | ------------------------ | ------------------------ |
+| `activity` | An individual operation  | Supply `state`           |
+| `section`  | A group of related items | Derived from descendants |
+
+- **Activities** can report `durationMs`, `cost` in USD, `failure`,
+  `timeoutSeconds` and `changedFiles`. Presentable appends the cost to the note.
+- **Sections** show the descendant activity count and any positive total cost
+  unless you supply a `target`. Set `resultImages: true` on one section to place
+  the parent’s result images there.
+
+Children support heading fields, Copy actions and structured bodies (`text`,
+`markdown`, `code`, `fields` and `diff`).
+
+Use a fresh object for each child. Nest up to eight levels. Stable keys let
+Presentable preserve fold choices as the activity changes.
 
 ### Notices and checks
 
-| Setting             | Placement                                 |
-| ------------------- | ----------------------------------------- |
-| No `check`          | Stays visible when Work folds             |
-| `check: "turn"`     | Joins an immediately preceding tool group |
-| `check: "response"` | Stays where you emit it                   |
+A **check** is a [notice](#present-messages-and-entries) that reports whether
+something passed. Set `check` to choose its placement.
 
-- **Ordinary notices:** If you omit `outcome`, only a leading failure mark in an
-  inherited target implies failure. Use `"neutral"` to prevent that.
-- **Checks:** Set `outcome` to `"passed"` or `"failed"`. Checks don’t count as
-  calls. The Work heading reports only failed checks.
-- **Response checks:** Emit after the final reply to stay visible when Work
-  folds.
+| Setting             | Placement                                  |
+| ------------------- | ------------------------------------------ |
+| Omit `check`        | Standalone notice, visible when Work folds |
+| `check: "turn"`     | Joins an immediately preceding tool group  |
+| `check: "response"` | Stays where you emit it                    |
+
+A response check emitted during Work can fold with it. Emit it after the final
+reply to keep it visible.
+
+**Checks require an explicit `outcome` of `"passed"` or `"failed"`.** They don’t
+count as tool calls. The Work heading reports failed checks only.
+
+For ordinary notices, `outcome` is optional. If you omit it, Presentable infers
+failure only from a leading failure mark in a target inherited from Pi. Set
+`outcome: "neutral"` to prevent that inference.
 
 ## Troubleshooting
 
-- **Nothing registered.** Check for duplicate IDs or late registration. If an
-  installer throws, returns a promise or registers an invalid presenter,
-  Presentable discards that installation.
-- **Pi shows the original card.** Check for partial non-text results, unverified
-  image layouts or native controls Presentable can’t safely preserve.
-- **Presentable skips a presenter.** Check for exceptions, async returns,
-  unknown fields, cycles or other invalid descriptions.
-- **Expansion fails.** Presentable shows Pi’s card or marks nested detail
-  unavailable.
+| Symptom                       | What to check                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Nothing registered            | Subscribe before `session_start`. Check for duplicate IDs, invalid names and asynchronous registration.            |
+| A presenter never runs        | Check the exact tool name or `customType`. A higher-priority presenter may have accepted the input first.          |
+| Presentable skips a presenter | Check for exceptions, promises, unknown fields, invalid values or cycles.                                          |
+| Pi shows the original card    | Check for partial non-text results, unfamiliar image layouts or native controls Presentable can’t safely preserve. |
+| Expansion fails               | Check the body description. Presentable falls back to Pi’s card or marks nested detail unavailable.                |
 
-**Reading warnings**
+Registration succeeds or fails as a unit. If an installer throws, returns a
+promise or registers an invalid presenter, Presentable discards all
+registrations from that installation.
 
-- Follow the field path, e.g. `/children/0/label`.
-- Presentable waits for active runs to settle and warns once per problem per
-  integration per session.
-- Warnings omit values and exception text for privacy. Pi extensions run as
-  trusted code.
+### Reading warnings
+
+Warnings take the form `Presentable: <id>: <reason>`. When possible, the reason
+includes the field path. For example, `/children/0/label` points to the first
+child’s label.
+
+Warnings appear after active work settles, once per problem per integration per
+session. They omit input values and exception text for privacy. Pi extensions
+still run as trusted code.
 
 ## Contribute a bundled presenter
 
-Example: [Ask User Question](src/presenters/bundled/rpiv-ask-user-question.ts).
+Bundled presenters let readers opt into specialized presentations for
+third-party tools.
 
-1. **Create** a `ToolPresenter` factory under `src/presenters/bundled/`. Use
+See [Ask User Question](src/presenters/bundled/rpiv-ask-user-question.ts) for an
+example.
+
+1. **Create a `ToolPresenter` factory** under `src/presenters/bundled/`. Use
    only the public API and existing dependencies. Decline incompatible calls
    even when the tool name matches.
-2. **Register** `packageName`, `tool`, `label`, `description` and `create` in
-   [the registry](src/presenters/bundled.ts). Each tool gets an opt-in setting,
-   `presenters.<package>.<tool>`.
-3. **Verify** the presentation live and after reopening the session.
+2. **Add the presenter to the [registry](src/presenters/bundled.ts).** Supply
+   `packageName`, `tool`, `label`, `description` and `create`. Each tool gets
+   its own opt-in setting, `presenters.<package>.<tool>`.
+3. **Verify the presentation** during live execution and after reopening the
+   session. Check that readers can still inspect the result and use the tool’s
+   controls.
