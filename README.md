@@ -16,6 +16,11 @@ and what the model receives stay the same.
 [Commands](#commands) · [Shortcuts](#keyboard-shortcuts) ·
 [Configuration](#configuration) · [Troubleshooting](#troubleshooting)
 
+> [!TIP]
+> Presentable helps you **read** the conversation. Its companion,
+> [Pi Composer](https://github.com/reemus-dev/pi-composer), helps you **write**,
+> edit and reuse prompts across sessions.
+
 ## Install
 
 **Requirements**
